@@ -1,0 +1,40 @@
+# Sekrety: nigdy do repozytorium (repo jest publiczne)
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Modele i wagi (duże; publikujemy osobno)
+*.gguf
+*.safetensors
+*.bin
+*.npz
+models/
+adapters/
+
+# Pobrane dane i klony repozytoriów do ewaluacji
+eval/cache/
+eval/repos/
+data/raw/
+
+# Duże wyniki; małe pliki wyników commitujemy ręcznie w eval/results/
+*.log
+*.tmp
+
+# Edytory i system
+.DS_Store
+.idea/
+.vscode/
