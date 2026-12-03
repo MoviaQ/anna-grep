@@ -50,7 +50,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Status:** Propozycja
 - **Wzorzec:** pliki i regiony (funkcja lub klasa otaczająca zmienione linie) ze starej strony gold patcha. Pomijamy testy, dokumentację i nowe pliki. Usunięte pliki liczą się tylko na poziomie pliku.
 - **Główne miary:** F1 plików oraz kompletność linii przy limicie wyjścia.
-- **Limit wyjścia:** wspólny dla wszystkich systemów (propozycja: 10 plików i 300 linii). Wartość do zatwierdzenia.
+- **Limit wyjścia:** wspólny dla wszystkich systemów. Wartość wyznaczamy z pomiaru na prawdziwych danych, patrz D-015. Liczby 10 plików i 300 linii z wcześniejszego szkicu były zgadywane i nie obowiązują.
 - **Agregacja:** średnia po zadaniach, przedziały ufności bootstrapem.
 
 ## D-007: Budżet i jego egzekwowanie
@@ -84,3 +84,48 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Status:** Przyjęte
 - **Decyzja:** Projekt nazywa się `anna-grep`. Repozytorium: `MoviaQ/anna-grep`, publiczne.
 - **Uwagi:** nazwa projektu (repo, serwer MCP, pakiet) i nazwa modelu (np. na Hugging Face) mogą być osobne. Dostępność nazwy sprawdzono na PyPI i npm (wolne, stan z 2026-12-03). Na GitHubie i Hugging Face nie sprawdzono.
+
+## D-012: Menedżer pakietów
+
+- **Data:** 2026-12-03
+- **Status:** Przyjęte (pod warunkiem potwierdzenia Pythona jako języka na start, patrz D-005)
+- **Decyzja:** `uv`. Podejście „AI first”: jedna konfiguracja (`pyproject.toml`), powtarzalne środowisko, jedno polecenie na instalację, testy i lint.
+
+## D-013: Format odpowiedzi agenta
+
+- **Data:** 2026-12-03
+- **Status:** Przyjęte
+- **Decyzja:** Odpowiedź to lista `{path, start_line, end_line}` posortowana od najważniejszej pozycji. **Bez treści kodu**: model nie przepisuje kodu, bo mógłby go przekręcić i kosztowałoby to tokeny.
+- **Walidacja robi program, nie model:** plik musi istnieć, zakres musi mieścić się w pliku. Błędną pozycję odrzucamy i zapisujemy jako błąd. Nie poprawiamy jej po cichu.
+- **Później (serwer MCP):** serwer może dopisywać prawdziwy kod z dysku do współrzędnych zwróconych przez model. Egzamin punktuje tylko współrzędne.
+- **Pominięte na start:** opisy „dlaczego” przy pozycjach (więcej tokenów i większe ryzyko zmyślania, niepunktowane).
+
+## D-014: Miary pomocnicze (tabela, nie główny wykres)
+
+- **Data:** 2026-12-03
+- **Status:** Przyjęte
+- **Decyzja:** Od pierwszego przebiegu logujemy: liczbę użytych tur (mediana i rozkład), wywołania na turę (mediana i rozkład), łączną liczbę wywołań, współczynnik naruszeń budżetu, odsetek niepoprawnych lub pustych odpowiedzi oraz turę, w której wyniki narzędzi po raz pierwszy zawierają plik z wzorca.
+- **Zastrzeżenie:** „zobaczył plik” to nie to samo co „zwrócił go w odpowiedzi”. To miara uzupełniająca recall, a nie jego zamiennik. Główny wykres zostaje przy F1 plików, recallu linii, czasie i RAM.
+- **Powód logowania od początku:** dopisanie po fakcie wymagałoby powtórzenia przebiegów.
+
+## D-015: Limit odpowiedzi, ucięcie i błędy modelu
+
+- **Data:** 2026-12-03
+- **Status:** Przyjęte (poza punktami oznaczonymi jako otwarte)
+- **Limit z danych:** wartość limitu (pliki i linie) wyznaczamy z pomiaru wielkości wzorców w SWE-bench Verified, szukając równowagi między mieszczeniem typowych zadań a ochroną kontekstu głównego agenta. Pomiar i wynik trafiają do tego wpisu.
+- **Ucięcie jest jawne:** gdy odpowiedź przekracza limit, wynik zawiera `truncated: true` i informację, ile pominięto. Kolejność wg ważności sprawia, że giną pozycje najmniej ważne. W produkcie limit jest konfigurowalny. W egzaminie jest jednakowy dla wszystkich systemów.
+- **Rola pomocnika:** wskazuje, gdzie patrzeć, a nie co zmienić. Przy dużych zmianach główny agent może zapytać ponownie.
+- **Ograniczenie zbioru:** egzamin obejmuje zadania z 1–5 plikami w wzorcu, więc nie mierzy dużych refaktorów. Opisać w README.
+- **Zmyślanie, kontrola strukturalna (do sprawdzenia na egzaminie):** model może zwrócić tylko zakresy, które faktycznie zobaczył w wynikach narzędzi. Skutek (utrata poprawnych, ale niewidzianych plików) mierzymy, zanim zasadę włączymy na stałe.
+- **Awaria modelu:** zwracamy jawny status `{"status": "failed", "reason": "..."}`. Nie uruchamiamy po cichu zastępczego wyszukiwania. W egzaminie awaria liczy się jako zero i zadanie nie jest wykluczane ze średniej.
+- **Otwarte:** czy po awarii wywołać większy model, żeby próbował naprawić wynik. Nie decydujemy teraz, wrócimy po pierwszych pomiarach.
+
+## D-016: Ograniczony zestaw narzędzi agenta
+
+- **Data:** 2026-12-03
+- **Status:** Przyjęte
+- **Decyzja:** Model dostaje wyłącznie ograniczony zestaw narzędzi tylko do odczytu: `grep` (ripgrep), `glob` i `read`. Bez dowolnych poleceń powłoki.
+- **Powód:** bezpieczeństwo (model nie może wykonać ani zmienić niczego poza odczytem) i przenośność między systemami, w tym Windows.
+- **Źródło pomysłu:** zdanie z bloga SWE-grep podane przez właściciela projektu. Nie zweryfikowałem go w źródle.
+- **Do zrobienia:** narzędzia ograniczone do katalogu repozytorium (sprawdzanie ścieżek, żeby `../` nie wychodziło poza repo), z limitami wyniku. Test: próba odczytu pliku poza repo jest odrzucana.
+- **Uwaga:** przenośność narzędzi to nie to samo co przenośność modelu. Czy model działa na Windows, zależy od D-008 (MLX nie działa na Windows).
