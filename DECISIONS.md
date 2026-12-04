@@ -129,3 +129,63 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Źródło pomysłu:** zdanie z bloga SWE-grep podane przez właściciela projektu. Nie zweryfikowałem go w źródle.
 - **Do zrobienia:** narzędzia ograniczone do katalogu repozytorium (sprawdzanie ścieżek, żeby `../` nie wychodziło poza repo), z limitami wyniku. Test: próba odczytu pliku poza repo jest odrzucana.
 - **Uwaga:** przenośność narzędzi to nie to samo co przenośność modelu. Czy model działa na Windows, zależy od D-008 (MLX nie działa na Windows).
+
+## D-017: Język na start
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Zastępuje:** punkt „Otwarte” w D-005
+- **Decyzja:** Zaczynamy od Pythona: zbiór zadań to pythonowe repozytoria z SWE-bench Verified, a regiony w gold wyznaczamy parserem Pythona. Inne języki dopiero po pierwszych wynikach.
+- **Skutek:** warunek w D-012 jest spełniony, więc `uv` obowiązuje bez zastrzeżeń.
+
+## D-018: Platformy
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte (platformy); Propozycja (program do uruchamiania modelu)
+- **Zastępuje:** D-008
+- **Decyzja:** Celujemy w macOS (Apple Silicon) i Linux. Windows nie jest celem na start.
+- **Skutek:** MLX działa tylko na Macu, więc wspólnym programem do uruchamiania modelu powinien być llama.cpp (format GGUF, działa na obu systemach). MLX zostaje jako opcja przyspieszenia na Macu, jeśli pomiar pokaże zysk. Ta część czeka na zatwierdzenie.
+- **Pomiary:** liczby opóźnienia nadal podajemy dla M2 Pro (D-002). Wyniki z Linuksa trafiają do osobnej tabeli.
+
+## D-019: Limit pamięci
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Zastępuje:** D-003
+- **Decyzja:** Limit 1,5 GB dotyczy pliku wag po kwantyzacji. Szczytowy ślad pamięci całego procesu (wagi plus kontekst) mierzymy i raportujemy osobno, ale nie jest on limitem.
+- **Powód:** sam proces przy dłuższym kontekście zajmuje kilka razy więcej niż plik wag (szacunek z researchu: Qwen3-1.7B przy 16 tys. tokenów około 3,5–4 GB), więc limit procesu 1,5 GB wykluczyłby wszystkie modele.
+
+## D-020: Budżet tur
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Zastępuje:** D-007 (status Propozycja → Przyjęte, treść bez zmian)
+- **Decyzja:** Do 4 tur z narzędziami i do 8 wywołań na turę, potem jeden krok tylko-odpowiedź. Budżet egzekwuje program.
+- **Powód:** krótsza trajektoria to szybsza odpowiedź, a czas decyduje o opłacalności. ColGrep-Agent-2B ma 10 tur. Budżet zwiększymy tylko wtedy, gdy pomiary pokażą, że 4 tury za mało.
+- **Uwaga:** SWE-grep liczy 4 tury łącznie z odpowiedzią (3 szukania + 1 odpowiedź). Nasz budżet daje 4 tury szukania plus odpowiedź, więc przy porównaniach z SWE-grep trzeba to zaznaczać.
+
+## D-021: Główna metryka
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Uzupełnia:** D-006
+- **Decyzja:** Główną metryką jest F1 plików, bo trafne pliki najbardziej pomagają głównemu agentowi. Precyzję i kompletność plików raportujemy osobno. Metryki linii (F1 linii, pokrycie, ciasność) są drugą osią wykresu i miejscem, w którym chcemy się wyróżnić na tle rywali.
+- **Zastrzeżenie:** to, co naprawdę pomaga głównemu agentowi, rozstrzygnie dopiero test end-to-end (główny agent z anna-grep i bez niego: koszt, czas, trafność). Jeśli ten test pokaże, że ważniejsza jest inna miara (np. kompletność plików albo linie), wracamy do tej decyzji.
+- **Źródła napięcia:** ContextBench wskazuje, że agenci lepiej korzystają z wyższej kompletności. SHERLOC pokazuje, że błędne wskazania obniżają skuteczność, co przemawia za precyzją. F1 waży obie tak samo.
+
+## D-022: Główny punkt odniesienia
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Uzupełnia:** D-004
+- **Decyzja:** Głównym rywalem jest ColGrep-Agent-2B (LightOn, Apache-2.0), mierzony w Q8 (tak jak go wydano) i w Q4 (w naszym limicie), w naszym harnessie na tych samych zadaniach. Liczby z jego karty traktujemy jako deklarację autorów, nie jako fakt. Modele frontier służą tylko jako sufit.
+- **Pozostałe ramiona porównania:** sam `rg`, CodeScout-1.7B, nasz model bazowy bez treningu.
+
+## D-023: Wybór modelu bazowego
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Decyzja:** Model bazowy wybieramy w konkursie, a nie z góry. Kandydaci: Qwen3-1.7B, MiniCPM5-2B i Qwen3.5-2B, plus jeden mniejszy model jako kontrola (MiniCPM5-1B albo LFM2.5-1.2B). Wszystkie bez treningu, w Q4, na 100 zadaniach, w naszym harnessie z budżetem z D-020.
+- **Kryteria, w tej kolejności:** F1 plików, metryki linii, odsetek błędów formatu, czas na M2 Pro, licencja (D-010).
+- **Odrzucone:** Gemma 4 E2B. W Q4 waży około 3,1 GB, czyli ponad limit z D-019.
+- **Ryzyko:** rozmiar MiniCPM5-2B w Q4 to szacunek (około 1,4 GB), na granicy limitu. Sprawdzamy go przed konkursem.
