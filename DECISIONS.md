@@ -189,3 +189,11 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Kryteria, w tej kolejności:** F1 plików, metryki linii, odsetek błędów formatu, czas na M2 Pro, licencja (D-010).
 - **Odrzucone:** Gemma 4 E2B. W Q4 waży około 3,1 GB, czyli ponad limit z D-019.
 - **Ryzyko:** rozmiar MiniCPM5-2B w Q4 to szacunek (około 1,4 GB), na granicy limitu. Sprawdzamy go przed konkursem.
+
+## D-024: Program do uruchamiania modelu
+
+- **Data:** 2026-12-04
+- **Status:** Przyjęte
+- **Zastępuje:** część „Propozycja” w D-018
+- **Decyzja:** Wspólnym programem do uruchamiania modelu jest llama.cpp (pliki GGUF), na macOS i na Linuksie. Wszystkie pomiary jakości i czasu robimy na nim. MLX to tylko opcja przyspieszenia na Macu, dodawana wyłącznie wtedy, gdy pomiar pokaże zysk przy tej samej jakości.
+- **Powód:** jeden format i jeden program na obu platformach, a ColGrep-Agent-2B też jest wydany jako GGUF, więc porównanie odbywa się na tym samym silniku.
