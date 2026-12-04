@@ -1,0 +1,11 @@
+# Research
+
+Notatki z przeglądu literatury i rynku. To materiał roboczy: liczby z cudzych źródeł są oznaczone poziomem pewności (pierwotne, deklaracja, wtórne, szacunek), a decyzje zapadają w [`DECISIONS.md`](../../DECISIONS.md), nie tutaj.
+
+| Data | Temat | Raport | Notatki źródłowe |
+|---|---|---|---|
+| 2026-12-03 | Metody ewaluacji lokalizacji kodu | [eval-methods-2026-12.md](eval-methods-2026-12.md) | — |
+| 2026-12-03 | Mały model lokalizacji kodu: trening, dane, architektura, Apple Silicon, ewaluacja, koszty | [raport](2026-12-03-maly-model-lokalizacji/raport.md) | [notatki](2026-12-03-maly-model-lokalizacji/notatki/) |
+| 2026-12-04 | Subagenty wyszukiwania, opłacalność, nowe modele bazowe, kierunki „czegoś nowego” | [raport](2026-12-04-subagenty-i-modele-bazowe/raport.md) | [notatki](2026-12-04-subagenty-i-modele-bazowe/notatki/) |
+
+Uwaga: raport z 2026-12-04 koryguje raport z 2026-12-03 (m.in. model bazowy ColGrep-Agent-2B to MiniCPM5-2B, a Qwen3-1.7B nie jest już wyborem z góry). Przy sprzecznościach obowiązuje nowszy raport.
