@@ -1,0 +1,39 @@
+[project]
+name = "anna-grep"
+version = "0.0.0"
+description = "Mały, lokalny subagent, który znajduje w repozytorium pliki i zakresy linii potrzebne do zadania."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Maciej Klimczyk (MoviaQ)" }]
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anna_grep"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# E/W: styl PEP 8, F: błędy (nieużywane importy, niezdefiniowane nazwy),
+# I: kolejność importów, B: typowe pułapki (np. mutowalne argumenty domyślne),
+# UP: nowsza składnia Pythona, BLE: zakaz łapania gołego Exception,
+# S110: zakaz `except: pass` (zasada „żadnych cichych skrótów”).
+select = ["E", "W", "F", "I", "B", "UP", "BLE", "S110"]
