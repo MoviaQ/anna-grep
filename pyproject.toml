@@ -14,6 +14,10 @@ dev = [
     "pytest>=8",
     "ruff>=0.8",
 ]
+eval = [
+    "pyarrow>=26.0.1",
+    "unidiff>=1.0.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -22,9 +26,18 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/anna_grep"]
 
+[tool.uv]
+# Grupa `eval` (parquet i parser diffów) jest potrzebna testom harnessu, więc CI ją instaluje.
+default-groups = ["dev", "eval"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+# Testy z markerem `data` potrzebują klonów repozytoriów i pobranego zbioru (eval/repos, eval/cache),
+# których CI nie ma. Domyślnie są pomijane; uruchamia się je ręcznie: `uv run pytest -m data`.
+addopts = "-ra --strict-markers -m 'not data'"
+markers = [
+    "data: wymaga pobranego zbioru SWE-bench i klonów repozytoriów (uruchamiane ręcznie)",
+]
 
 [tool.ruff]
 line-length = 100
