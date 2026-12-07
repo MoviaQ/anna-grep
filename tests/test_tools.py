@@ -206,3 +206,11 @@ def test_line_numbers_match_git_with_form_feed_and_crlf(layout: tuple[Path, Path
     assert tools.read("ff.py", 5, 5).text == "5:     return 2"
     assert tools.read("ff.py", 3, 3).text == "3: def f():"
     assert tools.grep("s = ").text == "ff.py:4:    s = '\u2028'"  # jedno trafienie, nie dwa
+
+
+def test_grep_file_glob_narrows_files(tools: RepoTools) -> None:
+    assert tools.grep("hello", file_glob="*.py").text == ""
+    assert tools.grep("hello", file_glob="*.md").text == "README.md:1:hello"
+    for bad in ("", "../*.py", "!*.py"):
+        with pytest.raises(ToolError, match="filtr"):
+            tools.grep("hello", file_glob=bad)
