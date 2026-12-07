@@ -55,6 +55,20 @@ def count_lines(source: str | bytes) -> int:
     return source.count(newline) + (0 if source.endswith(newline) else 1)
 
 
+def _is_blank_or_comment(line: bytes) -> bool:
+    # Wystarcza prosty test tekstu: sprawdzamy tylko linie między dwukropkiem nagłówka
+    # a pierwszą instrukcją bloku, a tam nie może być napisu ani wyrażenia.
+    stripped = line.strip()
+    return not stripped or stripped.startswith(b"#")
+
+
+def _first_line(node: ast.AST) -> int:
+    # `case` (ast.match_case) nie ma własnego numeru linii; zaczyna się od wzorca.
+    if isinstance(node, ast.match_case):
+        return node.pattern.lineno
+    return node.lineno
+
+
 def find_spans(source: str | bytes) -> list[Span]:
     """Wszystkie funkcje, klasy i instrukcje w pliku, z zakresami linii.
 
@@ -75,7 +89,30 @@ def find_spans(source: str | bytes) -> list[Span]:
     except (SyntaxError, ValueError) as exc:  # ValueError: np. bajt zerowy w pliku
         raise RegionError(f"ast_parse_failed: {exc.__class__.__name__}: {exc}") from exc
 
+    raw = source.encode() if isinstance(source, str) else source
+    lines = raw.split(b"\n")
     spans: list[Span] = []
+
+    def header_end(start: int, first_child: ast.AST) -> int:
+        # Nagłówek kończy się linią z dwukropkiem: to ostatnia linia z kodem przed
+        # pierwszą instrukcją w środku. Puste linie i komentarze pod nagłówkiem do niego
+        # nie należą (dostają własny region jednej linii).
+        end = max(start, _first_line(first_child) - 1)
+        while end > start and _is_blank_or_comment(lines[end - 1]):
+            end -= 1
+        return end
+
+    def add_statement(child: ast.AST) -> None:
+        # Instrukcja złożona (if, for, while, with, try, match, except, case) ma za region
+        # tylko swój nagłówek. Linie w środku należą do instrukcji wewnętrznych, a linie
+        # else:/finally:, puste i komentarze nie należą do żadnej (region jednej linii).
+        children = getattr(child, "body", None) or getattr(child, "cases", None)
+        start = _first_line(child)
+        name = type(child).__name__
+        if isinstance(children, list) and children and isinstance(children[0], ast.AST):
+            spans.append(Span(start, header_end(start, children[0]), "statement", f"{name}_header"))
+        else:
+            spans.append(Span(start, child.end_lineno or start, "statement", name))
 
     def visit(node: ast.AST, prefix: str) -> None:
         for child in ast.iter_child_nodes(node):
@@ -87,15 +124,14 @@ def find_spans(source: str | bytes) -> list[Span]:
                     spans.append(Span(start, end, "class", name))
                     # Nagłówek klasy (dekoratory, nazwa, klasy bazowe) to osobna instrukcja,
                     # żeby zmiana listy klas bazowych nie dawała regionu całej klasy.
-                    header_end = max(child.lineno, child.body[0].lineno - 1)
-                    spans.append(Span(start, header_end, "statement", "class_header"))
+                    header = header_end(start, child.body[0])
+                    spans.append(Span(start, header, "statement", "class_header"))
                 else:
                     spans.append(Span(start, end, "function", name))
                 visit(child, f"{name}.")
             else:
-                if isinstance(child, ast.stmt):
-                    end = child.end_lineno or child.lineno
-                    spans.append(Span(child.lineno, end, "statement", type(child).__name__))
+                if isinstance(child, ast.stmt | ast.ExceptHandler | ast.match_case):
+                    add_statement(child)
                 visit(child, prefix)
 
     visit(tree, "")

@@ -148,3 +148,50 @@ def test_lone_carriage_return_is_explicit_error():
     # git nie traktuje samego \r jako końca linii, a ast tak: numeracja by się rozjechała.
     with pytest.raises(RegionError, match="lone_cr"):
         find_spans(b"a = 1\rdef f():\r    pass\r")
+
+
+# Poprawki po review D-028: nagłówek instrukcji złożonej to osobny region (od pierwszej
+# linii do dwukropka), a linie bez kodu i linie else:/finally: są regionem same dla siebie.
+COMPOUND = """\
+class C:
+    # komentarz
+
+    x = 1
+try:
+    import a
+except ImportError:
+    a = None
+else:
+    b = 1
+finally:
+    pass
+if (
+    T
+):
+
+    import t
+match a:
+    case 1:
+        y = 2
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (1, ("class", _st(1, 1, "class_header"))),  # komentarz pod nagłówkiem już nie
+        (2, ("class", Span(2, 2, "line", ""))),
+        (3, ("class", Span(3, 3, "line", ""))),
+        (5, ("module", _st(5, 5, "Try_header"))),
+        (7, ("module", _st(7, 7, "ExceptHandler_header"))),
+        (9, ("module", Span(9, 9, "line", ""))),  # else:
+        (11, ("module", Span(11, 11, "line", ""))),  # finally:
+        (14, ("module", _st(13, 15, "If_header"))),
+        (16, ("module", Span(16, 16, "line", ""))),  # pusta linia w bloku if
+        (18, ("module", _st(18, 18, "Match_header"))),
+        (19, ("module", _st(19, 19, "match_case_header"))),
+        (20, ("module", _st(20, 20, "Assign"))),
+    ],
+)
+def test_compound_statements_give_header_regions(line, expected):
+    assert unit_for_line(find_spans(COMPOUND), line) == expected
