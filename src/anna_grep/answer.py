@@ -2,7 +2,7 @@
 
 Walidację robi program, nie model. Błędna pozycja jest odrzucana i zapisywana jako błąd;
 nie poprawiamy jej po cichu (np. nie przycinamy `end_line` do długości pliku).
-Ucięcie do limitu jest jawne (D-015).
+Ucięcie do limitu (D-029) jest jawne (D-015).
 """
 
 from __future__ import annotations
@@ -39,10 +39,10 @@ class ValidatedAnswer:
 
 
 @dataclass(frozen=True)
-class LimitedAnswer:
+class TruncatedAnswer:
     locations: list[Location]
     truncated: bool
-    omitted_locations: int
+    omitted_lines: int  # linie odpowiedzi (liczone po zakresach), które nie weszły
 
 
 def validate_answer(raw: object, tools: RepoTools) -> ValidatedAnswer:
@@ -92,23 +92,36 @@ def _validate_item(item: object, tools: RepoTools, line_counts: dict[str, int]) 
     return Location(path=rel, start_line=start, end_line=end)
 
 
-def limit_answer(locations: list[Location], max_files: int, max_lines: int) -> LimitedAnswer:
-    """Zachowuje pozycje w kolejności ważności, dopóki mieszczą się w obu limitach.
+def truncate(locations: list[Location], max_files: int, max_lines: int | None) -> TruncatedAnswer:
+    """Ucina odpowiedź od końca listy (D-029): najpierw limit plików, potem limit linii.
 
-    Pozycja, która przekroczyłaby limit, jest pomijana w całości (nie przycinamy zakresu),
-    a wszystkie dalsze pozycje też, żeby nie zmieniać kolejności ważności.
+    - Pozycja z nowym plikiem ponad `max_files` kończy odpowiedź (dalsze pozycje też odpadają,
+      bo lista jest uporządkowana od najpewniejszej).
+    - Limit linii to budżet czytania głównego agenta: liczymy linie każdego zakresu, także
+      powtórzone, bo serwer MCP wkleja kod dla każdej pozycji osobno. Zakres, który nie mieści
+      się w całości, jest skracany do pozostałego budżetu, a reszta odpowiedzi odpada.
+    - `max_lines=None`: bez limitu linii.
+    Ucięcie jest jawne: `truncated` i `omitted_lines` (D-015).
     """
-    if max_files < 1 or max_lines < 1:
+    if max_files < 1 or (max_lines is not None and max_lines < 1):
         raise ValueError("limity muszą być >= 1")
     kept: list[Location] = []
     files: set[str] = set()
-    lines = 0
+    budget = max_lines
+    total = sum(loc.n_lines for loc in locations)
     for loc in locations:
-        new_files = files | {loc.path}
-        if len(new_files) > max_files or lines + loc.n_lines > max_lines:
+        if loc.path not in files and len(files) == max_files:
+            break
+        if budget is not None and budget == 0:
+            break
+        if budget is not None and loc.n_lines > budget:
+            kept.append(Location(loc.path, loc.start_line, loc.start_line + budget - 1))
+            files.add(loc.path)
+            budget = 0
             break
         kept.append(loc)
-        files = new_files
-        lines += loc.n_lines
-    omitted = len(locations) - len(kept)
-    return LimitedAnswer(locations=kept, truncated=omitted > 0, omitted_locations=omitted)
+        files.add(loc.path)
+        if budget is not None:
+            budget -= loc.n_lines
+    omitted = total - sum(loc.n_lines for loc in kept)
+    return TruncatedAnswer(locations=kept, truncated=omitted > 0, omitted_lines=omitted)
