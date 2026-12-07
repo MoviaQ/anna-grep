@@ -194,3 +194,15 @@ def test_glob_truncation(layout: tuple[Path, Path]) -> None:
 def test_limits_reject_non_positive() -> None:
     with pytest.raises(ValueError):
         Limits(0, 1, 1, 1, 1.0)
+
+
+def test_line_numbers_match_git_with_form_feed_and_crlf(layout: tuple[Path, Path]) -> None:
+    # Git, rg i gold liczą linie tylko po "\n". `str.splitlines()` dzieli też na \f i  ,
+    # co przesuwa numerację względem wzorca.
+    repo = layout[0]
+    (repo / "ff.py").write_bytes(b"a = 1\n\x0c\ndef f():\r\n    s = '\xe2\x80\xa8'\n    return 2\n")
+    tools = RepoTools(repo, LIMITS)
+    assert len(tools.read_lines("ff.py")) == 5
+    assert tools.read("ff.py", 5, 5).text == "5:     return 2"
+    assert tools.read("ff.py", 3, 3).text == "3: def f():"
+    assert tools.grep("s = ").text == "ff.py:4:    s = '\u2028'"  # jedno trafienie, nie dwa
