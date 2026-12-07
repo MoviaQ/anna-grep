@@ -84,7 +84,7 @@ class RepoTools:
     # --- read ----------------------------------------------------------------------------
 
     def read_lines(self, rel_path: str) -> list[str]:
-        """Linie pliku tekstowego UTF-8 (bez znaków końca linii)."""
+        """Linie pliku tekstowego UTF-8 (bez `\\n` i końcowego `\\r`), numerowane jak w gicie."""
         real = self.resolve(rel_path)
         if not real.is_file():
             raise ToolError(f"to nie jest plik: {rel_path}")
@@ -96,7 +96,12 @@ class RepoTools:
         except UnicodeDecodeError as exc:
             # Odmowa zamiast cichego `errors="replace"`: model nie może dostać przekłamanej treści.
             raise ToolError(f"plik nie jest w UTF-8: {rel_path} ({exc.reason})") from None
-        return text.splitlines()
+        # Tylko "\n" kończy linię, tak jak w gicie, rg i gold (`regions.count_lines`).
+        # `str.splitlines()` dzieli też na \f, \x1c i \u2028, co przesuwa numerację.
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        return [line.removesuffix("\r") for line in lines]
 
     def read(self, rel_path: str, start_line: int = 1, end_line: int | None = None) -> ToolResult:
         """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1."""
@@ -204,7 +209,10 @@ class RepoTools:
         if proc.returncode != 0:
             stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
             raise ToolError(f"grep zakończył się błędem: {stderr}")
-        out = proc.stdout.decode("utf-8", errors="backslashreplace").splitlines()
+        # Jak w `read_lines`: tylko "\n" rozdziela trafienia (linia może zawierać \u2028).
+        out = proc.stdout.decode("utf-8", errors="backslashreplace").split("\n")
+        if out[-1] == "":
+            out.pop()
         if target == ".":
             # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
             out = [line.removeprefix("./") for line in out]
