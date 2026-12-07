@@ -181,3 +181,16 @@ def test_new_and_deleted_files():
     assert deleted.status == "deleted"
     assert deleted.old_path == "old.py"
     assert deleted.changed_lines == (1, 2)
+
+
+def test_status_comes_from_dev_null_headers_not_hunk_shape():
+    # Istniejący pusty plik, który dostaje treść, to zmiana, a nie nowy plik.
+    filled = "diff --git a/e.py b/e.py\n--- a/e.py\n+++ b/e.py\n@@ -0,0 +1,2 @@\n+a\n+b\n"
+    # Plik opróżniony, ale nieusunięty: zmienione linie zostają we wzorcu.
+    emptied = "diff --git a/e.py b/e.py\n--- a/e.py\n+++ b/e.py\n@@ -1,2 +0,0 @@\n-a\n-b\n"
+    f = _one(filled)
+    assert f.status == "modified"
+    assert f.insertions == (Insertion(insert_before=1),)
+    g = _one(emptied)
+    assert g.status == "modified"
+    assert g.changed_lines == (1, 2)

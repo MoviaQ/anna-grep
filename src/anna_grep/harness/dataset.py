@@ -72,10 +72,16 @@ def fetch(pin: DatasetPin, cache_dir: Path) -> Path:
     target = cache_dir / pin.name.replace("/", "__") / pin.revision / pin.file
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
-        partial = target.with_suffix(".part")
-        with urllib.request.urlopen(pin.url, timeout=120) as response:
-            partial.write_bytes(response.read())
-        partial.rename(target)
+        partial = target.with_name(target.name + ".part")
+        try:
+            with urllib.request.urlopen(pin.url, timeout=120) as response:
+                partial.write_bytes(response.read())
+            # Sprawdzamy przed przeniesieniem: zła kopia nigdy nie trafia pod docelową nazwę,
+            # więc następne uruchomienie pobierze plik od nowa zamiast utknąć na złej kopii.
+            verify_sha256(partial, pin.sha256)
+            partial.rename(target)
+        finally:
+            partial.unlink(missing_ok=True)
     # Sprawdzamy także plik z cache: mógł zostać zmieniony albo uszkodzony na dysku.
     verify_sha256(target, pin.sha256)
     return target

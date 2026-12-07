@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from anna_grep.harness.dataset import DatasetError, Task, verify_sha256
-from anna_grep.harness.git_repo import GitRepo
+from anna_grep.harness.git_repo import GitError, GitRepo
 from anna_grep.harness.gold import MAX_SCORED_FILES, build_record, exclusion_reason
 
 MODULE = """\
@@ -192,6 +192,34 @@ def test_apply_check_and_show_work_in_bare_clone(repo, tmp_path):
     assert bare_git.show(base, "pkg/m.py") == MODULE.encode()
 
 
+def test_rename_into_test_path_is_excluded(repo):
+    git, base = repo
+    patch = (
+        "diff --git a/pkg/m.py b/tests/test_m.py\nsimilarity index 100%\n"
+        "rename from pkg/m.py\nrename to tests/test_m.py\n"
+    )
+    rec = build_record(_task(base, patch), git, split="test", dataset_label="demo@rev")
+    assert rec["files"] == []
+    assert rec["excluded_files"] == [{"path": "pkg/m.py", "reason": "test_file"}]
+
+
+def test_has_commit_distinguishes_missing_commit_from_broken_repo(repo, tmp_path):
+    git, base = repo
+    assert git.has_commit(base) is True
+    assert git.has_commit("a" * 40) is False
+    with pytest.raises(GitError, match="repozytorium"):
+        GitRepo(tmp_path / "nie-ma").has_commit(base)
+
+
+@pytest.mark.parametrize("bad", ["--output=/tmp/x", "HEAD", "abc", "g" * 40])
+def test_commit_must_be_full_hex_sha(repo, bad):
+    git, _ = repo
+    with pytest.raises(GitError, match="sha"):
+        git.show(bad, "pkg/m.py")
+    with pytest.raises(GitError, match="sha"):
+        git.apply_check(bad, PATCH)
+
+
 def test_verify_sha256(tmp_path):
     p = tmp_path / "f.bin"
     p.write_bytes(b"abc")
@@ -199,3 +227,38 @@ def test_verify_sha256(tmp_path):
     verify_sha256(p, good)
     with pytest.raises(DatasetError, match="sha256"):
         verify_sha256(p, "0" * 64)
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def _pin(body: bytes):
+    import hashlib
+
+    from anna_grep.harness.dataset import DatasetPin
+
+    return DatasetPin("o/n", "r" * 40, "d/f.parquet", hashlib.sha256(body).hexdigest())
+
+
+def test_fetch_never_leaves_bad_download_in_cache(tmp_path, monkeypatch):
+    from anna_grep.harness import dataset
+
+    pin = _pin(b"good")
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", lambda *a, **k: _FakeResponse(b"bad"))
+    with pytest.raises(DatasetError, match="sha256"):
+        dataset.fetch(pin, tmp_path)
+    assert list(tmp_path.rglob("*.parquet*")) == []
+    # Kolejna próba pobiera od nowa i przechodzi, bo zła kopia nie została w cache.
+    monkeypatch.setattr(dataset.urllib.request, "urlopen", lambda *a, **k: _FakeResponse(b"good"))
+    assert dataset.fetch(pin, tmp_path).read_bytes() == b"good"

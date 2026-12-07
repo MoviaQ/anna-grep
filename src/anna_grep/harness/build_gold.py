@@ -20,7 +20,7 @@ from typing import Any
 
 from anna_grep.harness.dataset import PINS, Task, fetch, load_tasks
 from anna_grep.harness.git_repo import GitError, GitRepo
-from anna_grep.harness.gold import build_record
+from anna_grep.harness.gold import GoldError, build_record
 from anna_grep.harness.split import assign_splits
 
 log = logging.getLogger("build_gold")
@@ -53,7 +53,11 @@ def build_all(tasks: list[Task], repos_dir: Path, label: str, splits: dict[str, 
         if not ok:
             failures.append(f"{task.instance_id}: patch się nie nakłada: {message}")
             continue
-        records.append(build_record(task, git, splits[task.instance_id], label))
+        try:
+            records.append(build_record(task, git, splits[task.instance_id], label))
+        except GoldError as exc:
+            failures.append(f"{task.instance_id}: {exc}")
+            continue
         if i % 50 == 0:
             log.info("%d/%d", i, len(tasks))
     return records, failures

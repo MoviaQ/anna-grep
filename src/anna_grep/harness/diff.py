@@ -47,9 +47,11 @@ def _strip_prefix(name: str) -> str | None:
 
 
 def _status(patched_file) -> FileStatus:
-    if patched_file.is_added_file:
+    # Status bierzemy z nagłówków "/dev/null", a nie z kształtu hunków: `unidiff` uznaje
+    # za nowy także istniejący pusty plik, który dostaje treść ("@@ -0,0 +1,2 @@").
+    if patched_file.source_file == "/dev/null":
         return "added"
-    if patched_file.is_removed_file:
+    if patched_file.target_file == "/dev/null":
         return "deleted"
     if patched_file.is_rename:
         return "renamed"
