@@ -11,6 +11,7 @@ nie zapisuje: wzorzec zbudowany na niezgodnych danych byłby błędny.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import subprocess
@@ -66,7 +67,7 @@ def build_all(tasks: list[Task], repos_dir: Path, label: str, splits: dict[str, 
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--dataset", choices=sorted(PINS), default="verified")
     parser.add_argument("--repos", type=Path, default=Path("eval/repos"))
     parser.add_argument("--cache", type=Path, default=Path("eval/cache"))
@@ -97,13 +98,15 @@ def main(argv: list[str] | None = None) -> int:
 
     out.parent.mkdir(parents=True, exist_ok=True)
     lines = [json.dumps(record, ensure_ascii=False, sort_keys=False) + "\n" for record in records]
-    _write_text(out, "".join(lines))
+    text = "".join(lines)
+    _write_text(out, text)
     meta = {
         "dataset": pin.label,
         "dataset_key": args.dataset,
         "records": len(records),
         "splits": dict(sorted(Counter(r["split"] for r in records).items())),
         "fingerprint": source_fingerprint(Path(__file__).parent),
+        "gold_sha256": hashlib.sha256(text.encode()).hexdigest(),
     }
     _write_text(
         out.with_suffix(".meta.json"),

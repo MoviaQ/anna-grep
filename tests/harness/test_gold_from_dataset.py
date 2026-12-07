@@ -10,8 +10,7 @@ import json
 from pathlib import Path
 
 from anna_grep.harness.dataset import PINS, Task, fetch, load_tasks
-from anna_grep.harness.diff import parse_patch
-from anna_grep.harness.gold import MAX_SCORED_FILES, exclusion_reason
+from anna_grep.harness.gold import MAX_SCORED_FILES, plan_files
 from anna_grep.harness.regions import anchors_for
 from anna_grep.harness.split import assign_splits
 
@@ -27,19 +26,7 @@ def _records() -> dict[str, dict]:
 
 def _expected_files(task: Task) -> tuple[list, list[dict[str, str]]]:
     """Pliki wzorca i wykluczenia dokładnie według reguł z `gold.build_record`."""
-    scored, excluded = [], []
-    for fd in parse_patch(task.patch):
-        if fd.status == "added" or fd.old_path is None:
-            excluded.append({"path": fd.new_path or "", "reason": "added_file"})
-            continue
-        reason = exclusion_reason(fd.old_path) or (
-            exclusion_reason(fd.new_path) if fd.status == "renamed" and fd.new_path else None
-        )
-        if reason:
-            excluded.append({"path": fd.old_path, "reason": reason})
-        else:
-            scored.append(fd)
-    return scored, excluded
+    return plan_files(task)
 
 
 def test_gold_matches_pinned_dataset():

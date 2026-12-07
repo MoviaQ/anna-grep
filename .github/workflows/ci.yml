@@ -5,16 +5,27 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]  # D-018: macOS i Linux
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - name: Cache przypięty zbiór SWE-bench
+        uses: actions/cache@v4
+        with:
+          path: eval/cache
+          key: swebench-verified-030cfd7f-${{ runner.os }}
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
-      - run: uv run pytest
+      - run: uv run pyright
+      - run: uv run pytest --cov=anna_grep --cov-report=term-missing

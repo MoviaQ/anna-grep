@@ -7,5 +7,6 @@
     "dev-tune": 50,
     "test": 350
   },
-  "fingerprint": "3c635e72bf476fc9eaabfa41058308b9bc870981f8e96762db41f18082eab437"
+  "fingerprint": "1ace0791a232bf25feee268b40b31b80b4750234d2e836b8b4f3a6c949e5459c",
+  "gold_sha256": "87e2081fc36668a6954756cd664d9025cae4af553901642b667b31ca047a9f31"
 }

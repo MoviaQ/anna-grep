@@ -11,7 +11,9 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "pyright>=1.1.414",
     "pytest>=8",
+    "pytest-cov>=7.1.0",
     "ruff>=0.8",
 ]
 eval = [
@@ -50,3 +52,15 @@ src = ["src", "tests"]
 # UP: nowsza składnia Pythona, BLE: zakaz łapania gołego Exception,
 # S110: zakaz `except: pass` (zasada „żadnych cichych skrótów”).
 select = ["E", "W", "F", "I", "B", "UP", "BLE", "S110"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+
+[tool.coverage.run]
+source = ["anna_grep"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true

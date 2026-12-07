@@ -15,7 +15,7 @@ import ast
 import re
 import warnings
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 UnitKind = Literal["function", "class", "module", "boundary"]
 # function/class: definicje; statement: instrukcja poza definicjami (także nagłówek klasy);
@@ -49,10 +49,13 @@ def count_lines(source: str | bytes) -> int:
 
     `str.splitlines()` dzieli też na znaki typu \\f albo \\x1c, co przesunęłoby numerację.
     """
-    newline = b"\n" if isinstance(source, bytes) else "\n"
+    if isinstance(source, bytes):
+        if not source:
+            return 0
+        return source.count(b"\n") + (0 if source.endswith(b"\n") else 1)
     if not source:
         return 0
-    return source.count(newline) + (0 if source.endswith(newline) else 1)
+    return source.count("\n") + (0 if source.endswith("\n") else 1)
 
 
 def _is_blank_or_comment(line: bytes) -> bool:
@@ -65,8 +68,8 @@ def _is_blank_or_comment(line: bytes) -> bool:
 def _first_line(node: ast.AST) -> int:
     # `case` (ast.match_case) nie ma własnego numeru linii; zaczyna się od wzorca.
     if isinstance(node, ast.match_case):
-        return node.pattern.lineno
-    return node.lineno
+        return cast(ast.expr, node.pattern).lineno
+    return cast(ast.stmt, node).lineno
 
 
 def find_spans(source: str | bytes) -> list[Span]:
@@ -75,10 +78,10 @@ def find_spans(source: str | bytes) -> list[Span]:
     Bajty przekazujemy do `ast` bez dekodowania, bo wtedy `ast` sam uwzględnia deklarację
     kodowania z nagłówka pliku (np. `# -*- coding: latin-1 -*-` w starszym kodzie).
     """
-    lone_cr = rb"\r(?!\n)" if isinstance(source, bytes) else r"\r(?!\n)"
-    if re.search(lone_cr, source):
-        # git liczy linie tylko po \n, a `ast` także po samym \r. Numery linii regionów
-        # nie zgadzałyby się z numerami z patcha, więc zgłaszamy błąd zamiast złego wyniku.
+    if isinstance(source, bytes):
+        if re.search(rb"\r(?!\n)", source):
+            raise RegionError("lone_cr: plik zawiera znak \\r bez \\n; numeracja linii niepewna")
+    elif re.search(r"\r(?!\n)", source):
         raise RegionError("lone_cr: plik zawiera znak \\r bez \\n; numeracja linii niepewna")
     try:
         # Stary kod w repozytoriach generuje SyntaxWarning (np. "\d" w zwykłym napisie).
@@ -112,7 +115,7 @@ def find_spans(source: str | bytes) -> list[Span]:
         if isinstance(children, list) and children and isinstance(children[0], ast.AST):
             spans.append(Span(start, header_end(start, children[0]), "statement", f"{name}_header"))
         else:
-            spans.append(Span(start, child.end_lineno or start, "statement", name))
+            spans.append(Span(start, cast(ast.stmt, child).end_lineno or start, "statement", name))
 
     def visit(node: ast.AST, prefix: str) -> None:
         for child in ast.iter_child_nodes(node):
