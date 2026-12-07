@@ -197,3 +197,63 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Zastępuje:** część „Propozycja” w D-018
 - **Decyzja:** Wspólnym programem do uruchamiania modelu jest llama.cpp (pliki GGUF), na macOS i na Linuksie. Wszystkie pomiary jakości i czasu robimy na nim. MLX to tylko opcja przyspieszenia na Macu, dodawana wyłącznie wtedy, gdy pomiar pokaże zysk przy tej samej jakości.
 - **Powód:** jeden format i jeden program na obu platformach, a ColGrep-Agent-2B też jest wydany jako GGUF, więc porównanie odbywa się na tym samym silniku.
+
+## D-025: Trafienie w linie
+
+- **Data:** 2026-12-07
+- **Status:** Przyjęte
+- **Uzupełnia:** D-006, D-021
+- **Decyzja:** Hybryda. **Kompletność** linii liczymy względem jednostek wzorca ze starej strony gold patcha: każda zmieniona lub usunięta linia to jedna jednostka, a każde miejsce samego dopisania to też **jedna** jednostka, trafiona, gdy odpowiedź zawiera linię tuż przed miejscem wstawienia albo tuż po nim. **Precyzję** liczymy względem regionu: najmniejszej funkcji lub metody (z dekoratorami) w wersji `base_commit`, w której leży jednostka, wyznaczonej przez `ast`. Zwrócone linie w regionie nie są błędem, linie poza regionem są. F1 linii to średnia harmoniczna obu. Osobno raportujemy ciasność.
+- **Powód poprawki „dopisanie = 1 jednostka”:** bez niej każde dopisanie ważyłoby podwójnie (linia przed i linia po), choć to jedno miejsce w kodzie.
+- **Otwarte:** region dla jednostek poza funkcją (ciało klasy, poziom modułu, dopisanie między dwiema definicjami). Najpierw pomiar w etapie 1, potem osobny wpis.
+- **Odrzucone:** tylko zmienione linie (każda linia obok zmiany byłaby błędem precyzji) i cała funkcja jako wzorzec (nagradza zwracanie dużych zakresów).
+
+## D-026: Podział zadań
+
+- **Data:** 2026-12-07
+- **Status:** Przyjęte
+- **Zastępuje:** punkt „Podział” w D-005 (limit 4–5 zadań na repo i rozmiary dev 30 / test 100)
+- **Decyzja:** Wszystkie 500 zadań SWE-bench Verified dzielimy na trzy części: `dev-tune` 50 (strojenie), `dev-select` 100 (wyłącznie konkurs modeli bazowych z D-023) i `test` 350 (zamknięty do końca). Losowo, proporcjonalnie do liczby zadań w repozytorium (reguła największych reszt), ze stałym ziarnem, bez limitu na repozytorium. Wyniki podajemy też osobno dla każdego repozytorium.
+- **Powód:** wybór modelu bazowego to decyzja na podstawie wyników, więc zrobiony na teście „zużyłby” test. Limit 4–5 zadań na repo dałby test około 60 zadań i bardzo szerokie przedziały ufności.
+- **Skutek:** django ma 46% zadań, więc średnia ogólna jest w dużej mierze wynikiem na django. Dlatego wyniki per repozytorium są obowiązkowe.
+
+## D-027: Kontrola harnessu na SWE-bench Lite
+
+- **Data:** 2026-12-07
+- **Status:** Przyjęte
+- **Decyzja:** ColGrep-Agent-2B uruchamiamy w jego własnym harnessie na SWE-bench Lite, a jego odpowiedzi liczymy naszym gold i naszymi metrykami. Wynik około 76 F1 plików (jak na karcie modelu) znaczy, że nasz gold i metryki są zgodne z jego. Przebieg w naszym harnessie (budżet D-020) to osobny, zwykły wynik i nie musi dać 76.
+- **Powód:** karta podaje wynik przy 10 turach, a nasz budżet to 4 tury. Różnica w naszym harnessie mogłaby wynikać z budżetu, a nie z błędu, więc nie nadaje się na kontrolę.
+- **Skutek:** program budujący gold przyjmuje nazwę zbioru i rewizję jako parametry, bo Lite nie jest podzbiorem Verified.
+
+## D-028: Region dla jednostek poza funkcją
+
+- **Data:** 2026-12-07
+- **Status:** Przyjęte (właściciel, 2026-12-07)
+- **Uzupełnia:** D-025 (punkt „Otwarte”)
+- **Pomiar** (`eval/tasks/gold_stats.md`, 498 zadań eligible): 84,9% jednostek wzorca leży w funkcjach, 3,4% w ciele klasy, 7,9% na poziomie modułu, 3,9% to dopisania na granicy (np. nowa metoda między dwiema istniejącymi albo kod dopisany za ostatnią funkcją pliku). Tylko 329 z 498 zadań ma wszystkie jednostki w funkcjach, więc reguła dotyczy co trzeciego zadania.
+- **Dlaczego nie cała klasa:** regiony klas mają medianę 122 linii, p95 2332 i maksimum 4103. Klasa jako region robi z precyzji miarę bez znaczenia.
+- **Decyzja:**
+  - jednostki `class` i `module`: regionem jest najmniejsza instrukcja (węzeł `ast`), w której leży linia, np. całe przypisanie albo cały import;
+  - instrukcja złożona (klasa, `if`, `for`, `while`, `with`, `try`, `match`, `except`, `case`) ma za region tylko swój nagłówek: od pierwszej linii (z dekoratorami) do linii z dwukropkiem; linie w jej środku należą do instrukcji wewnętrznych;
+  - linia, która nie należy do żadnej instrukcji (pusta, komentarz, `else:`, `finally:`): regionem jest ta jedna linia;
+  - dopisanie `boundary`: regionem są same dwie kotwice (linia przed i linia po); dopisanie `class` albo `module`: najmniejsze instrukcje obu kotwic.
+- **Skutek zmierzony po wdrożeniu:** regiony-instrukcje mają medianę 1 linii, p95 95, max 296. Największe to docstringi modułów i klas (20 regionów, mediana 87 linii) oraz jedno przypisanie dużego słownika (95 linii). Przy zmianie jednego słowa w długim docstringu precyzja jest więc łagodna; zostawiamy to, bo docstring to jedna instrukcja i mniejszej jednostki `ast` nie ma.
+
+## D-029: Limit odpowiedzi w egzaminie
+
+- **Data:** 2026-12-07
+- **Status:** Przyjęte (właściciel, 2026-12-07)
+- **Uzupełnia:** D-015 (punkt „Limit z danych”)
+- **Pomiar** (SWE-bench Verified, 498 zadań eligible): 498 z 500 zadań ma ≤5 plików w patchu. Suma linii wszystkich regionów wzorca na zadanie (po D-028): mediana 35, p90 161, p95 232, max 1293. Mieści się w 100 liniach w 80% zadań, w 200 w 94%, w 300 w 97%.
+- **Decyzja:** limit linii nie jest dziś ustalany na sztywno. Limit plików to 5 (D-015). Odpowiedź systemu jest uporządkowana od najpewniejszej pozycji, a metryki linii liczymy dla progów 100, 200 i 300 linii, ucinając odpowiedź od końca listy. Główny próg wybieramy na dev-select, na podstawie wyników baseline'ów i modeli (etapy 4–6), zanim ktokolwiek zobaczy wyniki na test.
+- **Dlaczego:** wybór jednej liczby przed pomiarem byłby zgadywaniem. Kilka progów pokazuje, od którego limitu systemy przestają zyskiwać; każdy próg kosztuje kontekst głównego agenta (300 linii to kilka tysięcy tokenów).
+
+## D-030: Bramki jakości harnessu
+
+- **Data:** 2026-12-07
+- **Status:** Propozycja
+- **Uzupełnia:** D-005, D-006
+- **Decyzja:** `gold.jsonl` jest artefaktem związanym z kodem. `gold.meta.json` zapisuje odcisk surowych bajtów modułów budujących gold (`build_gold`, `dataset`, `diff`, `fingerprint`, `git_repo`, `gold`, `regions`, `split`) oraz sha256 samego pliku. CI wymaga zgodności obu; ręczna edycja wzorca albo zmiana logiki bez regeneracji kończy się błędem.
+- **CI dodatkowo:** test zgodności z przypiętym zbiorem (bez klonów) na Ubuntu i macOS, próg pokrycia 80%, `pyright` w trybie basic, cache przypiętego parquetu, limit czasu joba i anulowanie nieaktualnych przebiegów PR.
+- **Dlaczego:** bez tego zielone CI nie dowodzi, że gold odpowiada kodowi ani że metryki liczą się na aktualnym wzorcu.
+- **Odrzucone:** odcisk z `ast.unparse` (zależy od wersji Pythona) i pełny test z klonami w każdym PR (1,7 GB, zbyt wolny).
