@@ -54,7 +54,9 @@ def test_limit_keeps_order_and_reports_truncation() -> None:
 def test_prf_conventions() -> None:
     assert prf(set(), {1}) == PRF(0.0, 0.0, 0.0)
     assert prf({2}, {1}) == PRF(0.0, 0.0, 0.0)
-    assert prf({1, 2}, {1}) == PRF(0.5, 1.0, pytest.approx(2 / 3))
+    mixed = prf({1, 2}, {1})
+    assert (mixed.precision, mixed.recall) == (0.5, 1.0)
+    assert mixed.f1 == pytest.approx(2 / 3)
     with pytest.raises(ValueError):
         prf({1}, set())
 
