@@ -81,9 +81,15 @@ def test_build_all_reports_missing_commit_and_failed_patch(tmp_path, monkeypatch
 def test_main_writes_gold_and_matching_meta(tmp_path, monkeypatch):
     out = tmp_path / "tasks" / "gold_lite.jsonl"
     record = {"instance_id": TASK.instance_id, "split": "lite", "files": []}
+    calls: list[tuple] = []
     monkeypatch.setattr(build_gold, "fetch", lambda pin, cache: tmp_path / "data.parquet")
     monkeypatch.setattr(build_gold, "load_tasks", lambda path: [TASK])
-    monkeypatch.setattr(build_gold, "build_all", lambda *args: ([record], []))
+
+    def fake_build_all(*args):
+        calls.append(args)
+        return [record], []
+
+    monkeypatch.setattr(build_gold, "build_all", fake_build_all)
     rc = build_gold.main(
         [
             "--dataset",
@@ -97,6 +103,9 @@ def test_main_writes_gold_and_matching_meta(tmp_path, monkeypatch):
         ]
     )
     assert rc == 0
+    assert calls[0][0] == [TASK]
+    assert calls[0][2] == build_gold.PINS["lite"].label
+    assert calls[0][3] == {TASK.instance_id: "lite"}
     gold_bytes = out.read_bytes()
     meta = json.loads(out.with_suffix(".meta.json").read_text(encoding="utf-8"))
     assert meta["records"] == 1

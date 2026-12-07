@@ -36,9 +36,10 @@ default-groups = ["dev", "eval"]
 testpaths = ["tests"]
 # Testy z markerem `data` potrzebują klonów repozytoriów i pobranego zbioru (eval/repos, eval/cache),
 # których CI nie ma. Domyślnie są pomijane; uruchamia się je ręcznie: `uv run pytest -m data`.
-addopts = "-ra --strict-markers -m 'not data'"
+addopts = "-ra --strict-markers -m 'not data and not network'"
 markers = [
     "data: wymaga pobranego zbioru SWE-bench i klonów repozytoriów (uruchamiane ręcznie)",
+    "network: wymaga sieci (pobranie przypiętego zbioru); w CI uruchamiane, lokalnie domyślnie pomijane",
 ]
 
 [tool.ruff]

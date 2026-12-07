@@ -3,7 +3,7 @@
 import pytest
 
 from anna_grep.harness.git_repo import GitRepo
-from anna_grep.harness.gold_sample import render_file, sample_category, select_sample
+from anna_grep.harness.gold_sample import raw_url, render_file, sample_category, select_sample
 
 
 def _record(instance_id: str, kinds: dict[str, int], split: str = "dev-tune") -> dict:
@@ -28,8 +28,9 @@ def _pool() -> list[dict]:
 def test_sample_category_uses_rarest_kind():
     assert sample_category(_record("a", {"boundary": 1, "function": 2})) == "boundary"
     assert sample_category(_record("b", {"class": 1, "module": 1})) == "class"
-    assert sample_category(_record("c", {"module": 1})) == "module"
-    assert sample_category(_record("d", {"function": 3})) == "function-only"
+    assert sample_category(_record("c", {"class": 1, "boundary": 1})) == "class"
+    assert sample_category(_record("d", {"module": 1})) == "module"
+    assert sample_category(_record("e", {"function": 3})) == "function-only"
 
 
 def test_select_sample_is_stratified_and_deterministic():
@@ -54,6 +55,17 @@ def test_select_sample_reads_only_dev_tune_and_eligible():
 def test_select_sample_fails_instead_of_silently_returning_less():
     with pytest.raises(ValueError, match="potrzeba 100"):
         select_sample(_pool(), 100)
+    with pytest.raises(ValueError, match="nieujemne"):
+        select_sample(_pool(), -1)
+
+
+def test_raw_url_quotes_path_but_keeps_directories():
+    url = raw_url("django/django", "a" * 40, "django/db/models/query.py")
+    assert (
+        url
+        == f"https://raw.githubusercontent.com/django/django/{'a' * 40}/django/db/models/query.py"
+    )
+    assert "a%20b.py" in raw_url("django/django", "a" * 40, "a b.py")
 
 
 class _FakeGit(GitRepo):
