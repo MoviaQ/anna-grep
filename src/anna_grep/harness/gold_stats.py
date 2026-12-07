@@ -78,25 +78,31 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
     tasks_with_kind: Counter[str] = Counter()
     region_sizes: list[int] = []
     region_lines_per_task: list[int] = []
+    function_lines_per_task: list[int] = []
     files_per_task: list[int] = []
     tasks_function_only = 0
     for r in eligible:
         files_per_task.append(len(r["files"]))
         task_kinds: Counter[str] = Counter()
-        total = 0
+        total = function_total = 0
         for f in r["files"]:
             task_kinds.update(f["unit_kinds"])
             # Regiony mogą się zagnieżdżać (klasa zawiera metodę), więc liczymy sumę linii
             # jako rozmiar zbioru linii, a nie sumę długości.
             covered: set[int] = set()
+            covered_functions: set[int] = set()
             for reg in f["regions"]:
                 region_sizes.append(reg["end"] - reg["start"] + 1)
                 covered.update(range(reg["start"], reg["end"] + 1))
+                if reg["kind"] == "function":
+                    covered_functions.update(range(reg["start"], reg["end"] + 1))
             total += len(covered)
+            function_total += len(covered_functions)
         kinds.update(task_kinds)
         tasks_with_kind.update(task_kinds.keys())
         tasks_function_only += set(task_kinds) == {"function"}
         region_lines_per_task.append(total)
+        function_lines_per_task.append(function_total)
 
     units = sum(kinds.values())
     lines = [
@@ -127,6 +133,13 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         f"- pojedynczy region: {describe(region_sizes)}",
         f"- suma linii regionów na zadanie (bez jednostek module/boundary): "
         f"{describe(region_lines_per_task)}",
+        f"- suma linii samych regionów-funkcji na zadanie (podstawa D-029): "
+        f"{describe(function_lines_per_task)}; mieści się w 100/200/300 liniach w "
+        + "/".join(
+            f"{100 * sum(x <= k for x in function_lines_per_task) / len(eligible):.0f}%"
+            for k in (100, 200, 300)
+        )
+        + " zadań",
         "",
     ]
     return lines

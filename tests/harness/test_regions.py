@@ -86,3 +86,24 @@ def test_count_lines_matches_git_not_splitlines():
 def test_syntax_error_is_explicit():
     with pytest.raises(RegionError, match="ast_parse_failed"):
         find_spans("print 'python 2'\n")
+
+
+@pytest.mark.parametrize(
+    ("source", "insert_before", "expected_kind"),
+    [
+        # Dopisanie przed definicją w linii 1 albo za ostatnią funkcją: granica, nie funkcja.
+        ("@dec\ndef f():\n    pass\n", 1, "boundary"),
+        ("@dec\ndef f():\n    pass\n", 4, "boundary"),
+        ("x = 1\n", 2, "module"),
+    ],
+)
+def test_file_edge_counts_as_module_side(source, insert_before, expected_kind):
+    spans = find_spans(source)
+    kind, _ = region_for_insertion(spans, anchors_for(insert_before, count_lines(source)))
+    assert kind == expected_kind
+
+
+def test_lone_carriage_return_is_explicit_error():
+    # git nie traktuje samego \r jako końca linii, a ast tak: numeracja by się rozjechała.
+    with pytest.raises(RegionError, match="lone_cr"):
+        find_spans(b"a = 1\rdef f():\r    pass\r")

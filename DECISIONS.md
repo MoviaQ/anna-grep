@@ -230,8 +230,8 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Data:** 2026-12-07
 - **Status:** Propozycja
 - **Uzupełnia:** D-025 (punkt „Otwarte”)
-- **Pomiar** (`eval/tasks/gold_stats.md`, 498 zadań eligible): 85,2% jednostek wzorca leży w funkcjach, 3,4% w ciele klasy, 7,9% na poziomie modułu, 3,5% to dopisania na granicy (np. nowa metoda między dwiema istniejącymi). Tylko 330 z 498 zadań ma wszystkie jednostki w funkcjach, więc reguła dotyczy co trzeciego zadania.
-- **Dlaczego nie cała klasa:** regiony klas mają medianę 113 linii, p95 2332 i maksimum 4103. Klasa jako region robi z precyzji miarę bez znaczenia.
+- **Pomiar** (`eval/tasks/gold_stats.md`, 498 zadań eligible): 84,9% jednostek wzorca leży w funkcjach, 3,4% w ciele klasy, 7,9% na poziomie modułu, 3,9% to dopisania na granicy (np. nowa metoda między dwiema istniejącymi albo kod dopisany za ostatnią funkcją pliku). Tylko 329 z 498 zadań ma wszystkie jednostki w funkcjach, więc reguła dotyczy co trzeciego zadania.
+- **Dlaczego nie cała klasa:** regiony klas mają medianę 122 linii, p95 2332 i maksimum 4103. Klasa jako region robi z precyzji miarę bez znaczenia.
 - **Propozycja:** dla jednostek `class` i `module` regionem jest najmniejsza instrukcja (węzeł `ast`), w której leży linia, np. całe przypisanie albo cały import. Dla dopisań `boundary` regionem są same dwie kotwice (linia przed i linia po).
 - **Do zatwierdzenia przez właściciela.** Po zatwierdzeniu gold dostaje te regiony w etapie 2.
 

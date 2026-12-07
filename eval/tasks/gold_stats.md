@@ -21,14 +21,15 @@
 
 | rodzaj | jednostek | % jednostek | zadań z ≥1 taką jednostką |
 |---|---|---|---|
-| function | 2232 | 85.2% | 455 |
-| class | 89 | 3.4% | 46 |
+| function | 2225 | 84.9% | 455 |
+| class | 88 | 3.4% | 45 |
 | module | 206 | 7.9% | 93 |
-| boundary | 93 | 3.5% | 60 |
+| boundary | 101 | 3.9% | 67 |
 
-Zadania, w których wszystkie jednostki leżą w funkcjach: 330 z 498.
+Zadania, w których wszystkie jednostki leżą w funkcjach: 329 z 498.
 
 ### Wielkość regionów (funkcja lub klasa), w liniach
 
-- pojedynczy region: mediana 27, p90 121, p95 179, max 4103
+- pojedynczy region: mediana 28, p90 122, p95 179, max 4103
 - suma linii regionów na zadanie (bez jednostek module/boundary): mediana 38.5, p90 185, p95 358, max 4103
+- suma linii samych regionów-funkcji na zadanie (podstawa D-029): mediana 34, p90 147, p95 223, max 966; mieści się w 100/200/300 liniach w 81%/94%/97% zadań

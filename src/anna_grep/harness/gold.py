@@ -104,7 +104,10 @@ def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> d
             excluded.append({"path": fd.new_path or "", "reason": "added_file"})
             continue
         path = fd.old_path
-        reason = exclusion_reason(path)
+        # Przy zmianie nazwy sprawdzamy obie ścieżki: plik przeniesiony do testów to test.
+        reason = exclusion_reason(path) or (
+            exclusion_reason(fd.new_path) if fd.status == "renamed" and fd.new_path else None
+        )
         if reason:
             excluded.append({"path": path, "reason": reason})
             continue

@@ -13,6 +13,7 @@ a decyzja zapada po pomiarze.
 """
 
 import ast
+import re
 import warnings
 from dataclasses import dataclass
 from typing import Literal
@@ -56,6 +57,11 @@ def find_spans(source: str | bytes) -> list[Span]:
     Bajty przekazujemy do `ast` bez dekodowania, bo wtedy `ast` sam uwzględnia deklarację
     kodowania z nagłówka pliku (np. `# -*- coding: latin-1 -*-` w starszym kodzie).
     """
+    lone_cr = rb"\r(?!\n)" if isinstance(source, bytes) else r"\r(?!\n)"
+    if re.search(lone_cr, source):
+        # git liczy linie tylko po \n, a `ast` także po samym \r. Numery linii regionów
+        # nie zgadzałyby się z numerami z patcha, więc zgłaszamy błąd zamiast złego wyniku.
+        raise RegionError("lone_cr: plik zawiera znak \\r bez \\n; numeracja linii niepewna")
     try:
         # Stary kod w repozytoriach generuje SyntaxWarning (np. "\d" w zwykłym napisie).
         # Ostrzeżenia nie zmieniają drzewa składni, a zaśmiecałyby wynik dla 500 zadań.
@@ -102,8 +108,12 @@ def anchors_for(insert_before: int, n_lines: int) -> tuple[int | None, int | Non
 def region_for_insertion(
     spans: list[Span], anchors: tuple[int | None, int | None]
 ) -> tuple[UnitKind, Span | None]:
-    """Rodzaj i region dopisania na podstawie regionów jego istniejących kotwic."""
-    regions = {region_for_line(spans, a) for a in anchors if a is not None}
+    """Rodzaj i region dopisania na podstawie regionów obu kotwic.
+
+    Brak kotwicy (początek albo koniec pliku) to strona modułu (region None). Dzięki temu
+    dopisanie za ostatnią funkcją pliku jest granicą, a nie wnętrzem tej funkcji.
+    """
+    regions = {region_for_line(spans, a) if a is not None else None for a in anchors}
     if len(regions) != 1:
         return "boundary", None
     (region,) = regions
