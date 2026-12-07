@@ -1,0 +1,196 @@
+import os
+from pathlib import Path
+
+import pytest
+
+from anna_grep.tools import Limits, RepoTools, ToolError
+
+LIMITS = Limits(
+    max_read_lines=50,
+    max_grep_matches=50,
+    max_glob_results=50,
+    max_line_chars=200,
+    grep_timeout_s=10.0,
+)
+
+
+@pytest.fixture
+def layout(tmp_path: Path) -> tuple[Path, Path]:
+    """Repozytorium z typowymi pułapkami i sekret obok niego, poza repozytorium."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("TOKEN=abc123\n")
+
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "mod.py").write_text("def foo():\n    return 1\n\n\ndef bar():\n    return 2\n")
+    (repo / "README.md").write_text("hello\n")
+    (repo / ".git").mkdir()
+    (repo / ".git" / "config").write_text("[core]\nTOKEN=gitsecret\n")
+    (repo / "bin.dat").write_bytes(b"\x00\x01\x02")
+    (repo / "latin1.txt").write_bytes("zażółć".encode("latin-1", errors="replace"))
+    (repo / "empty.py").write_text("")
+    os.symlink(outside / "secret.txt", repo / "link_file")
+    os.symlink(outside, repo / "link_dir")
+    os.symlink(repo / "pkg" / "mod.py", repo / "inner_link.py")
+    os.symlink(repo / "loop_a", repo / "loop_b")
+    os.symlink(repo / "loop_b", repo / "loop_a")
+    return repo, outside
+
+
+@pytest.fixture
+def tools(layout: tuple[Path, Path]) -> RepoTools:
+    return RepoTools(layout[0], LIMITS)
+
+
+# --- ucieczki z repozytorium: każda musi być zablokowana przez program ---------------------
+
+ESCAPES = [
+    "../outside/secret.txt",
+    "pkg/../../outside/secret.txt",
+    "link_file",
+    "link_dir/secret.txt",
+    ".git/config",
+    "loop_a",
+    "no_such_file",
+]
+
+
+@pytest.mark.parametrize("path", ESCAPES)
+def test_read_refuses_escape(tools: RepoTools, path: str) -> None:
+    with pytest.raises(ToolError):
+        tools.read(path)
+
+
+def test_read_refuses_absolute_path(tools: RepoTools, layout: tuple[Path, Path]) -> None:
+    with pytest.raises(ToolError, match="względna"):
+        tools.read(str(layout[1] / "secret.txt"))
+
+
+def test_read_refuses_nul(tools: RepoTools) -> None:
+    with pytest.raises(ToolError, match="NUL"):
+        tools.read("pkg/mod.py\x00")
+
+
+@pytest.mark.parametrize("path", ESCAPES[:5])
+def test_grep_refuses_escape_path(tools: RepoTools, path: str) -> None:
+    with pytest.raises(ToolError):
+        tools.grep("TOKEN", path)
+
+
+def test_grep_does_not_follow_symlinks_or_read_git(tools: RepoTools) -> None:
+    result = tools.grep("TOKEN")
+    assert result.text == ""
+
+
+def test_grep_pattern_that_looks_like_a_flag_is_a_pattern(tools: RepoTools) -> None:
+    # `--files` jako wzorzec nie może zmienić trybu ripgrepa.
+    assert tools.grep("--files").text == ""
+
+
+def test_grep_ignores_user_ripgrep_config(
+    tools: RepoTools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "rgrc"
+    # `--replace` zmieniłby treść trafień; bez `--no-config` model dostałby przekłamany wynik.
+    cfg.write_text("--replace=PODMIENIONE\n")
+    monkeypatch.setenv("RIPGREP_CONFIG_PATH", str(cfg))
+    assert tools.grep("hello").text == "README.md:1:hello"
+
+
+def test_glob_does_not_list_outside_or_git(tools: RepoTools) -> None:
+    result = tools.glob("**/*")
+    listed = result.text.splitlines()
+    assert "pkg/mod.py" in listed
+    assert "inner_link.py" in listed  # dowiązanie wewnątrz repozytorium jest dozwolone
+    assert not any("secret" in line or line.startswith(".git") for line in listed[:-1])
+    assert "link_file" not in listed
+    assert listed[-1].startswith("[pominięto ")
+
+
+@pytest.mark.parametrize("pattern", ["../*", "/etc/*", "pkg/../../*"])
+def test_glob_refuses_escaping_patterns(tools: RepoTools, pattern: str) -> None:
+    with pytest.raises(ToolError):
+        tools.glob(pattern)
+
+
+def test_root_must_exist(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        RepoTools(tmp_path / "missing", LIMITS)
+
+
+# --- zwykłe działanie -------------------------------------------------------------------
+
+
+def test_read_numbers_lines(tools: RepoTools) -> None:
+    result = tools.read("pkg/mod.py", 5, 6)
+    assert result.text == "5: def bar():\n6:     return 2"
+    assert not result.truncated
+
+
+def test_read_via_inner_symlink(tools: RepoTools) -> None:
+    assert tools.read("inner_link.py", 1, 1).text == "1: def foo():"
+
+
+def test_read_range_errors_are_refused_not_clamped(tools: RepoTools) -> None:
+    with pytest.raises(ToolError, match="poza plikiem"):
+        tools.read("pkg/mod.py", 1, 99)
+    with pytest.raises(ToolError, match="poza plikiem"):
+        tools.read("pkg/mod.py", 99)
+    with pytest.raises(ToolError, match=">="):
+        tools.read("pkg/mod.py", 0)
+    with pytest.raises(ToolError, match="całkowitą"):
+        tools.read("pkg/mod.py", True)
+
+
+def test_read_refuses_binary_and_non_utf8(tools: RepoTools) -> None:
+    with pytest.raises(ToolError, match="binarny"):
+        tools.read("bin.dat")
+    with pytest.raises(ToolError, match="UTF-8"):
+        tools.read("latin1.txt")
+
+
+def test_read_empty_file(tools: RepoTools) -> None:
+    assert tools.read("empty.py").text == ""
+
+
+def test_read_truncation_is_explicit(layout: tuple[Path, Path]) -> None:
+    repo = layout[0]
+    (repo / "long.py").write_text("".join(f"x{i}\n" for i in range(1, 11)))
+    small = RepoTools(repo, Limits(3, 2, 2, 5, 10.0))
+    result = small.read("long.py")
+    assert result.text == "1: x1\n2: x2\n3: x3"
+    assert result.truncated and result.omitted == 7
+
+
+def test_long_lines_are_clipped_with_marker(layout: tuple[Path, Path]) -> None:
+    repo = layout[0]
+    (repo / "wide.py").write_text("a" * 12 + "\n")
+    small = RepoTools(repo, Limits(3, 2, 2, 5, 10.0))
+    assert small.read("wide.py").text == "1: aaaaa… [+7 znaków]"
+
+
+def test_grep_finds_and_truncates(layout: tuple[Path, Path]) -> None:
+    small = RepoTools(layout[0], Limits(3, 1, 2, 200, 10.0))
+    result = small.grep("return")
+    assert result.text == "pkg/mod.py:2:    return 1"
+    assert result.truncated and result.omitted >= 1
+
+
+def test_grep_invalid_regex_is_reported(tools: RepoTools) -> None:
+    with pytest.raises(ToolError, match="grep"):
+        tools.grep("(")
+
+
+def test_glob_truncation(layout: tuple[Path, Path]) -> None:
+    small = RepoTools(layout[0], Limits(3, 2, 1, 200, 10.0))
+    result = small.glob("*.md")
+    assert result.text == "README.md"
+    assert not result.truncated
+    result = small.glob("**/*.py")
+    assert result.truncated and result.omitted >= 1
+
+
+def test_limits_reject_non_positive() -> None:
+    with pytest.raises(ValueError):
+        Limits(0, 1, 1, 1, 1.0)
