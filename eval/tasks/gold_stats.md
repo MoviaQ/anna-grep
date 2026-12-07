@@ -17,7 +17,7 @@
 - pliki, których `ast` nie przeczytał: 0
 - pliki wzorca na zadanie (eligible): mediana 1, p90 2, p95 2, max 5
 
-### Jednostki wzorca wg rodzaju regionu (D-025, pytanie otwarte)
+### Jednostki wzorca wg rodzaju (D-025, D-028)
 
 | rodzaj | jednostek | % jednostek | zadań z ≥1 taką jednostką |
 |---|---|---|---|
@@ -28,8 +28,14 @@
 
 Zadania, w których wszystkie jednostki leżą w funkcjach: 329 z 498.
 
-### Wielkość regionów (funkcja lub klasa), w liniach
+### Wielkość regionów wg rodzaju (D-028), w liniach
 
-- pojedynczy region: mediana 28, p90 122, p95 179, max 4103
-- suma linii regionów na zadanie (bez jednostek module/boundary): mediana 38.5, p90 185, p95 358, max 4103
-- suma linii samych regionów-funkcji na zadanie (podstawa D-029): mediana 34, p90 147, p95 223, max 966; mieści się w 100/200/300 liniach w 81%/94%/97% zadań
+- anchor: mediana 1, p90 1, p95 1, max 1
+- function: mediana 25, p90 102, p95 145, max 535
+- line: mediana 1, p90 1, p95 1, max 1
+- statement: mediana 1, p90 25, p95 95, max 296
+
+### Suma linii regionów na zadanie (podstawa progów D-029)
+
+- wszystkie regiony: mediana 35, p90 161, p95 232, max 1293; mieści się w 80%/94%/97% (progi 100/200/300 linii) zadań
+- same regiony-funkcje: mediana 34, p90 147, p95 223, max 966; mieści się w 81%/94%/97% (progi 100/200/300 linii) zadań

@@ -88,7 +88,11 @@ def test_record_has_lines_regions_and_explicit_exclusions(repo):
     # Dopisanie h() między f i g: linia przed (4) i po (5) leżą poza funkcjami.
     assert m["insertions"] == [{"before": 4, "after": 5}]
     assert m["unit_kinds"] == {"function": 1, "boundary": 1}
-    assert m["regions"] == [{"start": 1, "end": 2, "kind": "function", "name": "f"}]
+    assert m["regions"] == [
+        {"start": 1, "end": 2, "kind": "function", "name": "f"},
+        {"start": 4, "end": 4, "kind": "anchor", "name": "before"},
+        {"start": 5, "end": 5, "kind": "anchor", "name": "after"},
+    ]
     assert rec["excluded_files"] == [
         {"path": "pkg/new.py", "reason": "added_file"},
         {"path": "docs/index.rst", "reason": "non_python"},
