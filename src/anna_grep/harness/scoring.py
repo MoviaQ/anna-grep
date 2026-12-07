@@ -151,6 +151,7 @@ class TaskScore:
     n_lines_correct: int
     n_lines_wrong: int
     n_lines_unscored: int
+    n_lines_repeated: int  # linie zwrócone więcej niż raz (D-031): zjadają budżet, nic nie dają
 
 
 def score_task(predicted: Sequence[Location], gold: GoldTask) -> TaskScore:
@@ -205,6 +206,8 @@ def score_task(predicted: Sequence[Location], gold: GoldTask) -> TaskScore:
         n_lines_correct=correct,
         n_lines_wrong=wrong,
         n_lines_unscored=unscored,
+        n_lines_repeated=sum(loc.n_lines for loc in predicted)
+        - sum(len(lines) for lines in pred_lines.values()),
     )
 
 

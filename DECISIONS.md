@@ -261,11 +261,12 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-031: Szczegóły punktacji, których D-025 i D-029 nie rozstrzygają
 
 - **Data:** 2026-12-07
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-07; ucięcie przez skracanie zakresu)
 - **Uzupełnia:** D-025, D-029, D-006
 - **Kod:** `src/anna_grep/harness/scoring.py`, `anna_grep.answer.truncate`.
-- **Propozycja:**
-  - **ucięcie do progu linii:** liczymy linie każdego zakresu, także powtórzone (serwer MCP wkleja kod dla każdej pozycji osobno). Zakres, który nie mieści się w całości, jest skracany do pozostałego budżetu, a dalsze pozycje odpadają. Alternatywa (pomijanie całej pozycji, jak w D-015 „giną pozycje”) dawałaby zero zadaniu z jednym zakresem dłuższym niż próg;
+- **Ustalenia:**
+  - **ucięcie do progu linii (przyjęte: skracanie):** liczymy linie każdego zakresu, także powtórzone (serwer MCP wkleja kod dla każdej pozycji osobno). Zakres, który nie mieści się w całości, jest skracany do pozostałego budżetu, a dalsze pozycje odpadają. Alternatywa (pomijanie całej pozycji, jak w D-015 „giną pozycje”) dawałaby zero zadaniu z jednym zakresem dłuższym niż próg;
+  - **powtórzenia:** dla anna-grep powtórzona linia to błąd jakości odpowiedzi, a nie coś, co wolno robić. Egzamin go nie poprawia (tak samo dla wszystkich systemów, także rywali), tylko liczy: powtórzenie zjada budżet linii, a `n_lines_repeated` trafia do miar pomocniczych (D-014). Czy serwer MCP ma scalać nakładające się zakresy przed wklejeniem kodu, rozstrzygniemy przy budowie serwera;
   - **limit 5 plików** obowiązuje we wszystkich progach, także bez progu linii; pozycja z szóstym plikiem kończy odpowiedź;
   - **linie w pliku wzorca bez metryki linii** (`line_scored: false`, np. plik usunięty) nie są ani poprawne, ani błędne. Dziś takich plików w `gold.jsonl` jest 0;
   - **zadanie bez jednostek linii** ma metryki linii `None`, nie 0 ani 1; agregacja podaje ich liczbę. Dziś takich zadań jest 0;
