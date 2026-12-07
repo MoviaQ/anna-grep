@@ -1,0 +1,225 @@
+"""Narzędzia agenta tylko do odczytu, zamknięte w katalogu repozytorium (D-016).
+
+Bezpieczeństwo jest egzekwowane tutaj, w programie, a nie w prompcie (synteza 2026-12-07, §3.6):
+każda ścieżka jest rozwiązywana do realpath i musi leżeć w realpath repozytorium. Dowiązanie
+symboliczne wskazujące poza repozytorium jest odrzucane tak samo jak `../`.
+
+Wyniki są ograniczone limitami. Ucięcie jest jawne (`truncated`, `omitted`), zgodnie z D-015.
+Wartości limitów nie mają wartości domyślnych, bo D-015 każe je wyznaczyć z danych.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+
+class ToolError(Exception):
+    """Odmowa wykonania narzędzia z czytelnym powodem, który trafia do modelu i do logu."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_read_lines: int
+    max_grep_matches: int
+    max_glob_results: int
+    max_line_chars: int
+    grep_timeout_s: float
+
+    def __post_init__(self) -> None:
+        for name in ("max_read_lines", "max_grep_matches", "max_glob_results", "max_line_chars"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} musi być >= 1")
+        if self.grep_timeout_s <= 0:
+            raise ValueError("grep_timeout_s musi być > 0")
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    text: str
+    truncated: bool
+    omitted: int  # ile pozycji (linii, trafień, ścieżek) pominięto przez limit
+
+
+class RepoTools:
+    """`read`, `grep` i `glob` dla jednego repozytorium."""
+
+    def __init__(self, root: Path, limits: Limits) -> None:
+        resolved = Path(root).resolve(strict=True)
+        if not resolved.is_dir():
+            raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
+        self.root = resolved
+        self.limits = limits
+
+    # --- ścieżki -------------------------------------------------------------------------
+
+    def resolve(self, rel_path: str) -> Path:
+        """Zamienia ścieżkę względną na realpath w repozytorium albo zgłasza ToolError."""
+        if not isinstance(rel_path, str) or rel_path == "":
+            raise ToolError("ścieżka musi być niepustym napisem")
+        if "\x00" in rel_path:
+            raise ToolError("ścieżka zawiera bajt NUL")
+        if Path(rel_path).is_absolute() or PurePosixPath(rel_path).is_absolute():
+            raise ToolError(f"ścieżka musi być względna wobec repozytorium: {rel_path}")
+        candidate = self.root / rel_path
+        try:
+            real = candidate.resolve(strict=True)
+        except FileNotFoundError:
+            raise ToolError(f"nie ma takiej ścieżki: {rel_path}") from None
+        except (OSError, RuntimeError) as exc:  # pętla dowiązań, brak uprawnień
+            raise ToolError(f"nie można rozwiązać ścieżki {rel_path}: {exc}") from None
+        if not real.is_relative_to(self.root):
+            raise ToolError(f"ścieżka wychodzi poza repozytorium: {rel_path}")
+        if self._is_in_git_dir(real):
+            raise ToolError(f"katalog .git nie jest dostępny: {rel_path}")
+        return real
+
+    def _is_in_git_dir(self, real: Path) -> bool:
+        return ".git" in real.relative_to(self.root).parts
+
+    def _rel(self, real: Path) -> str:
+        return real.relative_to(self.root).as_posix()
+
+    # --- read ----------------------------------------------------------------------------
+
+    def read_lines(self, rel_path: str) -> list[str]:
+        """Linie pliku tekstowego UTF-8 (bez znaków końca linii)."""
+        real = self.resolve(rel_path)
+        if not real.is_file():
+            raise ToolError(f"to nie jest plik: {rel_path}")
+        data = real.read_bytes()
+        if b"\x00" in data:
+            raise ToolError(f"plik binarny: {rel_path}")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            # Odmowa zamiast cichego `errors="replace"`: model nie może dostać przekłamanej treści.
+            raise ToolError(f"plik nie jest w UTF-8: {rel_path} ({exc.reason})") from None
+        return text.splitlines()
+
+    def read(self, rel_path: str, start_line: int = 1, end_line: int | None = None) -> ToolResult:
+        """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1."""
+        _require_int("start_line", start_line)
+        if end_line is not None:
+            _require_int("end_line", end_line)
+        lines = self.read_lines(rel_path)
+        n = len(lines)
+        if start_line < 1:
+            raise ToolError("start_line musi być >= 1")
+        if n == 0:
+            if start_line != 1 or end_line not in (None, 0):
+                raise ToolError(f"plik jest pusty: {rel_path}")
+            return ToolResult(text="", truncated=False, omitted=0)
+        if start_line > n:
+            raise ToolError(f"start_line {start_line} poza plikiem ({n} linii): {rel_path}")
+        last = n if end_line is None else end_line
+        if last < start_line:
+            raise ToolError("end_line musi być >= start_line")
+        if last > n:
+            raise ToolError(f"end_line {last} poza plikiem ({n} linii): {rel_path}")
+        stop = min(last, start_line + self.limits.max_read_lines - 1)
+        body = [f"{i}: {self._clip(lines[i - 1])}" for i in range(start_line, stop + 1)]
+        omitted = last - stop
+        return ToolResult(text="\n".join(body), truncated=omitted > 0, omitted=omitted)
+
+    # --- glob ----------------------------------------------------------------------------
+
+    def glob(self, pattern: str) -> ToolResult:
+        """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane."""
+        if not isinstance(pattern, str) or pattern == "":
+            raise ToolError("wzorzec musi być niepustym napisem")
+        if "\x00" in pattern:
+            raise ToolError("wzorzec zawiera bajt NUL")
+        pure = PurePosixPath(pattern)
+        if pure.is_absolute() or Path(pattern).is_absolute():
+            raise ToolError(f"wzorzec musi być względny: {pattern}")
+        if ".." in pure.parts:
+            raise ToolError(f"wzorzec nie może zawierać '..': {pattern}")
+        found: set[str] = set()
+        rejected = 0
+        for match in self.root.glob(pattern):
+            try:
+                real = match.resolve(strict=True)
+            except (OSError, RuntimeError):
+                rejected += 1
+                continue
+            rel_parts = match.relative_to(self.root).parts
+            if (
+                ".git" in rel_parts
+                or not real.is_relative_to(self.root)
+                or self._is_in_git_dir(real)
+            ):
+                rejected += 1
+                continue
+            if real.is_file():
+                found.add(match.relative_to(self.root).as_posix())
+        ordered = sorted(found)
+        shown = ordered[: self.limits.max_glob_results]
+        omitted = len(ordered) - len(shown)
+        text = "\n".join(shown)
+        if rejected:
+            # Jawnie: model ma wiedzieć, że coś pominięto i dlaczego.
+            text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
+        return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
+
+    # --- grep ----------------------------------------------------------------------------
+
+    def grep(self, pattern: str, rel_path: str = ".", ignore_case: bool = False) -> ToolResult:
+        """Trafienia ripgrepa jako `ścieżka:linia: treść`. Bez podążania za dowiązaniami."""
+        if not isinstance(pattern, str) or pattern == "":
+            raise ToolError("wzorzec musi być niepustym napisem")
+        if "\x00" in pattern:
+            raise ToolError("wzorzec zawiera bajt NUL")
+        target = self._rel(self.resolve(rel_path)) or "."
+        args = [
+            "rg",
+            "--no-config",  # ignoruje RIPGREP_CONFIG_PATH użytkownika
+            "--line-number",
+            "--no-heading",
+            "--with-filename",
+            "--color=never",
+            "--no-follow",
+            "--sort=path",  # powtarzalna kolejność trafień (bez tego zależy od wątków)
+            "--glob=!.git",
+        ]
+        if ignore_case:
+            args.append("--ignore-case")
+        args += ["-e", pattern, "--", target]
+        try:
+            proc = subprocess.run(
+                args,
+                cwd=self.root,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.limits.grep_timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise ToolError(
+                f"grep przekroczył limit czasu {self.limits.grep_timeout_s} s"
+            ) from None
+        if proc.returncode == 1:
+            return ToolResult(text="", truncated=False, omitted=0)
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
+            raise ToolError(f"grep zakończył się błędem: {stderr}")
+        out = proc.stdout.decode("utf-8", errors="backslashreplace").splitlines()
+        if target == ".":
+            # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
+            out = [line.removeprefix("./") for line in out]
+        shown = out[: self.limits.max_grep_matches]
+        omitted = len(out) - len(shown)
+        text = "\n".join(self._clip(line) for line in shown)
+        return ToolResult(text=text, truncated=omitted > 0, omitted=omitted)
+
+    def _clip(self, line: str) -> str:
+        limit = self.limits.max_line_chars
+        if len(line) <= limit:
+            return line
+        return f"{line[:limit]}… [+{len(line) - limit} znaków]"
+
+
+def _require_int(name: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ToolError(f"{name} musi być liczbą całkowitą")
