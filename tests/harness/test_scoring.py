@@ -74,6 +74,8 @@ def test_overlapping_ranges_count_once() -> None:
     task = _task(A)
     s = score_task([Location("a.py", 12, 13), Location("a.py", 12, 13)], task)
     assert (s.n_lines_correct, s.n_lines_wrong) == (2, 0)
+    assert s.n_lines_repeated == 2
+    assert score_task([Location("a.py", 10, 13)], task).n_lines_repeated == 0
 
 
 def test_empty_answer_is_zero() -> None:
