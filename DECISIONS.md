@@ -257,3 +257,18 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **CI dodatkowo:** test zgodności z przypiętym zbiorem (bez klonów) na Ubuntu i macOS, próg pokrycia 80%, `pyright` w trybie basic, cache przypiętego parquetu, limit czasu joba i anulowanie nieaktualnych przebiegów PR.
 - **Dlaczego:** bez tego zielone CI nie dowodzi, że gold odpowiada kodowi ani że metryki liczą się na aktualnym wzorcu.
 - **Odrzucone:** odcisk z `ast.unparse` (zależy od wersji Pythona) i pełny test z klonami w każdym PR (1,7 GB, zbyt wolny).
+
+## D-031: Szczegóły punktacji, których D-025 i D-029 nie rozstrzygają
+
+- **Data:** 2026-12-07
+- **Status:** Propozycja
+- **Uzupełnia:** D-025, D-029, D-006
+- **Kod:** `src/anna_grep/harness/scoring.py`, `anna_grep.answer.truncate`.
+- **Propozycja:**
+  - **ucięcie do progu linii:** liczymy linie każdego zakresu, także powtórzone (serwer MCP wkleja kod dla każdej pozycji osobno). Zakres, który nie mieści się w całości, jest skracany do pozostałego budżetu, a dalsze pozycje odpadają. Alternatywa (pomijanie całej pozycji, jak w D-015 „giną pozycje”) dawałaby zero zadaniu z jednym zakresem dłuższym niż próg;
+  - **limit 5 plików** obowiązuje we wszystkich progach, także bez progu linii; pozycja z szóstym plikiem kończy odpowiedź;
+  - **linie w pliku wzorca bez metryki linii** (`line_scored: false`, np. plik usunięty) nie są ani poprawne, ani błędne. Dziś takich plików w `gold.jsonl` jest 0;
+  - **zadanie bez jednostek linii** ma metryki linii `None`, nie 0 ani 1; agregacja podaje ich liczbę. Dziś takich zadań jest 0;
+  - **ciasność** = linie regionów wzorca / linie zwrócone w punktowanych plikach, najwyżej 1;
+  - **przedział ufności:** 95%, percentylowy bootstrap grupowy po repozytoriach (2000 losowań, stałe ziarno), zgodnie z raportem 2026-12-03.
+- **Sprawdzian:** odpowiedź idealna (regiony wzorca) dostaje F1 plików i linii równe 1 na wszystkich 498 zadaniach (`tests/harness/test_scoring.py`). Odsetek zadań, których regiony mieszczą się w progach 100/200/300, wynosi 79,7% / 93,8% / 96,6%, zgodnie z pomiarem w D-029.
