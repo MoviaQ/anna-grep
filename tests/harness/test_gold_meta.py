@@ -5,6 +5,7 @@ Ten test nie potrzebuje klonów repozytoriów ani sieci: porównuje odcisk kodu
 diffów, regionów, podziału albo wykluczeń bez regeneracji wzorca, test czerwienieje.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -26,12 +27,11 @@ def test_meta_matches_build_code():
 
 def test_meta_describes_the_committed_gold():
     meta = json.loads(META_PATH.read_text(encoding="utf-8"))
-    records = [
-        json.loads(line)
-        for line in (ROOT / "eval" / "tasks" / "gold.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
+    gold_bytes = (ROOT / "eval" / "tasks" / "gold.jsonl").read_bytes()
+    records = [json.loads(line) for line in gold_bytes.decode(encoding="utf-8").splitlines()]
+    assert meta["gold_sha256"] == hashlib.sha256(gold_bytes).hexdigest(), (
+        "gold.jsonl zmieniono ręcznie albo zbudowano innym kodem; zregeneruj wzorzec"
+    )
     assert meta["dataset"] == PINS["verified"].label
     assert meta["dataset_key"] == "verified"
     assert meta["records"] == len(records)

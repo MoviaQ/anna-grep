@@ -92,11 +92,10 @@ def _line_gold(fd: FileDiff, path: str, source: bytes) -> tuple[dict[str, Any], 
     return entry, None
 
 
-def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> dict[str, Any]:
-    files: list[dict[str, Any]] = []
+def plan_files(task: Task) -> tuple[list[FileDiff], list[dict[str, str]]]:
+    """Pliki, które wchodzą do wzorca, i jawne wykluczenia z powodem (D-006)."""
+    scored: list[FileDiff] = []
     excluded: list[dict[str, str]] = []
-    errors: list[dict[str, str]] = []
-
     for fd in parse_patch(task.patch):
         if fd.status == "added" or fd.old_path is None:
             excluded.append({"path": fd.new_path or "", "reason": "added_file"})
@@ -108,7 +107,20 @@ def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> d
         )
         if reason:
             excluded.append({"path": path, "reason": reason})
-            continue
+        else:
+            scored.append(fd)
+    return scored, excluded
+
+
+def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> dict[str, Any]:
+    files: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    planned, excluded = plan_files(task)
+
+    for fd in planned:
+        path = fd.old_path
+        if path is None:
+            raise GoldError("plan_files zwrócił plik bez starej ścieżki")
 
         # Czytamy plik także dla usuniętych: brak pliku w base_commit to błąd patcha.
         source = repo.show(task.base_commit, path)

@@ -12,7 +12,7 @@ interpretacja (D-025):
 from dataclasses import dataclass
 from typing import Literal
 
-from unidiff import PatchSet
+from unidiff.patch import PatchSet
 
 FileStatus = Literal["modified", "added", "deleted", "renamed"]
 

@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from unidiff import PatchSet
+from unidiff.patch import PatchSet
 
 from anna_grep.harness.dataset import PINS, Task, fetch, load_tasks
 
