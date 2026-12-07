@@ -228,19 +228,22 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-028: Region dla jednostek poza funkcją
 
 - **Data:** 2026-12-07
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-07)
 - **Uzupełnia:** D-025 (punkt „Otwarte”)
 - **Pomiar** (`eval/tasks/gold_stats.md`, 498 zadań eligible): 84,9% jednostek wzorca leży w funkcjach, 3,4% w ciele klasy, 7,9% na poziomie modułu, 3,9% to dopisania na granicy (np. nowa metoda między dwiema istniejącymi albo kod dopisany za ostatnią funkcją pliku). Tylko 329 z 498 zadań ma wszystkie jednostki w funkcjach, więc reguła dotyczy co trzeciego zadania.
 - **Dlaczego nie cała klasa:** regiony klas mają medianę 122 linii, p95 2332 i maksimum 4103. Klasa jako region robi z precyzji miarę bez znaczenia.
-- **Propozycja:** dla jednostek `class` i `module` regionem jest najmniejsza instrukcja (węzeł `ast`), w której leży linia, np. całe przypisanie albo cały import. Dla dopisań `boundary` regionem są same dwie kotwice (linia przed i linia po).
-- **Do zatwierdzenia przez właściciela.** Po zatwierdzeniu gold dostaje te regiony w etapie 2.
+- **Decyzja:**
+  - jednostki `class` i `module`: regionem jest najmniejsza instrukcja (węzeł `ast`), w której leży linia, np. całe przypisanie albo cały import;
+  - zmiana w nagłówku klasy (dekoratory, nazwa, klasy bazowe): regionem jest sam nagłówek, nie cała klasa;
+  - linia bez żadnej instrukcji (pusta albo komentarz): regionem jest ta jedna linia;
+  - dopisanie `boundary`: regionem są same dwie kotwice (linia przed i linia po); dopisanie `class` albo `module`: najmniejsze instrukcje obu kotwic.
+- **Skutek zmierzony po wdrożeniu:** regiony-instrukcje mają medianę 1 linii, p95 95, max 296. Największe to docstringi modułów i klas (20 regionów, mediana 87 linii) oraz jedno przypisanie dużego słownika (95 linii). Przy zmianie jednego słowa w długim docstringu precyzja jest więc łagodna; zostawiamy to, bo docstring to jedna instrukcja i mniejszej jednostki `ast` nie ma.
 
 ## D-029: Limit odpowiedzi w egzaminie
 
 - **Data:** 2026-12-07
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-07)
 - **Uzupełnia:** D-015 (punkt „Limit z danych”)
-- **Pomiar** (SWE-bench Verified, 498 zadań eligible): 498 z 500 zadań ma ≤5 plików w patchu. Suma linii regionów-funkcji na zadanie: mediana 34, p90 147, p95 223, max 966. Mieści się w 100 liniach w 81% zadań, w 200 w 94%, w 300 w 97%.
-- **Propozycja:** limit 5 plików i 300 linii łącznie na odpowiedź, jednakowy dla wszystkich systemów. Nadmiar ucinamy od końca listy z `truncated: true` (D-015).
-- **Kompromis:** 300 linii to kilka tysięcy tokenów w kontekście głównego agenta. Przy 200 liniach tracimy 6% zadań zamiast 3%.
-- **Do zatwierdzenia przez właściciela.**
+- **Pomiar** (SWE-bench Verified, 498 zadań eligible): 498 z 500 zadań ma ≤5 plików w patchu. Suma linii wszystkich regionów wzorca na zadanie (po D-028): mediana 35, p90 161, p95 232, max 1293. Mieści się w 100 liniach w 80% zadań, w 200 w 94%, w 300 w 97%.
+- **Decyzja:** limit linii nie jest dziś ustalany na sztywno. Limit plików to 5 (D-015). Odpowiedź systemu jest uporządkowana od najpewniejszej pozycji, a metryki linii liczymy dla progów 100, 200 i 300 linii, ucinając odpowiedź od końca listy. Główny próg wybieramy na dev-select, na podstawie wyników baseline'ów i modeli (etapy 4–6), zanim ktokolwiek zobaczy wyniki na test.
+- **Dlaczego:** wybór jednej liczby przed pomiarem byłby zgadywaniem. Kilka progów pokazuje, od którego limitu systemy przestają zyskiwać; każdy próg kosztuje kontekst głównego agenta (300 linii to kilka tysięcy tokenów).

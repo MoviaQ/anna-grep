@@ -65,6 +65,14 @@ def patch_stats(tasks: list[Task]) -> list[str]:
     ]
 
 
+LINE_THRESHOLDS = (100, 200, 300)  # D-029: progi, dla których raportujemy wyniki
+
+
+def _fits(values: list[int]) -> str:
+    shares = [f"{100 * sum(v <= k for v in values) / len(values):.0f}%" for k in LINE_THRESHOLDS]
+    return "/".join(shares) + " (progi " + "/".join(map(str, LINE_THRESHOLDS)) + " linii)"
+
+
 def gold_stats(records: list[dict[str, Any]]) -> list[str]:
     eligible = [r for r in records if r["eligible"]]
     excluded = Counter(e["reason"] for r in records for e in r["excluded_files"])
@@ -76,7 +84,7 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
 
     kinds: Counter[str] = Counter()
     tasks_with_kind: Counter[str] = Counter()
-    region_sizes: list[int] = []
+    region_sizes: dict[str, list[int]] = {}
     region_lines_per_task: list[int] = []
     function_lines_per_task: list[int] = []
     files_per_task: list[int] = []
@@ -87,12 +95,13 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         total = function_total = 0
         for f in r["files"]:
             task_kinds.update(f["unit_kinds"])
-            # Regiony mogą się zagnieżdżać (klasa zawiera metodę), więc liczymy sumę linii
+            # Regiony mogą się nakładać (kotwica w instrukcji), więc liczymy sumę linii
             # jako rozmiar zbioru linii, a nie sumę długości.
             covered: set[int] = set()
             covered_functions: set[int] = set()
             for reg in f["regions"]:
-                region_sizes.append(reg["end"] - reg["start"] + 1)
+                size = reg["end"] - reg["start"] + 1
+                region_sizes.setdefault(reg["kind"], []).append(size)
                 covered.update(range(reg["start"], reg["end"] + 1))
                 if reg["kind"] == "function":
                     covered_functions.update(range(reg["start"], reg["end"] + 1))
@@ -116,7 +125,7 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         *[f"  - {iid} `{path}`: {reason}" for iid, path, reason in errors],
         f"- pliki wzorca na zadanie (eligible): {describe(files_per_task)}",
         "",
-        "### Jednostki wzorca wg rodzaju regionu (D-025, pytanie otwarte)",
+        "### Jednostki wzorca wg rodzaju (D-025, D-028)",
         "",
         "| rodzaj | jednostek | % jednostek | zadań z ≥1 taką jednostką |",
         "|---|---|---|---|",
@@ -128,18 +137,16 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         f"Zadania, w których wszystkie jednostki leżą w funkcjach: {tasks_function_only} "
         f"z {len(eligible)}.",
         "",
-        "### Wielkość regionów (funkcja lub klasa), w liniach",
+        "### Wielkość regionów wg rodzaju (D-028), w liniach",
         "",
-        f"- pojedynczy region: {describe(region_sizes)}",
-        f"- suma linii regionów na zadanie (bez jednostek module/boundary): "
-        f"{describe(region_lines_per_task)}",
-        f"- suma linii samych regionów-funkcji na zadanie (podstawa D-029): "
-        f"{describe(function_lines_per_task)}; mieści się w 100/200/300 liniach w "
-        + "/".join(
-            f"{100 * sum(x <= k for x in function_lines_per_task) / len(eligible):.0f}%"
-            for k in (100, 200, 300)
-        )
-        + " zadań",
+        *[f"- {kind}: {describe(sizes)}" for kind, sizes in sorted(region_sizes.items())],
+        "",
+        "### Suma linii regionów na zadanie (podstawa progów D-029)",
+        "",
+        f"- wszystkie regiony: {describe(region_lines_per_task)}; mieści się w "
+        f"{_fits(region_lines_per_task)} zadań",
+        f"- same regiony-funkcje: {describe(function_lines_per_task)}; mieści się w "
+        f"{_fits(function_lines_per_task)} zadań",
         "",
     ]
     return lines

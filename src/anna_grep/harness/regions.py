@@ -1,15 +1,14 @@
-"""Regiony wzorca: najmniejsza funkcja (lub klasa) wokół zmienionej linii, przez `ast`.
+"""Regiony wzorca wokół zmienionych linii, wyznaczane przez `ast` (D-025, D-028).
 
-Region służy do liczenia precyzji linii (D-025). Rodzaje jednostek wzorca:
+Region służy do liczenia precyzji linii. Rodzaje jednostek wzorca i ich regiony:
 
-- `function`: jednostka leży w funkcji lub metodzie (region = najmniejsza taka funkcja);
-- `class`: w ciele klasy, ale poza metodami;
-- `module`: na poziomie modułu (importy, stałe);
+- `function`: jednostka leży w funkcji lub metodzie; region = najmniejsza taka funkcja;
+- `class`: w ciele klasy, ale poza metodami; region = najmniejsza instrukcja;
+- `module`: na poziomie modułu (importy, stałe); region = najmniejsza instrukcja;
 - `boundary`: dopisanie, którego linia przed i linia po leżą w różnych regionach,
-  np. nowa funkcja między dwiema istniejącymi albo nowa linia na końcu funkcji.
+  np. nowa funkcja między dwiema istniejącymi; region = same dwie kotwice.
 
-Reguła regionu dla `class`, `module` i `boundary` jest otwarta (D-025): etap 1 je liczy,
-a decyzja zapada po pomiarze.
+Cała klasa nie jest regionem, bo klasy mają setki i tysiące linii (D-028).
 """
 
 import ast
@@ -19,6 +18,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 UnitKind = Literal["function", "class", "module", "boundary"]
+# function/class: definicje; statement: instrukcja poza definicjami (także nagłówek klasy);
+# line: linia bez żadnej instrukcji (pusta, komentarz); anchor: kotwica dopisania na granicy.
+SpanKind = Literal["function", "class", "statement", "line", "anchor"]
 
 
 class RegionError(Exception):
@@ -29,8 +31,10 @@ class RegionError(Exception):
 class Span:
     start: int  # pierwsza linia, łącznie z dekoratorami
     end: int
-    kind: Literal["function", "class"]
-    name: str  # kwalifikowana nazwa, np. "C.m" albo "f.g"
+    kind: SpanKind
+    # function/class: kwalifikowana nazwa, np. "C.m"; statement: typ węzła `ast`, np.
+    # "Assign", albo "class_header"; anchor: "before" albo "after"; line: pusty napis.
+    name: str
 
     def contains(self, line: int) -> bool:
         return self.start <= line <= self.end
@@ -52,7 +56,7 @@ def count_lines(source: str | bytes) -> int:
 
 
 def find_spans(source: str | bytes) -> list[Span]:
-    """Wszystkie funkcje i klasy w pliku, z zakresami linii.
+    """Wszystkie funkcje, klasy i instrukcje w pliku, z zakresami linii.
 
     Bajty przekazujemy do `ast` bez dekodowania, bo wtedy `ast` sam uwzględnia deklarację
     kodowania z nagłówka pliku (np. `# -*- coding: latin-1 -*-` w starszym kodzie).
@@ -78,10 +82,20 @@ def find_spans(source: str | bytes) -> list[Span]:
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 name = f"{prefix}{child.name}"
                 start = min([child.lineno] + [d.lineno for d in child.decorator_list])
-                kind = "class" if isinstance(child, ast.ClassDef) else "function"
-                spans.append(Span(start, child.end_lineno or child.lineno, kind, name))
+                end = child.end_lineno or child.lineno
+                if isinstance(child, ast.ClassDef):
+                    spans.append(Span(start, end, "class", name))
+                    # Nagłówek klasy (dekoratory, nazwa, klasy bazowe) to osobna instrukcja,
+                    # żeby zmiana listy klas bazowych nie dawała regionu całej klasy.
+                    header_end = max(child.lineno, child.body[0].lineno - 1)
+                    spans.append(Span(start, header_end, "statement", "class_header"))
+                else:
+                    spans.append(Span(start, end, "function", name))
                 visit(child, f"{name}.")
             else:
+                if isinstance(child, ast.stmt):
+                    end = child.end_lineno or child.lineno
+                    spans.append(Span(child.lineno, end, "statement", type(child).__name__))
                 visit(child, prefix)
 
     visit(tree, "")
@@ -105,18 +119,37 @@ def anchors_for(insert_before: int, n_lines: int) -> tuple[int | None, int | Non
     return before, after
 
 
-def region_for_insertion(
-    spans: list[Span], anchors: tuple[int | None, int | None]
-) -> tuple[UnitKind, Span | None]:
-    """Rodzaj i region dopisania na podstawie regionów obu kotwic.
+def _statement_region(spans: list[Span], line: int) -> Span:
+    # Linia bez instrukcji (pusta albo komentarz) jest regionem sama dla siebie: nie ma
+    # mniejszej sensownej jednostki, a większa obniżałaby precyzję bez powodu.
+    return _smallest(spans, line, "statement") or Span(line, line, "line", "")
 
-    Brak kotwicy (początek albo koniec pliku) to strona modułu (region None). Dzięki temu
-    dopisanie za ostatnią funkcją pliku jest granicą, a nie wnętrzem tej funkcji.
+
+def unit_for_line(spans: list[Span], line: int) -> tuple[UnitKind, Span]:
+    """Rodzaj jednostki i region dla zmienionej linii (D-028)."""
+    function = _smallest(spans, line, "function")
+    if function:
+        return "function", function
+    kind: UnitKind = "class" if _smallest(spans, line, "class") else "module"
+    return kind, _statement_region(spans, line)
+
+
+def unit_for_insertion(
+    spans: list[Span], anchors: tuple[int | None, int | None]
+) -> tuple[UnitKind, tuple[Span, ...]]:
+    """Rodzaj i regiony dopisania na podstawie regionów obu kotwic (D-028).
+
+    Brak kotwicy (początek albo koniec pliku) to strona modułu. Dzięki temu dopisanie za
+    ostatnią funkcją pliku jest granicą, a nie wnętrzem tej funkcji.
     """
+    present = [
+        (name, a) for name, a in zip(("before", "after"), anchors, strict=True) if a is not None
+    ]
     regions = {region_for_line(spans, a) if a is not None else None for a in anchors}
     if len(regions) != 1:
-        return "boundary", None
+        return "boundary", tuple(Span(a, a, "anchor", name) for name, a in present)
     (region,) = regions
-    if region is None:
-        return "module", None
-    return region.kind, region
+    if region is not None and region.kind == "function":
+        return "function", (region,)
+    kind: UnitKind = "class" if region is not None else "module"
+    return kind, tuple(_statement_region(spans, a) for _, a in present)

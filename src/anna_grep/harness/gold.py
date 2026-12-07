@@ -1,6 +1,6 @@
 """Budowa rekordu wzorca (gold) dla jednego zadania. Rekord nie zawiera kodu.
 
-Zasady (D-006, D-015, D-025):
+Zasady (D-006, D-015, D-025, D-028):
 - wzorzec plików: pliki `.py` zmienione lub usunięte przez gold patch, bez testów i docs;
 - nowe pliki pomijamy (nie da się ich znaleźć w `base_commit`);
 - usunięty plik liczy się tylko na poziomie pliku;
@@ -21,8 +21,8 @@ from anna_grep.harness.regions import (
     anchors_for,
     count_lines,
     find_spans,
-    region_for_insertion,
-    region_for_line,
+    unit_for_insertion,
+    unit_for_line,
 )
 
 MAX_SCORED_FILES = 5  # D-015: egzamin obejmuje zadania z 1–5 plikami we wzorcu
@@ -80,15 +80,13 @@ def _line_gold(fd: FileDiff, path: str, source: bytes) -> tuple[dict[str, Any], 
     kinds: Counter[str] = Counter()
     regions: set[Span] = set()
     for line in fd.changed_lines:
-        span = region_for_line(spans, line)
-        kinds[span.kind if span else "module"] += 1
-        if span:
-            regions.add(span)
-    for pair in anchors:
-        kind, span = region_for_insertion(spans, pair)
+        kind, span = unit_for_line(spans, line)
         kinds[kind] += 1
-        if span:
-            regions.add(span)
+        regions.add(span)
+    for pair in anchors:
+        kind, ins_spans = unit_for_insertion(spans, pair)
+        kinds[kind] += 1
+        regions.update(ins_spans)
     entry["unit_kinds"] = dict(sorted(kinds.items()))
     entry["regions"] = [_span_dict(s) for s in sorted(regions, key=lambda s: (s.start, s.end))]
     return entry, None

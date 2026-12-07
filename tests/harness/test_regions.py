@@ -8,8 +8,9 @@ from anna_grep.harness.regions import (
     anchors_for,
     count_lines,
     find_spans,
-    region_for_insertion,
     region_for_line,
+    unit_for_insertion,
+    unit_for_line,
 )
 
 SOURCE = """\
@@ -43,7 +44,56 @@ def spans():
 
 
 def test_spans_include_decorators_and_qualified_names(spans):
-    assert set(spans) == {F, G, C, M}
+    assert {s for s in spans if s.kind in ("function", "class")} == {F, G, C, M}
+
+
+def _st(start: int, end: int, name: str) -> Span:
+    return Span(start, end, "statement", name)
+
+
+# D-028: poza funkcją regionem jest najmniejsza instrukcja; linia bez instrukcji
+# (pusta, komentarz) jest regionem sama dla siebie.
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (6, ("function", G)),
+        (1, ("module", _st(1, 1, "Import"))),
+        (16, ("module", _st(16, 16, "Assign"))),
+        (10, ("class", _st(10, 10, "Assign"))),
+        (9, ("class", _st(9, 9, "class_header"))),  # nagłówek klasy, nie cała klasa
+        (8, ("module", Span(8, 8, "line", ""))),  # pusta linia
+    ],
+)
+def test_unit_for_line(spans, line, expected):
+    assert unit_for_line(spans, line) == expected
+
+
+def test_statement_region_is_smallest_and_covers_multiline_statement():
+    source = "X = [\n    1,\n    2,\n]\nif T:\n    import a\n"
+    spans = find_spans(source)
+    assert unit_for_line(spans, 3) == ("module", _st(1, 4, "Assign"))
+    assert unit_for_line(spans, 6) == ("module", _st(6, 6, "Import"))
+
+
+def test_class_header_includes_decorators_and_multiline_bases():
+    source = "@dec\nclass K(\n    Base,\n):\n    x = 1\n"
+    spans = find_spans(source)
+    assert unit_for_line(spans, 3) == ("class", _st(1, 4, "class_header"))
+
+
+def test_unit_for_insertion(spans):
+    assert unit_for_insertion(spans, anchors_for(6, 16)) == ("function", (G,))
+    # Granica: regionem są same kotwice, nie funkcja f.
+    assert unit_for_insertion(spans, anchors_for(8, 16)) == (
+        "boundary",
+        (Span(7, 7, "anchor", "before"), Span(8, 8, "anchor", "after")),
+    )
+    assert unit_for_insertion(spans, anchors_for(11, 16)) == (
+        "class",
+        (_st(10, 10, "Assign"), Span(11, 11, "line", "")),
+    )
+    assert unit_for_insertion(spans, anchors_for(17, 16)) == ("module", (_st(16, 16, "Assign"),))
+    assert unit_for_insertion(spans, anchors_for(1, 16)) == ("module", (_st(1, 1, "Import"),))
 
 
 @pytest.mark.parametrize(
@@ -59,15 +109,6 @@ def test_spans_include_decorators_and_qualified_names(spans):
 )
 def test_region_for_line(spans, line, expected):
     assert region_for_line(spans, line) == expected
-
-
-def test_region_kind_for_insertions(spans):
-    assert region_for_insertion(spans, anchors_for(6, 16)) == ("function", G)
-    # Wstawienie za końcem funkcji f: linia przed jest w f, linia po już nie.
-    assert region_for_insertion(spans, anchors_for(8, 16)) == ("boundary", None)
-    assert region_for_insertion(spans, anchors_for(11, 16)) == ("class", C)
-    assert region_for_insertion(spans, anchors_for(17, 16)) == ("module", None)
-    assert region_for_insertion(spans, anchors_for(1, 16)) == ("module", None)
 
 
 def test_anchors_at_file_edges():
@@ -99,7 +140,7 @@ def test_syntax_error_is_explicit():
 )
 def test_file_edge_counts_as_module_side(source, insert_before, expected_kind):
     spans = find_spans(source)
-    kind, _ = region_for_insertion(spans, anchors_for(insert_before, count_lines(source)))
+    kind, _ = unit_for_insertion(spans, anchors_for(insert_before, count_lines(source)))
     assert kind == expected_kind
 
 
