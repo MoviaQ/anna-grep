@@ -15,10 +15,12 @@ import json
 import logging
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from anna_grep.harness.dataset import PINS, Task, fetch, load_tasks
+from anna_grep.harness.fingerprint import source_fingerprint
 from anna_grep.harness.git_repo import GitError, GitRepo
 from anna_grep.harness.gold import GoldError, build_record
 from anna_grep.harness.split import assign_splits
@@ -94,9 +96,19 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", encoding="utf-8") as fh:
-        for record in records:
-            fh.write(json.dumps(record, ensure_ascii=False, sort_keys=False) + "\n")
+    lines = [json.dumps(record, ensure_ascii=False, sort_keys=False) + "\n" for record in records]
+    _write_text(out, "".join(lines))
+    meta = {
+        "dataset": pin.label,
+        "dataset_key": args.dataset,
+        "records": len(records),
+        "splits": dict(sorted(Counter(r["split"] for r in records).items())),
+        "fingerprint": source_fingerprint(Path(__file__).parent),
+    }
+    _write_text(
+        out.with_suffix(".meta.json"),
+        json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
+    )
     log.info(
         "zapisano %d rekordów do %s (patch nakłada się w %d/%d)",
         len(records),
@@ -105,6 +117,13 @@ def main(argv: list[str] | None = None) -> int:
         len(tasks),
     )
     return 0
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Zapis przez plik tymczasowy: przerwany proces nie zostawia niepełnego wzorca."""
+    partial = path.with_name(path.name + ".part")
+    partial.write_text(text, encoding="utf-8")
+    partial.replace(path)
 
 
 if __name__ == "__main__":

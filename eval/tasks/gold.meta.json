@@ -1,0 +1,11 @@
+{
+  "dataset": "SWE-bench/SWE-bench_Verified@78f471bf",
+  "dataset_key": "verified",
+  "records": 500,
+  "splits": {
+    "dev-select": 100,
+    "dev-tune": 50,
+    "test": 350
+  },
+  "fingerprint": "3c635e72bf476fc9eaabfa41058308b9bc870981f8e96762db41f18082eab437"
+}

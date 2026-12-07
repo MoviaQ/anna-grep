@@ -118,6 +118,7 @@ def test_unparsable_file_keeps_file_gold_and_logs_error(repo):
     assert f["changed_lines"] == [2]
     assert f["regions"] == []
     assert f["unit_kinds"] == {}
+    assert f["line_scored"] is False
     [err] = rec["line_gold_errors"]
     assert err["path"] == "pkg/py2.py"
     assert err["reason"].startswith("ast_parse_failed")
