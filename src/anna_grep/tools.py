@@ -170,7 +170,13 @@ class RepoTools:
 
     # --- grep ----------------------------------------------------------------------------
 
-    def grep(self, pattern: str, rel_path: str = ".", ignore_case: bool = False) -> ToolResult:
+    def grep(
+        self,
+        pattern: str,
+        rel_path: str = ".",
+        ignore_case: bool = False,
+        file_glob: str | None = None,
+    ) -> ToolResult:
         """Trafienia ripgrepa jako `ścieżka:linia: treść`. Bez podążania za dowiązaniami."""
         if not isinstance(pattern, str) or pattern == "":
             raise ToolError("wzorzec musi być niepustym napisem")
@@ -190,6 +196,11 @@ class RepoTools:
         ]
         if ignore_case:
             args.append("--ignore-case")
+        if file_glob is not None:
+            # Tylko zawężenie listy plików (np. "*.py"); ścieżki i tak ogranicza `rel_path`.
+            if not file_glob or "\x00" in file_glob or "/" in file_glob or file_glob[0] == "!":
+                raise ToolError(f"zły filtr plików: {file_glob!r} (oczekiwano np. '*.py')")
+            args.append(f"--glob={file_glob}")
         args += ["-e", pattern, "--", target]
         try:
             proc = subprocess.run(
