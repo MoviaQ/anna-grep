@@ -126,7 +126,10 @@ def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> d
             )
         else:
             line_entry, error = _line_gold(fd, path, source)
-            entry.update(line_scored=True, **line_entry)
+            # Bez regionów nie da się policzyć precyzji linii; plik nadal liczy się
+            # w metryce plików, ale metryka linii musi go pominąć, a nie traktować
+            # pustego zbioru regionów jako poprawnej odpowiedzi.
+            entry.update(line_scored=error is None, **line_entry)
             if error:
                 errors.append({"path": path, "reason": error})
         files.append(entry)
