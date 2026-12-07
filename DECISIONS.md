@@ -234,8 +234,8 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Dlaczego nie cała klasa:** regiony klas mają medianę 122 linii, p95 2332 i maksimum 4103. Klasa jako region robi z precyzji miarę bez znaczenia.
 - **Decyzja:**
   - jednostki `class` i `module`: regionem jest najmniejsza instrukcja (węzeł `ast`), w której leży linia, np. całe przypisanie albo cały import;
-  - zmiana w nagłówku klasy (dekoratory, nazwa, klasy bazowe): regionem jest sam nagłówek, nie cała klasa;
-  - linia bez żadnej instrukcji (pusta albo komentarz): regionem jest ta jedna linia;
+  - instrukcja złożona (klasa, `if`, `for`, `while`, `with`, `try`, `match`, `except`, `case`) ma za region tylko swój nagłówek: od pierwszej linii (z dekoratorami) do linii z dwukropkiem; linie w jej środku należą do instrukcji wewnętrznych;
+  - linia, która nie należy do żadnej instrukcji (pusta, komentarz, `else:`, `finally:`): regionem jest ta jedna linia;
   - dopisanie `boundary`: regionem są same dwie kotwice (linia przed i linia po); dopisanie `class` albo `module`: najmniejsze instrukcje obu kotwic.
 - **Skutek zmierzony po wdrożeniu:** regiony-instrukcje mają medianę 1 linii, p95 95, max 296. Największe to docstringi modułów i klas (20 regionów, mediana 87 linii) oraz jedno przypisanie dużego słownika (95 linii). Przy zmianie jednego słowa w długim docstringu precyzja jest więc łagodna; zostawiamy to, bo docstring to jedna instrukcja i mniejszej jednostki `ast` nie ma.
 
