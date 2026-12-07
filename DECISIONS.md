@@ -247,3 +247,13 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Pomiar** (SWE-bench Verified, 498 zadań eligible): 498 z 500 zadań ma ≤5 plików w patchu. Suma linii wszystkich regionów wzorca na zadanie (po D-028): mediana 35, p90 161, p95 232, max 1293. Mieści się w 100 liniach w 80% zadań, w 200 w 94%, w 300 w 97%.
 - **Decyzja:** limit linii nie jest dziś ustalany na sztywno. Limit plików to 5 (D-015). Odpowiedź systemu jest uporządkowana od najpewniejszej pozycji, a metryki linii liczymy dla progów 100, 200 i 300 linii, ucinając odpowiedź od końca listy. Główny próg wybieramy na dev-select, na podstawie wyników baseline'ów i modeli (etapy 4–6), zanim ktokolwiek zobaczy wyniki na test.
 - **Dlaczego:** wybór jednej liczby przed pomiarem byłby zgadywaniem. Kilka progów pokazuje, od którego limitu systemy przestają zyskiwać; każdy próg kosztuje kontekst głównego agenta (300 linii to kilka tysięcy tokenów).
+
+## D-030: Bramki jakości harnessu
+
+- **Data:** 2026-12-07
+- **Status:** Propozycja
+- **Uzupełnia:** D-005, D-006
+- **Decyzja:** `gold.jsonl` jest artefaktem związanym z kodem. `gold.meta.json` zapisuje odcisk surowych bajtów modułów budujących gold (`build_gold`, `dataset`, `diff`, `fingerprint`, `git_repo`, `gold`, `regions`, `split`) oraz sha256 samego pliku. CI wymaga zgodności obu; ręczna edycja wzorca albo zmiana logiki bez regeneracji kończy się błędem.
+- **CI dodatkowo:** test zgodności z przypiętym zbiorem (bez klonów) na Ubuntu i macOS, próg pokrycia 80%, `pyright` w trybie basic, cache przypiętego parquetu, limit czasu joba i anulowanie nieaktualnych przebiegów PR.
+- **Dlaczego:** bez tego zielone CI nie dowodzi, że gold odpowiada kodowi ani że metryki liczą się na aktualnym wzorcu.
+- **Odrzucone:** odcisk z `ast.unparse` (zależy od wersji Pythona) i pełny test z klonami w każdym PR (1,7 GB, zbyt wolny).

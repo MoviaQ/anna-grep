@@ -37,17 +37,23 @@ class RawGit:
         self.repo = repo
 
     def show(self, commit: str, path: str) -> bytes:
-        url = f"https://raw.githubusercontent.com/{self.repo}/{commit}/{urllib.parse.quote(path)}"
-        request = urllib.request.Request(url, headers={"User-Agent": "anna-grep-sample"})
+        request = urllib.request.Request(
+            raw_url(self.repo, commit, path), headers={"User-Agent": "anna-grep-sample"}
+        )
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
 
 
 CONTEXT = 3
 MAX_SHOWN_LINES = 120  # dłuższe fragmenty skracamy, żeby próbka dała się przeczytać
-# Kategorie od najrzadszej: zadanie trafia do pierwszej, której jednostkę zawiera.
-CATEGORIES = ("boundary", "class", "module", "function-only")
-CATEGORY_SHARES = {"boundary": 0.30, "class": 0.20, "module": 0.20}
+# Kolejność pierwszeństwa: zadanie trafia do pierwszej kategorii, której jednostkę zawiera.
+# `class` jest najrzadszy i najbardziej ryzykowny w D-028, więc idzie przed `boundary`.
+CATEGORIES = ("class", "boundary", "module", "function-only")
+CATEGORY_SHARES = {"class": 0.20, "boundary": 0.30, "module": 0.20}
+
+
+def raw_url(repo: str, commit: str, path: str) -> str:
+    return f"https://raw.githubusercontent.com/{repo}/{commit}/{urllib.parse.quote(path)}"
 
 
 def sample_category(record: dict) -> str:
@@ -60,6 +66,8 @@ def sample_category(record: dict) -> str:
 
 def select_sample(records: list[dict], n: int, seed: int = 1) -> list[dict]:
     """Warstwowa próba z `dev-tune`: pokrywa rzadkie rodzaje jednostek, jest powtarzalna."""
+    if n < 0:
+        raise ValueError(f"n musi być nieujemne, dostałem {n}")
     pool = [r for r in records if r["split"] == "dev-tune" and r["eligible"]]
     buckets: dict[str, list[dict]] = {category: [] for category in CATEGORIES}
     for record in sorted(pool, key=lambda r: r["instance_id"]):
@@ -89,7 +97,8 @@ def select_sample(records: list[dict], n: int, seed: int = 1) -> list[dict]:
 
     chosen = [record for category in CATEGORIES for record in buckets[category][: taken[category]]]
     if len(chosen) < n:
-        raise ValueError(f"w dev-tune jest {len(chosen)} eligible zadań, a potrzeba {n}")
+        available = sum(len(bucket) for bucket in buckets.values())
+        raise ValueError(f"w dev-tune jest {available} eligible zadań, a potrzeba {n}")
     return sorted(chosen, key=lambda r: r["instance_id"])
 
 

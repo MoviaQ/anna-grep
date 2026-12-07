@@ -35,6 +35,7 @@ data/raw/
 # Duże wyniki; małe pliki wyników commitujemy ręcznie w eval/results/
 *.log
 *.tmp
+*.part
 
 # Edytory i system
 .DS_Store

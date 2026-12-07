@@ -9,6 +9,8 @@ test z markerem `data`.
 import json
 from pathlib import Path
 
+import pytest
+
 from anna_grep.harness.dataset import PINS, Task, fetch, load_tasks
 from anna_grep.harness.gold import MAX_SCORED_FILES, plan_files
 from anna_grep.harness.regions import anchors_for
@@ -29,6 +31,7 @@ def _expected_files(task: Task) -> tuple[list, list[dict[str, str]]]:
     return plan_files(task)
 
 
+@pytest.mark.network
 def test_gold_matches_pinned_dataset():
     tasks = load_tasks(fetch(PINS["verified"], CACHE))
     records = _records()
@@ -46,7 +49,10 @@ def test_gold_matches_pinned_dataset():
         assert record["excluded_files"] == expected_excluded
         assert [f["path"] for f in record["files"]] == [fd.old_path for fd in expected_files]
 
-        if not 1 <= len(expected_files) <= MAX_SCORED_FILES:
+        if not expected_files:
+            assert record["eligible"] is False
+            assert record["ineligible_reason"] == "no_scored_files"
+        elif len(expected_files) > MAX_SCORED_FILES:
             assert record["eligible"] is False
             assert record["ineligible_reason"] == "too_many_files"
         else:
@@ -60,7 +66,6 @@ def test_gold_matches_pinned_dataset():
                 assert entry["changed_lines"] == []
                 continue
             n_lines = entry["n_lines"]
-            assert entry["line_scored"] is True
             assert entry["changed_lines"] == list(fd.changed_lines)
             assert entry["insertions"] == [
                 {"before": before, "after": after}
@@ -68,6 +73,12 @@ def test_gold_matches_pinned_dataset():
                     anchors_for(ins.insert_before, n_lines) for ins in fd.insertions
                 )
             ]
+            if entry["line_scored"] is False:
+                # Plik, którego `ast` nie czyta: zostaje w metryce plików, ale bez linii.
+                assert entry["regions"] == []
+                assert entry["unit_kinds"] == {}
+                continue
+            assert entry["line_scored"] is True
             assert sum(entry["unit_kinds"].values()) == len(fd.changed_lines) + len(fd.insertions)
             assert all(
                 1 <= region["start"] <= region["end"] <= n_lines for region in entry["regions"]
