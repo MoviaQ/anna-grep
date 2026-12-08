@@ -277,7 +277,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-032: Pętla agenta: szczegóły, których D-020 nie rozstrzyga
 
 - **Data:** 2026-12-08
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-08)
 - **Uzupełnia:** D-013, D-014, D-015, D-016, D-020
 - **Kod:** `src/anna_grep/agent/loop.py`, `src/anna_grep/agent/prompts.py`, `AGENT_LIMITS` w `harness/run_baseline.py`.
 - **Propozycja:**
@@ -289,3 +289,24 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   - **prompt po angielsku**, stały dla wszystkich zadań; zmienna część (zgłoszenie) jest w pierwszej wiadomości użytkownika. Historia jest tylko dopisywana, żeby prefiks był stały (cache prefiksu, synteza 2026-12-07 §1.4). Opisy narzędzi deklarują „read-only, idempotent, no side effects” (synteza §1.5);
   - **„widziane linie”** (D-015): liczymy, ile linii odpowiedzi model wcześniej dostał w wynikach `read` albo `grep`. Na razie tylko mierzymy; reguły „zwracaj tylko widziane” nie włączamy.
 - **Sprawdzian:** agent-wyrocznia (zna wzorzec, czyta regiony i je zwraca) na dev-tune: F1 plików i linii bez progu 1,000 w 50 z 50 zadań, plik wzorca w wynikach narzędzi w turze 1 w 50 zadaniach, 0 naruszeń budżetu, 3 ze 110 wyników ucięte przez limit `read`.
+
+## D-033: Model bez treningu w llama.cpp: ustawienia przebiegu
+
+- **Data:** 2026-12-08
+- **Status:** Propozycja
+- **Uzupełnia:** D-023, D-024
+- **Kod:** `anna_grep/agent/llama.py` (`MODELS`, `ServerConfig`, `LlamaServerPolicy`), `D033_*` w `harness/run_baseline.py`.
+- **Propozycja:**
+  - **plik modelu:** Qwen publikuje Qwen3-1.7B w GGUF tylko jako Q8_0, a D-023 wymaga Q4. Bierzemy `Qwen3-1.7B-Q4_K_M.gguf` z `unsloth/Qwen3-1.7B-GGUF` (Apache-2.0), przypięty rewizją i sha256; 1,107 GB, mieści się w limicie D-019. Alternatywa: własna kwantyzacja z wag Qwen przez `llama-quantize`, jeśli kwantyzacja zewnętrzna okaże się podejrzana;
+  - **dekodowanie:** temperatura 0, ziarno 0, najwyżej 1024 tokeny na turę, tryb myślenia Qwen3 wyłączony (`enable_thinking: false`): myślenie wydłuża trajektorię, a czas decyduje o opłacalności (D-020). Tryb myślenia można zmierzyć osobno;
+  - **serwer:** `--ctx-size 32768`, `--parallel 1` (jeden slot, cache prefiksu należy do bieżącego zadania), `--jinja`, wszystkie rdzenie maszyny. Kontekst 32k, bo 4 tury × 8 wywołań z limitami D-032 mogą przekroczyć 16k; przekroczenie kończy zadanie jawną awarią;
+  - **metadane:** każdy przebieg zapisuje `.meta.json` (commit anna-grep, wersja llama-server, model, ustawienia, maszyna) i log serwera.
+- **Zastrzeżenie:** czasy z kontenera (4 rdzenie x86, bez GPU) nie są czasami z D-002. Na wykres opóźnienia trafiają tylko pomiary z M2 Pro.
+
+## D-034: Krok tylko-odpowiedź bez zmiany listy narzędzi
+
+- **Data:** 2026-12-08
+- **Status:** Propozycja
+- **Zastępuje:** punkt „krok tylko-odpowiedź” w D-032
+- **Decyzja:** w kroku tylko-odpowiedź model dostaje tę samą listę narzędzi co wcześniej, a odpowiedź wymusza `tool_choice: "required"` i komunikat „Call `finish` now”. Wywołanie innego narzędzia niż `finish` nadal kończy zadanie jako `failed` i liczy się jako naruszenie budżetu.
+- **Powód (pomiar):** lista narzędzi jest częścią promptu. Gdy w kroku odpowiedzi zostawało samo `finish`, prefiks się zmieniał i serwer liczył cały prompt od nowa: w teście dymnym cache spadł z ok. 2650 do 198 tokenów, a ta tura trwała 39 s. Po zmianie cache objął 1896 z 1983 i 2708 z 4025 tokenów promptu.

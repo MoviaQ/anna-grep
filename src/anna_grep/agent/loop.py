@@ -53,13 +53,19 @@ class AssistantTurn:
     tool_calls: list[ToolCall]
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    finish_reason: str | None = None  # np. "length": model ucięty limitem tokenów
+    timings: dict[str, Any] | None = None  # surowe `timings` z llama.cpp (prefill, dekodowanie)
 
 
 class Policy(Protocol):
     def __call__(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str
     ) -> AssistantTurn:
-        """Jedna wypowiedź modelu. Błąd modelu (np. serwer nie odpowiada) zgłasza wyjątek."""
+        """Jedna wypowiedź modelu. Błąd modelu (np. serwer nie odpowiada) zgłasza wyjątek.
+
+        `tool_choice`: "auto" w turach z narzędziami, "required" w kroku tylko-odpowiedź.
+        Lista `tools` jest zawsze ta sama (D-034), żeby nie zmieniać prefiksu promptu.
+        """
         ...
 
 
@@ -87,6 +93,8 @@ class TurnLog:
     files_seen: list[str] = field(default_factory=list)  # pliki w wynikach narzędzi tej tury
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    finish_reason: str | None = None
+    timings: dict[str, Any] | None = None
 
 
 @dataclass
@@ -236,10 +244,9 @@ def run_episode(
 
     while True:
         answer_phase = tool_turns_used >= budget.max_tool_turns
-        specs = [s for s in TOOL_SPECS if not answer_phase or s["function"]["name"] == FINISH]
         started = time.perf_counter()
         try:
-            reply = policy(messages, specs)
+            reply = policy(messages, TOOL_SPECS, "required" if answer_phase else "auto")
         except PolicyError as exc:
             turns.append(TurnLog(len(turns) + 1, "answer" if answer_phase else "tools", 0.0, 0.0))
             return finish("failed", f"błąd modelu: {exc}", None)
@@ -250,6 +257,8 @@ def run_episode(
             seconds_tools=0.0,
             prompt_tokens=reply.prompt_tokens,
             completion_tokens=reply.completion_tokens,
+            finish_reason=reply.finish_reason,
+            timings=reply.timings,
         )
         turns.append(log)
         messages.append(_assistant_message(reply))
@@ -345,6 +354,8 @@ def episode_record(episode: Episode) -> dict[str, Any]:
                     "seconds_tools": round(t.seconds_tools, 3),
                     "prompt_tokens": t.prompt_tokens,
                     "completion_tokens": t.completion_tokens,
+                    "finish_reason": t.finish_reason,
+                    "timings": t.timings,
                     "files_seen": t.files_seen,
                     "calls": [
                         {
