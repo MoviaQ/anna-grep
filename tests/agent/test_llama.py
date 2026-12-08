@@ -129,13 +129,37 @@ def test_plain_text_reply_has_no_calls() -> None:
 
 
 def test_fetch_model_refuses_wrong_checksum(tmp_path: Path, monkeypatch) -> None:
-    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, "test")
+    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, 13, "test")
     monkeypatch.setitem(llama.MODELS, "test", pin)
     target = tmp_path / "o__m" / pin.revision / pin.file
     target.parent.mkdir(parents=True)
     target.write_bytes(b"not the model")
     with pytest.raises(ModelError, match="sha256"):
         fetch_model("test", tmp_path)
+
+
+def test_fetch_model_refuses_wrong_size(tmp_path: Path, monkeypatch) -> None:
+    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, 999, "test")
+    monkeypatch.setitem(llama.MODELS, "test", pin)
+    target = tmp_path / "o__m" / pin.revision / pin.file
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"not the model")
+    with pytest.raises(ModelError, match="rozmiar"):
+        fetch_model("test", tmp_path)
+
+
+def test_fetch_model_refuses_pin_over_weight_limit(tmp_path: Path, monkeypatch) -> None:
+    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, llama.MAX_WEIGHTS_BYTES + 1, "test")
+    monkeypatch.setitem(llama.MODELS, "test", pin)
+    with pytest.raises(ModelError, match="D-019"):
+        fetch_model("test", tmp_path)
+    assert not (tmp_path / "o__m").exists()
+
+
+@pytest.mark.parametrize("key", sorted(llama.MODELS))
+def test_pinned_models_fit_weight_limit(key: str) -> None:
+    # D-019: limit dotyczy pliku wag; GB liczone dziesiętnie, jak w D-033 (1,107 GB).
+    assert llama.MODELS[key].size <= llama.MAX_WEIGHTS_BYTES
 
 
 def test_server_that_dies_is_reported(tmp_path: Path) -> None:

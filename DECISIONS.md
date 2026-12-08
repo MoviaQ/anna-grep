@@ -333,3 +333,24 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Ustalenie:** HTTP 500 „Failed to parse tool call arguments as JSON” nie dotyczył odpowiedzi modelu, tylko **historii**, którą wysyłał harness. Model przerwany limitem tokenów zostawił ucięty JSON argumentów (`{`). Pętla odsyłała go w historii bez zmian, a serwer parsuje argumenty z historii przy każdej turze, więc każda kolejna tura kończyła się błędem 500. Widać to w teście dymnym po D-035: po turze z uciętym wywołaniem wszystkie 4 kolejne tury dostały 500.
 - **Decyzja:** w historii argumenty, które nie są poprawnym obiektem JSON, zastępujemy `{}`. Surowy tekst zostaje w logu (`CallLog.arguments`), a model dostaje w wyniku tego wywołania błąd „argumenty nie są poprawnym JSON”.
 - **Skutek dla D-035:** obsługa `MalformedReply` (tura przepada, zadanie trwa) zostaje dla błędów, których źródłem jest odpowiedź modelu. Po tej poprawce historia nie powinna już ich wywoływać; raport liczy je osobno.
+
+## D-037: Pliki modeli do konkursu D-023 i sprawdzanie limitu D-019
+
+- **Data:** 2026-12-08
+- **Status:** Propozycja
+- **Uzupełnia:** D-019, D-023, D-033
+- **Kod:** `MODELS`, `MAX_WEIGHTS_BYTES` i `fetch_model` w `anna_grep/agent/llama.py`.
+- **Ustalenie:** kandydaci D-023 sprawdzeni na Hugging Face (2026-12-08). Wszystkie szablony czatu w GGUF obsługują narzędzia, a architektury (`llama`, `qwen35`, `lfm2`) są w llama.cpp 6e782a1.
+
+  | Kandydat | Plik Q4_K_M | Rozmiar | Źródło | Licencja |
+  |---|---|---|---|---|
+  | Qwen3-1.7B | przypięty w D-033 | 1,107 GB | Unsloth | Apache-2.0 |
+  | Qwen3.5-2B | `unsloth/Qwen3.5-2B-GGUF` | 1,281 GB | Unsloth (Qwen nie publikuje Q4) | Apache-2.0 |
+  | MiniCPM5-1B | `openbmb/MiniCPM5-1B-GGUF` | 0,688 GB | autorzy | Apache-2.0 |
+  | LFM2.5-1.2B-Instruct | `LiquidAI/LFM2.5-1.2B-Instruct-GGUF` | 0,731 GB | autorzy | LFM Open License v1.0 |
+  | MiniCPM5-2B | `openbmb/MiniCPM5-2B-GGUF` | **1,561 GB** | autorzy (jedyny plik Q4) | Apache-2.0 |
+
+- **Propozycja:**
+  - **limit w kodzie:** D-019 liczymy dziesiętnie (1,5 GB = 1 500 000 000 B), tak jak „1,107 GB” w D-033. `fetch_model` odmawia pliku ponad limit i sprawdza rozmiar oraz sha256; test pilnuje, żeby każdy przypięty plik mieścił się w limicie;
+  - **MiniCPM5-2B:** jedyny Q4 od autorów przekracza limit o 61 MB (w GiB byłby to 1,454 i by się zmieścił, dlatego wybór jednostki jest decyzją). Rekomendacja: własna kwantyzacja `Q4_K_S` z pliku F16 autorów przez `llama-quantize` z przypiętej wersji llama.cpp, z sha256 pliku wejściowego i wyniku w `MODELS`. Alternatywy: liczyć limit w GiB albo odrzucić MiniCPM5-2B z konkursu;
+  - **mniejsza kontrola:** oba mniejsze modele są gotowe. Rekomendacja: MiniCPM5-1B, bo ma licencję Apache-2.0 (kryterium licencji z D-023); LFM2.5 ma licencję własną Liquid AI.
