@@ -26,6 +26,9 @@ from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, Too
 # sparsować. Jeśli serwer zmieni komunikat, błąd stanie się zwykłym PolicyError (widocznym).
 _MALFORMED_MARKER = "Failed to parse tool call"
 
+# D-019: limit 1,5 GB dotyczy pliku wag. GB liczone dziesiętnie (jak „1,107 GB” w D-033).
+MAX_WEIGHTS_BYTES = 1_500_000_000
+
 
 @dataclass(frozen=True)
 class ModelPin:
@@ -33,6 +36,7 @@ class ModelPin:
     revision: str
     file: str
     sha256: str
+    size: int
     note: str
 
     @property
@@ -48,7 +52,33 @@ MODELS = {
         revision="d7f544eead698dbd1f15126ef60b45a1e1933222",
         file="Qwen3-1.7B-Q4_K_M.gguf",
         sha256="b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+        size=1_107_409_472,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
+    ),
+    # Kandydaci D-023 (D-037). Qwen nie publikuje Qwen3.5-2B w Q4, więc znów Unsloth.
+    "qwen3.5-2b-q4_k_m": ModelPin(
+        repo="unsloth/Qwen3.5-2B-GGUF",
+        revision="f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        file="Qwen3.5-2B-Q4_K_M.gguf",
+        sha256="aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        size=1_280_835_840,
+        note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
+    ),
+    "minicpm5-1b-q4_k_m": ModelPin(
+        repo="openbmb/MiniCPM5-1B-GGUF",
+        revision="5385560dd3e232bcc3577fd9442c332cad2facbd",
+        file="MiniCPM5-1B-Q4_K_M.gguf",
+        sha256="81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa",
+        size=688_065_920,
+        note="kwantyzacja autorów (OpenBMB)",
+    ),
+    "lfm2.5-1.2b-q4_k_m": ModelPin(
+        repo="LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+        revision="8ed288026e23958ad9dfa92d53ed773a8eee7125",
+        file="LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        sha256="b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
+        size=730_895_168,
+        note="kwantyzacja autorów (Liquid AI); licencja LFM Open License v1.0, nie Apache",
     ),
 }
 
@@ -68,6 +98,8 @@ def _sha256(path: Path) -> str:
 def fetch_model(key: str, models_dir: Path) -> Path:
     """Ścieżka do przypiętego pliku GGUF; pobiera go i sprawdza sha256."""
     pin = MODELS[key]
+    if pin.size > MAX_WEIGHTS_BYTES:
+        raise ModelError(f"{pin.file}: {pin.size} B przekracza limit D-019 ({MAX_WEIGHTS_BYTES} B)")
     target = models_dir / pin.repo.replace("/", "__") / pin.revision / pin.file
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -76,12 +108,17 @@ def fetch_model(key: str, models_dir: Path) -> Path:
             with urllib.request.urlopen(pin.url, timeout=600) as response, partial.open("wb") as fh:
                 while chunk := response.read(1 << 20):
                     fh.write(chunk)
+            got = partial.stat().st_size
+            if got != pin.size:
+                raise ModelError(f"rozmiar {pin.file} to {got}, oczekiwano {pin.size}")
             digest = _sha256(partial)
             if digest != pin.sha256:
                 raise ModelError(f"sha256 {pin.file} to {digest}, oczekiwano {pin.sha256}")
             partial.replace(target)
         finally:
             partial.unlink(missing_ok=True)
+    if target.stat().st_size != pin.size:
+        raise ModelError(f"plik {target} ma rozmiar {target.stat().st_size}, oczekiwano {pin.size}")
     digest = _sha256(target)
     if digest != pin.sha256:
         raise ModelError(f"plik {target} ma sha256 {digest}, oczekiwano {pin.sha256}; usuń go")
