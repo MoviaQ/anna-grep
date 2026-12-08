@@ -110,6 +110,7 @@ class TurnLog:
     completion_tokens: int | None = None
     finish_reason: str | None = None
     timings: dict[str, Any] | None = None
+    content: str | None = None  # tekst modelu poza wywołaniami (np. odpowiedź ucięta limitem)
 
 
 @dataclass
@@ -296,6 +297,7 @@ def run_episode(
             completion_tokens=reply.completion_tokens,
             finish_reason=reply.finish_reason,
             timings=reply.timings,
+            content=reply.content,
         )
         turns.append(log)
         messages.append(_assistant_message(reply))
@@ -424,6 +426,7 @@ def episode_record(episode: Episode) -> dict[str, Any]:
                     "completion_tokens": t.completion_tokens,
                     "finish_reason": t.finish_reason,
                     "timings": t.timings,
+                    "content": t.content,
                     "files_seen": t.files_seen,
                     "calls": [
                         {
