@@ -250,3 +250,17 @@ def test_answer_step_forces_finish_by_name(tools: RepoTools) -> None:
     run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
     assert policy.seen_choice == ["auto", FINISH_CHOICE]
     assert FINISH_CHOICE == {"type": "function", "function": {"name": "finish"}}
+
+
+def test_history_never_carries_invalid_json_arguments(tools: RepoTools) -> None:
+    # Serwer parsuje argumenty z historii przy każdej turze; ucięty JSON (model przerwany
+    # limitem tokenów) psułby wszystkie kolejne tury.
+    cut = ToolCall("c", "grep", '{"pattern": "foo", "pa')
+    listy = ToolCall("d", "grep", '["foo"]')
+    policy = Scripted([turn(cut, listy), finish(("pkg/mod.py", 1, 1))])
+    ep = run_episode(policy, tools, "x", D020)
+    assistant = [m for m in policy.seen_messages[1] if m["role"] == "assistant"][0]
+    args = [c["function"]["arguments"] for c in assistant["tool_calls"]]
+    assert args == ["{}", "{}"]
+    assert [c.arguments for c in ep.turns[0].calls] == [cut.arguments, listy.arguments]
+    assert all(c.status == "error" for c in ep.turns[0].calls)

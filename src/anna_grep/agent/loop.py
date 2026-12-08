@@ -377,10 +377,28 @@ def _assistant_message(reply: AssistantTurn) -> dict[str, Any]:
     message: dict[str, Any] = {"role": "assistant", "content": reply.content or ""}
     if reply.tool_calls:
         message["tool_calls"] = [
-            {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
+            {
+                "id": c.id,
+                "type": "function",
+                "function": {"name": c.name, "arguments": _history_arguments(c.arguments)},
+            }
             for c in reply.tool_calls
         ]
     return message
+
+
+def _history_arguments(raw: str) -> str:
+    """Argumenty do historii: tylko poprawny obiekt JSON, inaczej "{}" (D-035).
+
+    Serwer przy każdej turze parsuje argumenty z historii. Ucięty JSON (model przerwany
+    limitem tokenów) psułby wszystkie kolejne tury. Surowy tekst zostaje w `CallLog`,
+    a model dostaje komunikat o błędzie argumentów w wyniku tego wywołania.
+    """
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return "{}"
+    return raw if isinstance(parsed, dict) else "{}"
 
 
 def episode_record(episode: Episode) -> dict[str, Any]:
