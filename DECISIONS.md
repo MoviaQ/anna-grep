@@ -324,3 +324,12 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   - **krok tylko-odpowiedź** wymusza konkretnie `finish` przez `tool_choice: {"type": "function", "function": {"name": "finish"}}` zamiast `"required"` (zastępuje ten punkt D-034). Lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada;
   - **`parallel_tool_calls: true`** jawnie w zapytaniu, zgodnie z promptem, który zachęca do kilku wywołań w turze.
 - **Czego te zmiany nie naprawiają (celowo):** że model odpowiada bez patrzenia w kod i rzadko widzi plik wzorca. To zachowanie modelu, które ma poprawić trening, a nie harness.
+
+## D-036: Przyczyna błędów HTTP 500 i poprawka historii
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (naprawa błędu w ramach zgody z D-035)
+- **Koryguje:** D-035, punkt „nieczytelne wywołanie”
+- **Ustalenie:** HTTP 500 „Failed to parse tool call arguments as JSON” nie dotyczył odpowiedzi modelu, tylko **historii**, którą wysyłał harness. Model przerwany limitem tokenów zostawił ucięty JSON argumentów (`{`). Pętla odsyłała go w historii bez zmian, a serwer parsuje argumenty z historii przy każdej turze, więc każda kolejna tura kończyła się błędem 500. Widać to w teście dymnym po D-035: po turze z uciętym wywołaniem wszystkie 4 kolejne tury dostały 500.
+- **Decyzja:** w historii argumenty, które nie są poprawnym obiektem JSON, zastępujemy `{}`. Surowy tekst zostaje w logu (`CallLog.arguments`), a model dostaje w wyniku tego wywołania błąd „argumenty nie są poprawnym JSON”.
+- **Skutek dla D-035:** obsługa `MalformedReply` (tura przepada, zadanie trwa) zostaje dla błędów, których źródłem jest odpowiedź modelu. Po tej poprawce historia nie powinna już ich wywoływać; raport liczy je osobno.
