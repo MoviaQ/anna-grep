@@ -26,8 +26,10 @@ class Scripted:
         self.turns = turns
         self.seen_messages: list[list[dict[str, Any]]] = []
         self.seen_tools: list[list[str]] = []
+        self.seen_choice: list[str] = []
 
-    def __call__(self, messages, tools) -> AssistantTurn:
+    def __call__(self, messages, tools, tool_choice) -> AssistantTurn:
+        self.seen_choice.append(tool_choice)
         self.seen_messages.append(copy.deepcopy(messages))
         self.seen_tools.append([t["function"]["name"] for t in tools])
         step = self.turns[len(self.seen_messages) - 1]
@@ -108,8 +110,10 @@ def test_answer_only_step_after_budget(tools: RepoTools) -> None:
     grep = turn(call("grep", 0, pattern="foo"))
     policy = Scripted([grep, grep, finish(("pkg/mod.py", 1, 2))])
     ep = run_episode(policy, tools, "x", Budget(max_tool_turns=2, max_calls_per_turn=8))
-    assert policy.seen_tools[1] == ["grep", "glob", "read", "finish"]
-    assert policy.seen_tools[2] == ["finish"]
+    # Ta sama lista narzędzi w każdej turze (stały prefiks, D-034); odpowiedź wymusza
+    # `tool_choice`, a nie zmiana listy.
+    assert policy.seen_tools[1] == policy.seen_tools[2] == ["grep", "glob", "read", "finish"]
+    assert policy.seen_choice == ["auto", "auto", "required"]
     assert policy.seen_messages[2][-1]["content"] == "No tool turns left. Call `finish` now."
     assert ep.status == "ok" and ep.tool_turns == 2 and ep.turns[-1].phase == "answer"
 
@@ -143,7 +147,7 @@ def test_turn_without_calls_uses_budget(tools: RepoTools) -> None:
     talk = AssistantTurn(content="Let me think.", tool_calls=[])
     policy = Scripted([talk, finish(("pkg/mod.py", 1, 1))])
     ep = run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
-    assert ep.tool_turns == 1 and policy.seen_tools[1] == ["finish"]
+    assert ep.tool_turns == 1 and policy.seen_choice == ["auto", "required"]
     assert policy.seen_messages[1][-1]["content"].startswith("Nie wywołano")
 
 

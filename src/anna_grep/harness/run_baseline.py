@@ -3,8 +3,11 @@
 Użycie:
 
     uv run python -m anna_grep.harness.run_baseline --system rg --split dev-tune
+    uv run python -m anna_grep.harness.run_baseline --system agent --model qwen3-1.7b-q4_k_m \\
+        --split dev-tune --llama-server /ścieżka/do/llama-server
 
-Wynik: `eval/results/<system>-<split>.predictions.jsonl`, jeden rekord na zadanie:
+Wynik: `eval/results/<system>-<split>.predictions.jsonl` (plus `.meta.json` z wersjami
+i ustawieniami, a dla modelu `.server.log`), jeden rekord na zadanie:
 status (`ok`/`failed`), zwalidowane pozycje, odrzucone pozycje z powodem, czas i dane
 diagnostyczne systemu. Punktuje `anna_grep.harness.score`.
 """
@@ -14,25 +17,38 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import platform
+import subprocess
 import sys
 import time
+from collections.abc import Callable
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
 import pyarrow.parquet as pq
 
+from anna_grep.agent.llama import (
+    MODELS,
+    LlamaServerPolicy,
+    ServerConfig,
+    fetch_model,
+    llama_server,
+    server_version,
+)
 from anna_grep.agent.loop import D020, episode_record, run_episode
 from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.answer import validate_answer
 from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS, fetch
-from anna_grep.harness.scoring import load_gold
+from anna_grep.harness.scoring import GoldTask, load_gold
 from anna_grep.tools import Limits, RepoTools, ToolError
 
 log = logging.getLogger("run_baseline")
-# oracle-agent: sprawdzian harnessu (agent znający wzorzec), nie system do porównań.
-SYSTEMS = ["rg", "oracle-agent"]
+# Systemy: rg (baseline bez modelu), agent (model przez llama.cpp) i oracle-agent
+# (sprawdzian harnessu: agent znający wzorzec, nie system do porównań).
 ROOT = Path(__file__).resolve().parents[3]
 
 # Limity narzędzi baseline'u. Baseline nie ma kontekstu modelu, więc limity są szerokie;
@@ -63,6 +79,16 @@ AGENT_LIMITS = Limits(
 )
 
 
+# D-033: ustawienia modelu bez treningu w konkursie baz (D-023).
+D033_SERVER = ServerConfig(context=32768, threads=1)  # threads nadpisuje uruchomienie
+D033_POLICY: dict[str, Any] = {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": False,
+}
+
+
 def _rg_record(tools: RepoTools, statement: str) -> dict[str, Any]:
     try:
         result = run_rg_baseline(tools, statement)
@@ -84,47 +110,129 @@ def _rg_record(tools: RepoTools, statement: str) -> dict[str, Any]:
     }
 
 
-def run(system: str, split: str, work_dir: Path) -> list[dict[str, Any]]:
-    if system not in SYSTEMS:
-        raise ValueError(f"nieznany system: {system}")
-    tasks = load_gold(ROOT / "eval" / "tasks" / "gold.jsonl", split)
+Body = Callable[[GoldTask, Path, str], dict[str, Any]]
+
+
+def run(body: Body, system: str, split: str, work_dir: Path, out: Path, max_tasks: int | None):
+    """Uruchamia `body` dla zadań podziału; każdy rekord zapisuje od razu (dopisanie do pliku)."""
+    tasks = load_gold(ROOT / "eval" / "tasks" / "gold.jsonl", split)[:max_tasks]
     statements = problem_statements("verified")
     with (ROOT / "eval" / "tasks" / "gold.jsonl").open(encoding="utf-8") as fh:
         base_commits = {r["instance_id"]: r["base_commit"] for r in map(json.loads, fh)}
-    records: list[dict[str, Any]] = []
-    for i, task in enumerate(tasks, start=1):
-        log.info("[%d/%d] %s", i, len(tasks), task.instance_id)
-        tree = checkout(work_dir, task.repo, base_commits[task.instance_id])
-        statement = statements[task.instance_id]
-        started = time.perf_counter()
-        if system == "rg":
-            body = _rg_record(RepoTools(tree, RG_LIMITS), statement)
-        else:
-            policy = OraclePolicy(task, D020.max_calls_per_turn)
-            episode = run_episode(policy, RepoTools(tree, AGENT_LIMITS), statement, D020)
-            body = episode_record(episode)
-        record: dict[str, Any] = {"instance_id": task.instance_id, "system": system, **body}
-        record["seconds"] = round(time.perf_counter() - started, 3)
-        records.append(record)
-    return records
+    partial = out.with_name(out.name + ".part")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    with partial.open("w", encoding="utf-8") as fh:
+        for i, task in enumerate(tasks, start=1):
+            tree = checkout(work_dir, task.repo, base_commits[task.instance_id])
+            started = time.perf_counter()
+            record: dict[str, Any] = {
+                "instance_id": task.instance_id,
+                "system": system,
+                **body(task, tree, statements[task.instance_id]),
+            }
+            record["seconds"] = round(time.perf_counter() - started, 3)
+            failed += record["status"] == "failed"
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            fh.flush()
+            log.info(
+                "[%d/%d] %s %s %.1f s",
+                i,
+                len(tasks),
+                task.instance_id,
+                record["status"],
+                record["seconds"],
+            )
+    partial.replace(out)
+    log.info("zapisano %s: %d zadań, %d awarii", out, len(tasks), failed)
+
+
+def _git_commit() -> str:
+    proc = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return proc.stdout.strip() + ("-dirty" if dirty else "")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--system", required=True, choices=SYSTEMS)
+    parser.add_argument("--system", required=True, choices=["rg", "oracle-agent", "agent"])
     parser.add_argument("--split", required=True, choices=["dev-tune", "dev-select", "test"])
+    parser.add_argument("--model", choices=sorted(MODELS), help="dla --system agent")
+    parser.add_argument("--llama-server", default="llama-server", help="ścieżka do llama-server")
+    parser.add_argument("--threads", type=int, help="wątki llama-server (domyślnie: wszystkie)")
+    parser.add_argument("--max-tasks", type=int, help="tylko N pierwszych zadań (test dymny)")
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
         # D-026: test jest zamknięty do końca projektu.
         parser.error("podział test jest zamknięty (D-026)")
+    if (args.system == "agent") != (args.model is not None):
+        parser.error("--model jest wymagane dla --system agent i tylko dla niego")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    records = run(args.system, args.split, args.work_dir)
-    out = ROOT / "eval" / "results" / f"{args.system}-{args.split}.predictions.jsonl"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
-    failed = sum(r["status"] == "failed" for r in records)
-    log.info("zapisano %s: %d zadań, %d awarii", out, len(records), failed)
+
+    name = args.system if args.system != "agent" else f"agent-{args.model}"
+    suffix = f"-first{args.max_tasks}" if args.max_tasks else ""
+    out = ROOT / "eval" / "results" / f"{name}-{args.split}{suffix}.predictions.jsonl"
+    meta: dict[str, Any] = {
+        "system": name,
+        "split": args.split,
+        "max_tasks": args.max_tasks,
+        "anna_grep_commit": _git_commit(),
+        "host": {
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "cpu_count": os.cpu_count(),
+        },
+    }
+
+    if args.system == "rg":
+        run(
+            lambda t, tree, st: _rg_record(RepoTools(tree, RG_LIMITS), st),
+            name,
+            args.split,
+            args.work_dir,
+            out,
+            args.max_tasks,
+        )
+    elif args.system == "oracle-agent":
+
+        def oracle(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
+            policy = OraclePolicy(task, D020.max_calls_per_turn)
+            return episode_record(
+                run_episode(policy, RepoTools(tree, AGENT_LIMITS), statement, D020)
+            )
+
+        run(oracle, name, args.split, args.work_dir, out, args.max_tasks)
+    else:
+        model = fetch_model(args.model, ROOT / "eval" / "models")
+        config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
+        meta.update(
+            model=asdict(MODELS[args.model]),
+            llama_server_version=server_version(args.llama_server),
+            server=asdict(config),
+            policy=D033_POLICY,
+            budget=asdict(D020),
+            tool_limits=asdict(AGENT_LIMITS),
+        )
+        log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
+        with llama_server(args.llama_server, model, config, log_path) as base_url:
+            policy = LlamaServerPolicy(base_url=base_url, **D033_POLICY)
+
+            def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
+                tools = RepoTools(tree, AGENT_LIMITS)
+                return episode_record(run_episode(policy, tools, statement, D020))
+
+            run(agent, name, args.split, args.work_dir, out, args.max_tasks)
+    meta_path = out.with_name(out.name.replace(".predictions.jsonl", ".meta.json"))
+    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return 0
 
 

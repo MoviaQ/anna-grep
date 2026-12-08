@@ -1,0 +1,143 @@
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from anna_grep.agent import llama
+from anna_grep.agent.llama import (
+    LlamaServerPolicy,
+    ModelError,
+    ModelPin,
+    ServerConfig,
+    fetch_model,
+    llama_server,
+    parse_response,
+)
+from anna_grep.agent.loop import PolicyError
+
+TOOLS = [{"type": "function", "function": {"name": "grep", "parameters": {}}}]
+
+
+class _Handler(BaseHTTPRequestHandler):
+    reply: tuple[int, dict]
+    seen: list[dict] = []
+
+    def do_POST(self) -> None:  # noqa: N802 (nazwa z BaseHTTPRequestHandler)
+        length = int(self.headers["Content-Length"])
+        type(self).seen.append(json.loads(self.rfile.read(length)))
+        status, body = type(self).reply
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args: object) -> None:
+        return
+
+
+@pytest.fixture
+def server():
+    _Handler.seen = []
+    httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield httpd
+    httpd.shutdown()
+
+
+def _policy(httpd: HTTPServer) -> LlamaServerPolicy:
+    host, port = httpd.server_address[:2]
+    return LlamaServerPolicy(
+        base_url=f"http://{host!s}:{port}",
+        max_tokens=64,
+        temperature=0.0,
+        seed=0,
+        enable_thinking=False,
+        timeout=10,
+    )
+
+
+OK = {
+    "choices": [
+        {
+            "finish_reason": "tool_calls",
+            "message": {
+                "content": "",
+                "tool_calls": [
+                    {"id": "c1", "function": {"name": "grep", "arguments": '{"pattern": "x"}'}}
+                ],
+            },
+        }
+    ],
+    "usage": {"prompt_tokens": 120, "completion_tokens": 9},
+    "timings": {"prompt_n": 20, "prompt_ms": 50.0, "cache_n": 100},
+}
+
+
+def test_request_and_response(server) -> None:
+    _Handler.reply = (200, OK)
+    turn = _policy(server)([{"role": "user", "content": "hi"}], TOOLS, "required")
+    assert [(c.id, c.name, c.arguments) for c in turn.tool_calls] == [
+        ("c1", "grep", '{"pattern": "x"}')
+    ]
+    assert (turn.prompt_tokens, turn.completion_tokens) == (120, 9)
+    assert turn.finish_reason == "tool_calls" and turn.timings == OK["timings"]
+    body = _Handler.seen[0]
+    assert body["cache_prompt"] is True
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert (body["temperature"], body["seed"], body["max_tokens"]) == (0.0, 0, 64)
+    assert body["tools"] == TOOLS and body["tool_choice"] == "required"
+
+
+def test_http_error_is_policy_error(server) -> None:
+    _Handler.reply = (400, {"error": "context size exceeded"})
+    with pytest.raises(PolicyError, match="HTTP 400.*context size"):
+        _policy(server)([], TOOLS, "auto")
+
+
+def test_unreachable_server_is_policy_error() -> None:
+    policy = LlamaServerPolicy("http://127.0.0.1:9", 8, 0.0, 0, False, timeout=2)
+    with pytest.raises(PolicyError, match="nie odpowiada"):
+        policy([], TOOLS, "auto")
+
+
+@pytest.mark.parametrize("payload", [{}, {"choices": []}, {"choices": [{"x": 1}]}])
+def test_malformed_payload_is_policy_error(payload: dict) -> None:
+    with pytest.raises(PolicyError, match="nieoczekiwana"):
+        parse_response(payload)
+
+
+def test_plain_text_reply_has_no_calls() -> None:
+    turn = parse_response({"choices": [{"message": {"content": "thinking"}}]})
+    assert turn.tool_calls == [] and turn.content == "thinking"
+
+
+def test_fetch_model_refuses_wrong_checksum(tmp_path: Path, monkeypatch) -> None:
+    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, "test")
+    monkeypatch.setitem(llama.MODELS, "test", pin)
+    target = tmp_path / "o__m" / pin.revision / pin.file
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"not the model")
+    with pytest.raises(ModelError, match="sha256"):
+        fetch_model("test", tmp_path)
+
+
+def test_server_that_dies_is_reported(tmp_path: Path) -> None:
+    fake = tmp_path / "fake-server"
+    fake.write_text(f"#!{sys.executable}\nimport sys\nprint('boom')\nsys.exit(3)\n")
+    fake.chmod(0o755)
+    with pytest.raises(ModelError, match="kodem 3"):
+        with llama_server(str(fake), tmp_path / "m.gguf", ServerConfig(1024, 1), tmp_path / "l"):
+            pass
+    assert "boom" in (tmp_path / "l").read_text()
+
+
+def test_server_config_args() -> None:
+    args = ServerConfig(context=32768, threads=4).args()
+    assert args[:4] == ["--ctx-size", "32768", "--threads", "4"]
+    assert "--jinja" in args and args[args.index("--parallel") + 1] == "1"

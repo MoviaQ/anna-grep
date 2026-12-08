@@ -31,6 +31,7 @@ adapters/
 eval/cache/
 eval/repos/
 eval/work/
+eval/models/
 data/raw/
 
 # Duże wyniki; małe pliki wyników commitujemy ręcznie w eval/results/

@@ -22,7 +22,7 @@ class OraclePolicy:
         self.max_calls = max_calls
 
     def __call__(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str
     ) -> AssistantTurn:
         if not any(m["role"] == "tool" for m in messages):
             calls = [
