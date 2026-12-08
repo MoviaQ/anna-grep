@@ -214,3 +214,10 @@ def test_grep_file_glob_narrows_files(tools: RepoTools) -> None:
     for bad in ("", "../*.py", "!*.py"):
         with pytest.raises(ToolError, match="filtr"):
             tools.grep("hello", file_glob=bad)
+
+
+def test_top_level_lists_entries_safely(tools: RepoTools) -> None:
+    listing = tools.top_level().split("\n")
+    assert "pkg/" in listing and "README.md" in listing and "inner_link.py" in listing
+    assert not any(e.startswith((".git", "link_file", "link_dir", "loop_")) for e in listing)
+    assert listing[-1] == "[pominięto 4 dowiązań poza repozytorium lub zepsutych]"

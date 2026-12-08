@@ -7,8 +7,10 @@ import pytest
 
 from anna_grep.agent.loop import (
     D020,
+    FINISH_CHOICE,
     AssistantTurn,
     Budget,
+    MalformedReply,
     PolicyError,
     ToolCall,
     run_episode,
@@ -96,7 +98,7 @@ def test_history_is_append_only(tools: RepoTools) -> None:
 
 
 def test_calls_over_turn_limit_are_rejected_not_run(tools: RepoTools) -> None:
-    calls = [call("grep", i, pattern="def") for i in range(10)]
+    calls = [call("grep", i, pattern=f"def{i}") for i in range(10)]
     policy = Scripted([turn(*calls), finish(("pkg/mod.py", 1, 2))])
     ep = run_episode(policy, tools, "x", Budget(max_tool_turns=4, max_calls_per_turn=8))
     statuses = [c.status for c in ep.turns[0].calls]
@@ -113,7 +115,7 @@ def test_answer_only_step_after_budget(tools: RepoTools) -> None:
     # Ta sama lista narzędzi w każdej turze (stały prefiks, D-034); odpowiedź wymusza
     # `tool_choice`, a nie zmiana listy.
     assert policy.seen_tools[1] == policy.seen_tools[2] == ["grep", "glob", "read", "finish"]
-    assert policy.seen_choice == ["auto", "auto", "required"]
+    assert policy.seen_choice == ["auto", "auto", FINISH_CHOICE]
     assert policy.seen_messages[2][-1]["content"] == "No tool turns left. Call `finish` now."
     assert ep.status == "ok" and ep.tool_turns == 2 and ep.turns[-1].phase == "answer"
 
@@ -147,7 +149,7 @@ def test_turn_without_calls_uses_budget(tools: RepoTools) -> None:
     talk = AssistantTurn(content="Let me think.", tool_calls=[])
     policy = Scripted([talk, finish(("pkg/mod.py", 1, 1))])
     ep = run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
-    assert ep.tool_turns == 1 and policy.seen_choice == ["auto", "required"]
+    assert ep.tool_turns == 1 and policy.seen_choice == ["auto", FINISH_CHOICE]
     assert policy.seen_messages[1][-1]["content"].startswith("Nie wywołano")
 
 
@@ -191,3 +193,60 @@ def test_truncation_is_visible_to_model(tools: RepoTools, tmp_path: Path) -> Non
     content = [m for m in policy.seen_messages[1] if m["role"] == "tool"][0]["content"]
     assert content.endswith("[ucięto: pominięto 5 pozycji; zawęź zapytanie]")
     assert ep.turns[0].calls[0].truncated
+
+
+# --- poprawki po pierwszym przebiegu modelu (D-035) --------------------------------------
+
+
+def test_first_message_lists_top_level_entries(tools: RepoTools) -> None:
+    (tools.root / "setup.py").write_text("")
+    (tools.root / ".git").mkdir()
+    policy = Scripted([finish(("pkg/mod.py", 1, 1))])
+    run_episode(policy, tools, "bug", D020)
+    first_user = policy.seen_messages[0][1]["content"]
+    assert "<repository_root>\npkg/\nsetup.py\n</repository_root>" in first_user
+    assert ".git" not in first_user
+
+
+def test_repeated_identical_call_is_not_rerun(tools: RepoTools) -> None:
+    same = call("grep", 0, pattern="def bar")
+    again = ToolCall("grep-1", "grep", '{"pattern":  "def bar"}')  # te same argumenty
+    policy = Scripted([turn(same), turn(again), finish(("pkg/mod.py", 5, 6))])
+    ep = run_episode(policy, tools, "x", D020)
+    assert [c.status for c in ep.turns[1].calls] == ["duplicate"]
+    content = [m for m in policy.seen_messages[2] if m["role"] == "tool"][-1]["content"]
+    assert content == "Same call as in turn 1; the result is unchanged (see above)."
+    assert ep.tool_turns == 2  # powtórzenie nadal zużywa budżet
+
+
+def test_failed_call_can_be_repeated(tools: RepoTools) -> None:
+    bad = call("read", 0, path="missing.py")
+    policy = Scripted([turn(bad), turn(bad), finish(("pkg/mod.py", 1, 1))])
+    ep = run_episode(policy, tools, "x", D020)
+    assert [c.status for c in ep.turns[1].calls] == ["error"]
+
+
+def test_malformed_reply_costs_a_turn_not_the_episode(tools: RepoTools) -> None:
+    policy = Scripted([MalformedReply("bad JSON"), finish(("pkg/mod.py", 1, 1))])
+    ep = run_episode(policy, tools, "x", D020)
+    assert ep.status == "ok" and ep.tool_turns == 1
+    assert [c.status for c in ep.turns[0].calls] == ["malformed"]
+    last = policy.seen_messages[1][-1]
+    assert last["role"] == "user" and last["content"].startswith("Your previous reply")
+    # historia tylko dopisywana: druga tura zaczyna się od pierwszej
+    assert policy.seen_messages[1][: len(policy.seen_messages[0])] == policy.seen_messages[0]
+
+
+def test_malformed_reply_in_answer_step_fails(tools: RepoTools) -> None:
+    grep = turn(call("grep", 0, pattern="foo"))
+    policy = Scripted([grep, MalformedReply("bad JSON")])
+    ep = run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
+    assert ep.status == "failed" and "finish" in (ep.reason or "")
+
+
+def test_answer_step_forces_finish_by_name(tools: RepoTools) -> None:
+    grep = turn(call("grep", 0, pattern="foo"))
+    policy = Scripted([grep, finish(("pkg/mod.py", 1, 1))])
+    run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
+    assert policy.seen_choice == ["auto", FINISH_CHOICE]
+    assert FINISH_CHOICE == {"type": "function", "function": {"name": "finish"}}

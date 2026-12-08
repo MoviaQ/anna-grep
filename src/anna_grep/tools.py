@@ -168,6 +168,35 @@ class RepoTools:
             text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
         return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
 
+    # --- katalog główny -------------------------------------------------------------------
+
+    def top_level(self) -> str:
+        """Wpisy katalogu głównego (katalogi z `/`), posortowane, bez `.git` (D-035).
+
+        Dowiązania wychodzące poza repozytorium albo zepsute są pomijane i liczone jawnie.
+        """
+        entries: list[str] = []
+        skipped = 0
+        for entry in sorted(self.root.iterdir(), key=lambda p: p.name):
+            if entry.name == ".git":
+                continue
+            try:
+                real = entry.resolve(strict=True)
+            except (OSError, RuntimeError):
+                skipped += 1
+                continue
+            if not real.is_relative_to(self.root):
+                skipped += 1
+                continue
+            entries.append(entry.name + ("/" if real.is_dir() else ""))
+        shown = entries[: self.limits.max_glob_results]
+        lines = list(shown)
+        if len(entries) > len(shown):
+            lines.append(f"[ucięto: pominięto {len(entries) - len(shown)} wpisów]")
+        if skipped:
+            lines.append(f"[pominięto {skipped} dowiązań poza repozytorium lub zepsutych]")
+        return "\n".join(lines)
+
     # --- grep ----------------------------------------------------------------------------
 
     def grep(

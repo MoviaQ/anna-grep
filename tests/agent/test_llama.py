@@ -16,7 +16,7 @@ from anna_grep.agent.llama import (
     llama_server,
     parse_response,
 )
-from anna_grep.agent.loop import PolicyError
+from anna_grep.agent.loop import MalformedReply, PolicyError
 
 TOOLS = [{"type": "function", "function": {"name": "grep", "parameters": {}}}]
 
@@ -92,12 +92,23 @@ def test_request_and_response(server) -> None:
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert (body["temperature"], body["seed"], body["max_tokens"]) == (0.0, 0, 64)
     assert body["tools"] == TOOLS and body["tool_choice"] == "required"
+    assert body["parallel_tool_calls"] is True
 
 
 def test_http_error_is_policy_error(server) -> None:
     _Handler.reply = (400, {"error": "context size exceeded"})
     with pytest.raises(PolicyError, match="HTTP 400.*context size"):
         _policy(server)([], TOOLS, "auto")
+
+
+def test_unparsable_tool_call_is_malformed_reply(server) -> None:
+    _Handler.reply = (500, {"error": {"message": "Failed to parse tool call arguments as JSON"}})
+    with pytest.raises(MalformedReply):
+        _policy(server)([], TOOLS, "auto")
+    _Handler.reply = (500, {"error": {"message": "out of memory"}})
+    with pytest.raises(PolicyError) as info:
+        _policy(server)([], TOOLS, "auto")
+    assert not isinstance(info.value, MalformedReply)
 
 
 def test_unreachable_server_is_policy_error() -> None:

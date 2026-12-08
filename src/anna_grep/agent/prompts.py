@@ -31,10 +31,12 @@ Do not include tests or documentation.\
 """
 
 
-def user_prompt(problem_statement: str, budget: Budget) -> str:
+def user_prompt(problem_statement: str, budget: Budget, top_level: str) -> str:
+    """Pierwsza wiadomość: budżet, wpisy katalogu głównego repozytorium (D-035) i zgłoszenie."""
     return (
         f"Budget: at most {budget.max_tool_turns} turns with tool calls and at most "
         f"{budget.max_calls_per_turn} calls per turn. After that you can only call `finish`.\n\n"
+        f"<repository_root>\n{top_level}\n</repository_root>\n\n"
         f"<issue>\n{problem_statement.strip()}\n</issue>"
     )
 
