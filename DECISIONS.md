@@ -273,3 +273,19 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   - **ciasność** = linie regionów wzorca / linie zwrócone w punktowanych plikach, najwyżej 1;
   - **przedział ufności:** 95%, percentylowy bootstrap grupowy po repozytoriach (2000 losowań, stałe ziarno), zgodnie z raportem 2026-12-03.
 - **Sprawdzian:** odpowiedź idealna (regiony wzorca) dostaje F1 plików i linii równe 1 na wszystkich 498 zadaniach (`tests/harness/test_scoring.py`). Odsetek zadań, których regiony mieszczą się w progach 100/200/300, wynosi 79,7% / 93,8% / 96,6%, zgodnie z pomiarem w D-029.
+
+## D-032: Pętla agenta: szczegóły, których D-020 nie rozstrzyga
+
+- **Data:** 2026-12-08
+- **Status:** Propozycja
+- **Uzupełnia:** D-013, D-014, D-015, D-016, D-020
+- **Kod:** `src/anna_grep/agent/loop.py`, `src/anna_grep/agent/prompts.py`, `AGENT_LIMITS` w `harness/run_baseline.py`.
+- **Propozycja:**
+  - **tura** to jedna wypowiedź modelu. Tura bez żadnego wywołania też zużywa budżet (inaczej model mógłby „myśleć” bez końca);
+  - **odpowiedź** to wywołanie narzędzia `finish(locations=[...])`, a nie tekst do parsowania. Wywołania obok `finish` w tej samej turze nie są wykonywane i trafiają do logu jako zignorowane;
+  - **krok tylko-odpowiedź:** model dostaje tylko `finish`. Inne wywołanie w tym kroku kończy epizod jako `failed` i jest liczone jako naruszenie budżetu;
+  - **wywołania ponad 8 w turze** nie są wykonywane; model dostaje komunikat „Odrzucone”. Nieznane narzędzie i złe argumenty to błąd narzędzia, który zużywa miejsce w budżecie tury;
+  - **limity wyników narzędzi agenta:** `read` 200 linii, `grep` 50 trafień, `glob` 100 ścieżek, 300 znaków na linię, 10 s na `grep`. To zgadywane wartości startowe; raport podaje odsetek uciętych wyników, a wartości poprawiamy na dev-tune po pierwszym przebiegu modelu;
+  - **prompt po angielsku**, stały dla wszystkich zadań; zmienna część (zgłoszenie) jest w pierwszej wiadomości użytkownika. Historia jest tylko dopisywana, żeby prefiks był stały (cache prefiksu, synteza 2026-12-07 §1.4). Opisy narzędzi deklarują „read-only, idempotent, no side effects” (synteza §1.5);
+  - **„widziane linie”** (D-015): liczymy, ile linii odpowiedzi model wcześniej dostał w wynikach `read` albo `grep`. Na razie tylko mierzymy; reguły „zwracaj tylko widziane” nie włączamy.
+- **Sprawdzian:** agent-wyrocznia (zna wzorzec, czyta regiony i je zwraca) na dev-tune: F1 plików i linii bez progu 1,000 w 50 z 50 zadań, plik wzorca w wynikach narzędzi w turze 1 w 50 zadaniach, 0 naruszeń budżetu, 3 ze 110 wyników ucięte przez limit `read`.

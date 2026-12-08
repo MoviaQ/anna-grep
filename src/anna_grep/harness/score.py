@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from statistics import median
@@ -22,6 +23,7 @@ from anna_grep.answer import Location
 from anna_grep.harness.scoring import (
     LINE_THRESHOLDS,
     Failed,
+    GoldTask,
     Prediction,
     ScoringError,
     TaskScore,
@@ -46,6 +48,101 @@ def load_predictions(path: Path) -> tuple[dict[str, Prediction], list[dict]]:
         else:
             raise ScoringError(f"{r['instance_id']}: nieznany status {r['status']!r}")
     return preds, records
+
+
+def _dist(values: list[int]) -> str:
+    counts = Counter(values)
+    return ", ".join(f"{k}: {counts[k]}" for k in sorted(counts))
+
+
+def trace_stats(records: list[dict], tasks: list[GoldTask]) -> list[str]:
+    """Miary pętli agenta (D-014, D-015). Pusta lista, gdy system nie ma przebiegu (baseline)."""
+    traced = [r for r in records if "trace" in r]
+    if not traced:
+        return []
+    if len(traced) != len(records):
+        raise ScoringError("tylko część rekordów ma przebieg agenta")
+    gold_paths = {t.instance_id: t.paths for t in tasks}
+    tool_turns = [r["trace"]["tool_turns"] for r in traced]
+    # Wywołania wyszukiwania: bez `finish` i bez wywołań zignorowanych obok `finish`.
+    calls_per_turn = [
+        _search_calls(t)
+        for r in traced
+        for t in r["trace"]["turns"]
+        if t["phase"] == "tools" and not any(c["name"] == "finish" for c in t["calls"])
+    ]
+    total_calls = [sum(_search_calls(t) for t in r["trace"]["turns"]) for r in traced]
+    violations = sum(r["trace"]["budget_violations"] for r in traced)
+    all_calls = sum(total_calls)
+    errors = sum(
+        c["status"] == "error" for r in traced for t in r["trace"]["turns"] for c in t["calls"]
+    )
+    first_seen: list[str] = []
+    for r in traced:
+        hit = next(
+            (
+                t["index"]
+                for t in r["trace"]["turns"]
+                if set(t["files_seen"]) & gold_paths[r["instance_id"]]
+            ),
+            None,
+        )
+        first_seen.append(str(hit) if hit is not None else "nigdy")
+    seen = sum(r["trace"]["answer_lines_seen"] for r in traced)
+    total = sum(r["trace"]["answer_lines_total"] for r in traced)
+    model_s = [sum(t["seconds_model"] for t in r["trace"]["turns"]) for r in traced]
+    tools_s = [sum(t["seconds_tools"] for t in r["trace"]["turns"]) for r in traced]
+    prompt_tokens = [
+        t["prompt_tokens"]
+        for r in traced
+        for t in r["trace"]["turns"]
+        if t["prompt_tokens"] is not None
+    ]
+    out = ["", "## Przebieg agenta (D-014, D-015, D-020)", ""]
+    out.append(
+        f"- tury z narzędziami na zadanie: mediana {median(tool_turns)}; {_dist(tool_turns)}"
+    )
+    if calls_per_turn:
+        out.append(
+            f"- wywołania na turę: mediana {median(calls_per_turn)}; {_dist(calls_per_turn)}"
+        )
+    out.append(f"- wywołania na zadanie: mediana {median(total_calls)}, łącznie {all_calls}")
+    out.append(
+        f"- naruszenia budżetu: {violations} (zadań z naruszeniem: "
+        f"{sum(r['trace']['budget_violations'] > 0 for r in traced)} z {len(traced)})"
+    )
+    out.append(f"- wywołania zakończone błędem narzędzia: {errors}")
+    truncated = sum(c["truncated"] for r in traced for t in r["trace"]["turns"] for c in t["calls"])
+    out.append(f"- wyniki narzędzi ucięte limitem (D-032): {truncated} z {all_calls} wywołań")
+    out.append(
+        f"- tura, w której wynik narzędzia pierwszy raz pokazał plik wzorca: "
+        f"{_dist_str(first_seen)}"
+    )
+    share = f"{seen / total:.1%}" if total else "brak linii w odpowiedziach"
+    out.append(
+        f"- linie odpowiedzi widziane wcześniej w wynikach narzędzi: {seen} z {total} ({share})"
+    )
+    out.append(
+        f"- czas modelu na zadanie: mediana {median(model_s):.2f} s; "
+        f"czas narzędzi: mediana {median(tools_s):.2f} s"
+    )
+    if prompt_tokens:
+        out.append(
+            f"- tokeny promptu na turę: mediana {median(prompt_tokens)}, maks. {max(prompt_tokens)}"
+        )
+    return out
+
+
+def _search_calls(turn: dict) -> int:
+    return sum(
+        c["name"] != "finish" and c["status"] != "ignored_with_finish" for c in turn["calls"]
+    )
+
+
+def _dist_str(values: list[str]) -> str:
+    counts = Counter(values)
+    keys = sorted(counts, key=lambda k: (k == "nigdy", k))
+    return ", ".join(f"{k}: {counts[k]}" for k in keys)
 
 
 def report(path: Path, gold_path: Path) -> str:
@@ -105,6 +202,7 @@ def report(path: Path, gold_path: Path) -> str:
     per_repo_lines = summarize(
         {k: v[None] for k, v in run.items()}, tasks, lambda s: s.lines.f1 if s.lines else None
     )
+    lines += trace_stats(records, tasks)
     lines += ["", "## Per repozytorium (bez progu linii, D-026)", ""]
     lines += ["| repozytorium | zadań | F1 plików | F1 linii |", "|---|---|---|---|"]
     for repo, (mean, n) in per_repo.per_repo.items():

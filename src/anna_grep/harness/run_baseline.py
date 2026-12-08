@@ -1,4 +1,4 @@
-"""Uruchamia baseline bez modelu na jednym podziale i zapisuje odpowiedzi.
+"""Uruchamia system (baseline albo agenta) na jednym podziale i zapisuje odpowiedzi.
 
 Użycie:
 
@@ -21,6 +21,8 @@ from typing import Any
 
 import pyarrow.parquet as pq
 
+from anna_grep.agent.loop import D020, episode_record, run_episode
+from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.answer import validate_answer
 from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
 from anna_grep.harness.checkout import checkout
@@ -29,6 +31,8 @@ from anna_grep.harness.scoring import load_gold
 from anna_grep.tools import Limits, RepoTools, ToolError
 
 log = logging.getLogger("run_baseline")
+# oracle-agent: sprawdzian harnessu (agent znający wzorzec), nie system do porównań.
+SYSTEMS = ["rg", "oracle-agent"]
 ROOT = Path(__file__).resolve().parents[3]
 
 # Limity narzędzi baseline'u. Baseline nie ma kontekstu modelu, więc limity są szerokie;
@@ -48,8 +52,40 @@ def problem_statements(dataset_key: str) -> dict[str, str]:
     return {r["instance_id"]: r["problem_statement"] for r in rows}
 
 
+# Limity narzędzi agenta: chronią kontekst małego modelu. Wartości to propozycja D-032,
+# do sprawdzenia na dev-tune (raport podaje, ile wyników zostało uciętych).
+AGENT_LIMITS = Limits(
+    max_read_lines=200,
+    max_grep_matches=50,
+    max_glob_results=100,
+    max_line_chars=300,
+    grep_timeout_s=10.0,
+)
+
+
+def _rg_record(tools: RepoTools, statement: str) -> dict[str, Any]:
+    try:
+        result = run_rg_baseline(tools, statement)
+    except ToolError as exc:
+        return {"status": "failed", "reason": str(exc), "locations": [], "rejected": []}
+    raw = [
+        {"path": loc.path, "start_line": loc.start_line, "end_line": loc.end_line}
+        for loc in result.locations
+    ]
+    checked = validate_answer(raw, tools)
+    return {
+        "status": "ok" if checked.locations else "failed",
+        "reason": None if checked.locations else "pusta odpowiedź (brak trafień)",
+        "locations": [[x.path, x.start_line, x.end_line] for x in checked.locations],
+        "rejected": [{"index": r.index, "reason": r.reason} for r in checked.rejected],
+        "terms": result.terms,
+        "dropped_terms": result.dropped_terms,
+        "notes": result.notes,
+    }
+
+
 def run(system: str, split: str, work_dir: Path) -> list[dict[str, Any]]:
-    if system != "rg":
+    if system not in SYSTEMS:
         raise ValueError(f"nieznany system: {system}")
     tasks = load_gold(ROOT / "eval" / "tasks" / "gold.jsonl", split)
     statements = problem_statements("verified")
@@ -59,28 +95,15 @@ def run(system: str, split: str, work_dir: Path) -> list[dict[str, Any]]:
     for i, task in enumerate(tasks, start=1):
         log.info("[%d/%d] %s", i, len(tasks), task.instance_id)
         tree = checkout(work_dir, task.repo, base_commits[task.instance_id])
-        tools = RepoTools(tree, RG_LIMITS)
+        statement = statements[task.instance_id]
         started = time.perf_counter()
-        record: dict[str, Any] = {"instance_id": task.instance_id, "system": system}
-        try:
-            result = run_rg_baseline(tools, statements[task.instance_id])
-        except ToolError as exc:
-            record.update(status="failed", reason=str(exc), locations=[], rejected=[])
+        if system == "rg":
+            body = _rg_record(RepoTools(tree, RG_LIMITS), statement)
         else:
-            raw = [
-                {"path": loc.path, "start_line": loc.start_line, "end_line": loc.end_line}
-                for loc in result.locations
-            ]
-            checked = validate_answer(raw, tools)
-            record.update(
-                status="ok" if checked.locations else "failed",
-                reason=None if checked.locations else "pusta odpowiedź (brak trafień)",
-                locations=[[x.path, x.start_line, x.end_line] for x in checked.locations],
-                rejected=[{"index": r.index, "reason": r.reason} for r in checked.rejected],
-                terms=result.terms,
-                dropped_terms=result.dropped_terms,
-                notes=result.notes,
-            )
+            policy = OraclePolicy(task, D020.max_calls_per_turn)
+            episode = run_episode(policy, RepoTools(tree, AGENT_LIMITS), statement, D020)
+            body = episode_record(episode)
+        record: dict[str, Any] = {"instance_id": task.instance_id, "system": system, **body}
         record["seconds"] = round(time.perf_counter() - started, 3)
         records.append(record)
     return records
@@ -88,7 +111,7 @@ def run(system: str, split: str, work_dir: Path) -> list[dict[str, Any]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    parser.add_argument("--system", required=True, choices=["rg"])
+    parser.add_argument("--system", required=True, choices=SYSTEMS)
     parser.add_argument("--split", required=True, choices=["dev-tune", "dev-select", "test"])
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
