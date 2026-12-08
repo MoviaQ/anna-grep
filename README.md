@@ -32,6 +32,12 @@ uv run python -m anna_grep.harness.run_baseline --system rg --split dev-tune
 uv run python -m anna_grep.harness.score eval/results/rg-dev-tune.predictions.jsonl
 ```
 
+Model bez treningu w pętli agenta (D-023, D-024). Potrzebny jest zbudowany `llama-server` z [llama.cpp](https://github.com/ggml-org/llama.cpp); plik modelu (przypięty, sprawdzany sha256) pobiera się sam do `eval/models/`. `--max-tasks 2` daje szybki test dymny:
+
+```bash
+uv run python -m anna_grep.harness.run_baseline --system agent --model qwen3-1.7b-q4_k_m --split dev-tune --llama-server /ścieżka/do/llama-server
+```
+
 Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## Licencja

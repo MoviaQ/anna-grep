@@ -90,6 +90,24 @@ def test_trace_section_reports_d014_measures(tmp_path: Path) -> None:
     assert "wywołania na turę: mediana 2.0; 2: 49, 3: 1" in text
     assert "wyniki narzędzi ucięte limitem (D-032): 3 z 101 wywołań" in text
     assert "tokeny promptu na turę: mediana 1250.0, maks. 1500" in text
+    assert "prefill" not in text  # brak `timings` (np. wyrocznia): sekcja czasów się nie pojawia
+
+
+def test_trace_section_reports_llama_timings(tmp_path: Path) -> None:
+    tasks = load_gold(GOLD, "dev-tune")
+    records = [_traced(t, [t.files[0].path], 1, False) for t in tasks]
+    for r in records:
+        first, second = r["trace"]["turns"]
+        first["timings"] = {"prompt_n": 1000, "prompt_ms": 8000.0, "predicted_ms": 2000.0}
+        second["timings"] = {
+            "prompt_n": 500,
+            "cache_n": 1000,
+            "prompt_ms": 4000.0,
+            "predicted_ms": 1000.0,
+        }
+    text = report(_write(tmp_path / "p.jsonl", records), GOLD)
+    assert "prefill na zadanie: mediana 12.0 s; dekodowanie: mediana 3.0 s" in text
+    assert "z cache prefiksu: 50000 z 125000 (40.0%)" in text
 
 
 def test_partial_traces_are_refused(tmp_path: Path) -> None:

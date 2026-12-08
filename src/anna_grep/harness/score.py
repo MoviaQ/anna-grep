@@ -130,7 +130,34 @@ def trace_stats(records: list[dict], tasks: list[GoldTask]) -> list[str]:
         out.append(
             f"- tokeny promptu na turę: mediana {median(prompt_tokens)}, maks. {max(prompt_tokens)}"
         )
+    out += _timing_lines(traced)
     return out
+
+
+def _timing_lines(traced: list[dict]) -> list[str]:
+    """Prefill i dekodowanie z `timings` llama.cpp (synteza 2026-12-07, §1.4)."""
+    turns = [t for r in traced for t in r["trace"]["turns"]]
+    timed = [t for t in turns if t.get("timings")]
+    if not timed:
+        return []
+    if len(timed) != len([t for t in turns if t.get("prompt_tokens") is not None]):
+        raise ScoringError("część tur z tokenami nie ma `timings` serwera")
+    prefill = [
+        sum(t["timings"]["prompt_ms"] for t in r["trace"]["turns"] if t.get("timings"))
+        for r in traced
+    ]
+    decode = [
+        sum(t["timings"]["predicted_ms"] for t in r["trace"]["turns"] if t.get("timings"))
+        for r in traced
+    ]
+    cached = sum(t["timings"].get("cache_n", 0) for t in timed)
+    computed = sum(t["timings"]["prompt_n"] for t in timed)
+    share = cached / (cached + computed) if cached + computed else 0.0
+    return [
+        f"- prefill na zadanie: mediana {median(prefill) / 1000:.1f} s; dekodowanie: mediana "
+        f"{median(decode) / 1000:.1f} s (czasy z maszyny z `.meta.json`, nie z M2 Pro)",
+        f"- tokeny promptu wzięte z cache prefiksu: {cached} z {cached + computed} ({share:.1%})",
+    ]
 
 
 def _search_calls(turn: dict) -> int:
