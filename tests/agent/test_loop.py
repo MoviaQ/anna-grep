@@ -13,6 +13,7 @@ from anna_grep.agent.loop import (
     MalformedReply,
     PolicyError,
     ToolCall,
+    episode_record,
     run_episode,
 )
 from anna_grep.answer import Location
@@ -264,3 +265,18 @@ def test_history_never_carries_invalid_json_arguments(tools: RepoTools) -> None:
     assert args == ["{}", "{}"]
     assert [c.arguments for c in ep.turns[0].calls] == [cut.arguments, listy.arguments]
     assert all(c.status == "error" for c in ep.turns[0].calls)
+
+
+def test_model_text_is_kept_in_the_trace(tools: RepoTools) -> None:
+    # Odpowiedź ucięta limitem tokenów nie daje wywołania; bez tekstu nie da się ustalić,
+    # co model pisał (pierwszy przebieg po D-036: 11 takich zadań).
+    cut = AssistantTurn(
+        content='<tool_call>{"name": "finish", "argu', tool_calls=[], finish_reason="length"
+    )
+    policy = Scripted([turn(call("grep", 0, pattern="foo")), cut])
+    ep = run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
+    record = episode_record(ep)
+    assert ep.status == "failed"
+    assert record["trace"]["turns"][-1]["content"] == '<tool_call>{"name": "finish", "argu'
+    assert record["trace"]["turns"][-1]["finish_reason"] == "length"
+    assert record["trace"]["turns"][0]["content"] is None
