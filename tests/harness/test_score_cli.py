@@ -89,6 +89,7 @@ def test_trace_section_reports_d014_measures(tmp_path: Path) -> None:
     assert "pierwszy raz pokazał plik wzorca: 1: 49, nigdy: 1" in text
     assert "wywołania na turę: mediana 2.0; 2: 49, 3: 1" in text
     assert "wyniki narzędzi ucięte limitem (D-032): 3 z 101 wywołań" in text
+    assert "powtórzone identyczne wywołania (niewykonane, D-035): 0; nieczytelne" in text
     assert "tokeny promptu na turę: mediana 1250.0, maks. 1500" in text
     assert "prefill" not in text  # brak `timings` (np. wyrocznia): sekcja czasów się nie pojawia
 

@@ -112,6 +112,11 @@ def trace_stats(records: list[dict], tasks: list[GoldTask]) -> list[str]:
         f"{sum(r['trace']['budget_violations'] > 0 for r in traced)} z {len(traced)})"
     )
     out.append(f"- wywołania zakończone błędem narzędzia: {errors}")
+    statuses = Counter(c["status"] for r in traced for t in r["trace"]["turns"] for c in t["calls"])
+    out.append(
+        f"- powtórzone identyczne wywołania (niewykonane, D-035): {statuses['duplicate']}; "
+        f"nieczytelne odpowiedzi modelu: {statuses['malformed']}"
+    )
     truncated = sum(c["truncated"] for r in traced for t in r["trace"]["turns"] for c in t["calls"])
     out.append(f"- wyniki narzędzi ucięte limitem (D-032): {truncated} z {all_calls} wywołań")
     out.append(
@@ -161,9 +166,8 @@ def _timing_lines(traced: list[dict]) -> list[str]:
 
 
 def _search_calls(turn: dict) -> int:
-    return sum(
-        c["name"] != "finish" and c["status"] != "ignored_with_finish" for c in turn["calls"]
-    )
+    skip = {"ignored_with_finish", "malformed"}
+    return sum(c["name"] != "finish" and c["status"] not in skip for c in turn["calls"])
 
 
 def _dist_str(values: list[str]) -> str:

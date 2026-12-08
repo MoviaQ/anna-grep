@@ -293,7 +293,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-033: Model bez treningu w llama.cpp: ustawienia przebiegu
 
 - **Data:** 2026-12-08
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-08, plik Q4 od Unsloth)
 - **Uzupełnia:** D-023, D-024
 - **Kod:** `anna_grep/agent/llama.py` (`MODELS`, `ServerConfig`, `LlamaServerPolicy`), `D033_*` w `harness/run_baseline.py`.
 - **Propozycja:**
@@ -306,7 +306,21 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-034: Krok tylko-odpowiedź bez zmiany listy narzędzi
 
 - **Data:** 2026-12-08
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-08)
 - **Zastępuje:** punkt „krok tylko-odpowiedź” w D-032
 - **Decyzja:** w kroku tylko-odpowiedź model dostaje tę samą listę narzędzi co wcześniej, a odpowiedź wymusza `tool_choice: "required"` i komunikat „Call `finish` now”. Wywołanie innego narzędzia niż `finish` nadal kończy zadanie jako `failed` i liczy się jako naruszenie budżetu.
 - **Powód (pomiar):** lista narzędzi jest częścią promptu. Gdy w kroku odpowiedzi zostawało samo `finish`, prefiks się zmieniał i serwer liczył cały prompt od nowa: w teście dymnym cache spadł z ok. 2650 do 198 tokenów, a ta tura trwała 39 s. Po zmianie cache objął 1896 z 1983 i 2708 z 4025 tokenów promptu.
+
+## D-035: Poprawki harnessu po pierwszym przebiegu modelu
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-08: lista katalogów i naprawa problemów z przebiegu); szczegóły rozwiązań poniżej to moja propozycja w ramach tej zgody
+- **Uzupełnia:** D-032, D-034
+- **Pomiar, który to wywołał** (`eval/results/agent-qwen3-1.7b-q4_k_m-dev-tune.md`, commit `e8259ee`): 30 z 50 awarii to odpowiedzi z nieistniejącymi ścieżkami (najczęstszy błąd: `src/...`), w 38 zadaniach model powtarzał identyczne wywołania, 7 razy w kroku odpowiedzi wywołał inne narzędzie niż `finish`, raz serwer odrzucił nieczytelne wywołanie (HTTP 500) i zadanie przepadło w całości.
+- **Zmiany (takie same dla każdego systemu w pętli):**
+  - **lista wpisów katalogu głównego** repozytorium w pierwszej wiadomości (`<repository_root>`), bez `.git`, z tymi samymi zabezpieczeniami co narzędzia (D-016);
+  - **powtórzone identyczne wywołanie** (ta sama nazwa i argumenty po normalizacji JSON, wcześniej udane) nie jest wykonywane ponownie: model dostaje „Same call as in turn N; the result is unchanged (see above)”. Nadal zużywa miejsce w budżecie. Wywołanie, które wcześniej skończyło się błędem, można powtórzyć;
+  - **nieczytelne wywołanie** (serwer nie umie sparsować JSON) kosztuje turę, a nie całe zadanie: model dostaje komunikat i gra dalej. W kroku tylko-odpowiedź nadal kończy zadanie jako `failed`. Inne błędy serwera nadal kończą zadanie (D-015);
+  - **krok tylko-odpowiedź** wymusza konkretnie `finish` przez `tool_choice: {"type": "function", "function": {"name": "finish"}}` zamiast `"required"` (zastępuje ten punkt D-034). Lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada;
+  - **`parallel_tool_calls: true`** jawnie w zapytaniu, zgodnie z promptem, który zachęca do kilku wywołań w turze.
+- **Czego te zmiany nie naprawiają (celowo):** że model odpowiada bez patrzenia w kod i rzadko widzi plik wzorca. To zachowanie modelu, które ma poprawić trening, a nie harness.

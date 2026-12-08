@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from anna_grep.agent.loop import AssistantTurn, ToolCall
+from anna_grep.agent.loop import AssistantTurn, ToolCall, ToolChoice
 from anna_grep.harness.scoring import GoldTask, oracle_answer
 
 
@@ -22,7 +22,7 @@ class OraclePolicy:
         self.max_calls = max_calls
 
     def __call__(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: ToolChoice
     ) -> AssistantTurn:
         if not any(m["role"] == "tool" for m in messages):
             calls = [

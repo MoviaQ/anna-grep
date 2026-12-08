@@ -20,7 +20,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.loop import AssistantTurn, PolicyError, ToolCall
+from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, ToolCall, ToolChoice
+
+# Tekst błędu llama-server, gdy model wypisał wywołanie narzędzia, którego nie da się
+# sparsować. Jeśli serwer zmieni komunikat, błąd stanie się zwykłym PolicyError (widocznym).
+_MALFORMED_MARKER = "Failed to parse tool call"
 
 
 @dataclass(frozen=True)
@@ -172,12 +176,16 @@ class LlamaServerPolicy:
     timeout: float = 900.0
 
     def request_body(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_choice: ToolChoice,
     ):
         return {
             "messages": messages,
             "tools": tools,
             "tool_choice": tool_choice,
+            "parallel_tool_calls": True,  # prompt zachęca do kilku wywołań w turze
             "temperature": self.temperature,
             "seed": self.seed,
             "max_tokens": self.max_tokens,
@@ -186,7 +194,10 @@ class LlamaServerPolicy:
         }
 
     def __call__(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_choice: ToolChoice,
     ) -> AssistantTurn:
         data = json.dumps(self.request_body(messages, tools, tool_choice)).encode()
         req = urllib.request.Request(
@@ -199,6 +210,8 @@ class LlamaServerPolicy:
                 payload = json.load(response)
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="backslashreplace")[:500]
+            if exc.code == 500 and _MALFORMED_MARKER in body:
+                raise MalformedReply(f"HTTP 500: {body}") from None
             raise PolicyError(f"HTTP {exc.code}: {body}") from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             raise PolicyError(f"serwer nie odpowiada: {exc}") from None

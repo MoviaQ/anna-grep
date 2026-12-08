@@ -24,6 +24,10 @@ from anna_grep.answer import Location, validate_answer
 from anna_grep.tools import RepoTools, ToolError, ToolResult
 
 FINISH = "finish"
+# Krok tylko-odpowiedź (D-034, D-035): gramatyka serwera dopuszcza wyłącznie `finish`,
+# a lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada.
+FINISH_CHOICE: dict[str, Any] = {"type": "function", "function": {"name": FINISH}}
+ToolChoice = str | dict[str, Any]
 _SEARCH_TOOLS = ("grep", "glob", "read")
 
 
@@ -59,11 +63,14 @@ class AssistantTurn:
 
 class Policy(Protocol):
     def __call__(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_choice: ToolChoice,
     ) -> AssistantTurn:
         """Jedna wypowiedź modelu. Błąd modelu (np. serwer nie odpowiada) zgłasza wyjątek.
 
-        `tool_choice`: "auto" w turach z narzędziami, "required" w kroku tylko-odpowiedź.
+        `tool_choice`: "auto" w turach z narzędziami, `FINISH_CHOICE` w kroku tylko-odpowiedź.
         Lista `tools` jest zawsze ta sama (D-034), żeby nie zmieniać prefiksu promptu.
         """
         ...
@@ -73,11 +80,19 @@ class PolicyError(Exception):
     """Model nie dał odpowiedzi (awaria serwera, zły format). Epizod kończy się `failed`."""
 
 
+class MalformedReply(PolicyError):
+    """Model odpowiedział, ale wywołania narzędzia nie da się odczytać (np. zły JSON).
+
+    To błąd modelu w jednej turze, a nie awaria serwera: tura przepada (zużywa budżet),
+    model dostaje komunikat i gra dalej (D-035). W kroku tylko-odpowiedź kończy epizod.
+    """
+
+
 @dataclass
 class CallLog:
     name: str
     arguments: str
-    status: str  # ok | error | rejected_budget | ignored_with_finish
+    status: str  # ok | error | duplicate | malformed | rejected_budget | ignored_with_finish
     detail: str = ""
     result_chars: int = 0
     truncated: bool = False
@@ -220,11 +235,12 @@ def run_episode(
 ) -> Episode:
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": user_prompt(problem_statement, budget)},
+        {"role": "user", "content": user_prompt(problem_statement, budget, tools.top_level())},
     ]
     turns: list[TurnLog] = []
     seen = _Seen()
     tool_turns_used = 0
+    done_calls: dict[tuple[str, str], int] = {}  # udane wywołanie -> tura, w której było
 
     def finish(status: str, reason: str | None, raw: list[Any] | None) -> Episode:
         checked = validate_answer(raw or [], tools)
@@ -246,7 +262,28 @@ def run_episode(
         answer_phase = tool_turns_used >= budget.max_tool_turns
         started = time.perf_counter()
         try:
-            reply = policy(messages, TOOL_SPECS, "required" if answer_phase else "auto")
+            reply = policy(messages, TOOL_SPECS, FINISH_CHOICE if answer_phase else "auto")
+        except MalformedReply as exc:
+            log = TurnLog(
+                len(turns) + 1,
+                "answer" if answer_phase else "tools",
+                time.perf_counter() - started,
+                0.0,
+            )
+            log.calls.append(CallLog("?", "", "malformed", str(exc)))
+            turns.append(log)
+            if answer_phase:
+                return finish("failed", f"nieczytelne wywołanie finish: {exc}", None)
+            tool_turns_used += 1
+            note = budget_note(budget.max_tool_turns - tool_turns_used)
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Your previous reply contained a malformed tool call "
+                    f"(arguments must be valid JSON). {note}",
+                }
+            )
+            continue
         except PolicyError as exc:
             turns.append(TurnLog(len(turns) + 1, "answer" if answer_phase else "tools", 0.0, 0.0))
             return finish("failed", f"błąd modelu: {exc}", None)
@@ -298,11 +335,24 @@ def run_episode(
             else:
                 try:
                     args = _parse_args(call.name, call.arguments)
+                    key = (call.name, json.dumps(args, sort_keys=True))
+                    if key in done_calls:
+                        # Ten sam wynik już jest w historii: nie powtarzamy go (D-035).
+                        earlier = done_calls[key]
+                        log.calls.append(CallLog(call.name, call.arguments, "duplicate"))
+                        content = (
+                            f"Same call as in turn {earlier}; the result is unchanged (see above)."
+                        )
+                        messages.append(
+                            {"role": "tool", "tool_call_id": call.id, "content": content}
+                        )
+                        continue
                     result = _run_tool(tools, call.name, args)
                 except ToolError as exc:
                     log.calls.append(CallLog(call.name, call.arguments, "error", str(exc)))
                     content = f"Błąd: {exc}"
                 else:
+                    done_calls[key] = log.index
                     files |= seen.record(call.name, args, result, tools)
                     content = _render(result)
                     log.calls.append(
