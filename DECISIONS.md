@@ -354,3 +354,18 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   - **limit w kodzie:** D-019 liczymy dziesiętnie (1,5 GB = 1 500 000 000 B), tak jak „1,107 GB” w D-033. `fetch_model` odmawia pliku ponad limit i sprawdza rozmiar oraz sha256; test pilnuje, żeby każdy przypięty plik mieścił się w limicie;
   - **MiniCPM5-2B:** jedyny Q4 od autorów przekracza limit o 61 MB (w GiB byłby to 1,454 i by się zmieścił, dlatego wybór jednostki jest decyzją). Rekomendacja: własna kwantyzacja `Q4_K_S` z pliku F16 autorów przez `llama-quantize` z przypiętej wersji llama.cpp, z sha256 pliku wejściowego i wyniku w `MODELS`. Alternatywy: liczyć limit w GiB albo odrzucić MiniCPM5-2B z konkursu;
   - **mniejsza kontrola:** oba mniejsze modele są gotowe. Rekomendacja: MiniCPM5-1B, bo ma licencję Apache-2.0 (kryterium licencji z D-023); LFM2.5 ma licencję własną Liquid AI.
+
+## D-038: Poprawki harnessu po drugim przebiegu Qwen3-1.7B
+
+- **Data:** 2026-12-08
+- **Status:** Propozycja
+- **Dotyczy:** D-034, D-035, przebieg `eval/results/agent-qwen3-1.7b-q4_k_m-dev-tune.*` (commit 20549f8)
+- **Ustalenia:**
+  - **11 z 27 awarii („brak finish w kroku tylko-odpowiedź”)** to nie brak odpowiedzi, tylko jej forma. Model napisał wywołanie `finish` jako zwykły tekst, bez znacznika `<tool_call>`, i powtarzał je do limitu 1024 tokenów (około 130 s dekodowania na zadanie). Wymuszenie `tool_choice` w llama.cpp 6e782a1 tego nie blokuje: gramatyka z logu serwera (`--verbose`) to `... until-N? tool-calls`, czyli dowolnie długi tekst przed wywołaniem. Wyłączenie `parallel_tool_calls` w kroku odpowiedzi niczego nie zmienia (3 z 3 zadań nadal padają).
+  - **Prefill** w kroku odpowiedzi, czyli dopisany początek odpowiedzi asystenta `<tool_call>\n`, naprawia formę: na tych samych 3 zadaniach 3 z 3 dają poprawne wywołanie `finish` (2 ok, 1 z pustą listą pozycji, co jest wyborem modelu), w 16–421 tokenach.
+  - **52 wywołania z nieistniejącą ścieżką katalogu głównego:** `"/"` (30) i `"repository_root"` (22). Drugie to nazwa naszego znacznika z D-035, więc błąd jest nasz.
+- **Propozycja:**
+  1. prefill w kroku tylko-odpowiedź, zapisany w przypięciu modelu (`ModelPin`), bo znacznik zależy od szablonu: Qwen3 i Qwen3.5 mają `<tool_call>\n`, MiniCPM5 `<tool_sep>`, a LFM2.5 jeszcze inny. Przed konkursem każdy model przechodzi test dymny kroku odpowiedzi. Prefill nie trafia do historii, a epizod i tak kończy się po tej turze, więc nie psuje cache prefiksu;
+  2. znacznik `<repository_root>` zamieniony na zwykły nagłówek („Top-level entries of the repository:”), a opis parametru `path` uzupełniony o „relative, e.g. `src/app.py`; use `.` for the root”. Komunikat błędu dla ścieżki bezwzględnej podpowiada `.`. Ścieżki `/` **nie** przyjmujemy po cichu jako katalogu głównego;
+  3. po obu zmianach ponowny przebieg Qwen3-1.7B na dev-tune, a dopiero potem konkurs D-023 na dev-select.
+- **Odrzucone:** odczytywanie JSON-a `finish` ze zwykłego tekstu („rescue”). To naprawa po cichu, a karta ColGrep-Agent-2B też podaje wyniki „without rescue”.
