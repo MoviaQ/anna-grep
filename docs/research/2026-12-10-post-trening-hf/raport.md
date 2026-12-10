@@ -100,6 +100,26 @@ To obchodzi koszt nauczyciela z D-010 (płacenia za API). Zostaje sprawdzić lic
 
 Szacunek [S, do zmierzenia]: LoRA GRPO na 1,7B na jednym GPU klasy L4 lub A10G, z grupami po 8 i krótkimi przebiegami (4 tury, ≤1024 tokenów na turę), to raczej dziesiątki godzin GPU na 100–300 kroków, czyli rząd 10–50 USD. Ten szacunek może się mylić kilkukrotnie w obie strony, dlatego pierwszy krok to płatny pilot za kilka dolarów, który zmierzy czas jednego kroku.
 
+### 5a. Gdzie najtaniej (sprawdzone 2026-12-10)
+
+| Dostawca | Co dostajemy | Cena | Pewność |
+|---|---|---|---|
+| **Modal, plan Starter** | **30 USD darmowych kredytów co miesiąc** (bez przenoszenia); płatność za sekundę: T4 0,54 USD/h, L4 0,74 USD/h, A10 0,99 USD/h, A100 80 GB 2,69 USD/h, H100 4,29 USD/h; wolumeny do 1 TiB w cenie | 0 USD + karta w systemie | [P] strona cennika Modal |
+| **HF Jobs** | T4 0,40 USD/h, L4 0,80 USD/h, A10G 1,00 USD/h, A100 2,50 USD/h, H200 5,00 USD/h; rozliczanie za minutę; Job działa przy dodatnim saldzie kredytów | pay-as-you-go | [P] `hub-docs/jobs-pricing.md` |
+| **HF PRO** | 9 USD/mies.; kredyty liczą się do Jobs, ale to tylko około 2 USD/mies. [W]; ZeroGPU ×8 (ZeroGPU służy do demo w Spaces, nie do długiego treningu) | 9 USD/mies. | [P] zakres, [W] kwota |
+| **Kaggle** | ~30 h GPU tygodniowo (T4×2), sesja do 12 h | 0 USD | [W] |
+| **Colab, wersja darmowa** | T4, bez gwarancji przydziału, do 12 h | 0 USD | [W] |
+| **Lightning AI** | „do 80 darmowych godzin GPU” (źródła się różnią) | 0 USD | [W] |
+| **Vast.ai, RunPod Community** | najtańszy rynek: L4 od ~0,35 USD/h, A100 80 GB od ~1,1 USD/h, ale różna niezawodność hostów | pay-as-you-go | [W] agregatory cen |
+| **Cloudflare Workers AI** | **nie trenuje**: tylko serwuje gotowe adaptery LoRA (beta, rank ≤ 8) | — | [W] + blog Cloudflare |
+
+Wnioski [S]:
+- **Modal Starter to najlepsza darmowa opcja**: 30 USD miesięcznie to ~40 h L4 albo ~55 h T4. Pilot GRPO (kilka godzin L4) i prawdopodobnie cały pierwszy trening z LoRA zmieszczą się w jednym albo dwóch miesiącach darmowych kredytów.
+- **L4 lub A10G zamiast T4**: T4 nie obsługuje bf16, a trening Qwen3/Qwen3.5 w fp16 bywa niestabilny. L4 (24 GB, bf16) to najlepszy stosunek ceny do pamięci.
+- **HF PRO nie opłaca się dla obliczeń**: 9 USD daje około 2 USD kredytu. Lepiej płacić HF Jobs za faktyczne użycie albo użyć darmowych kredytów Modal.
+- **Kaggle jako darmowe uzupełnienie** do SFT i ewaluacji w transformers. Pod GRPO z vLLM T4 jest słabszy.
+- **Cloudflare odpada** w tym zastosowaniu. Model i tak uruchamiamy lokalnie w llama.cpp.
+
 ## 6. Ryzyka specyficzne dla nas
 
 1. **Trening w transformers, inferencja w llama.cpp Q4.** Zyski z RL mogą się częściowo zgubić przy kwantyzacji do Q4. Oceniamy zawsze po konwersji do GGUF w naszym harnessie, nigdy w transformers. [S]
@@ -148,7 +168,9 @@ TRL i HF:
 - [HF blog: OpenEnv dla agentowego RL](https://huggingface.co/blog/openenv-agentic-rl)
 - [HF blog: One sandbox per rollout (2026)](https://huggingface.co/blog/sergiopaniego/rl-environments-2026)
 - [HF blog: trening agenta OpenCode z TRL i OpenEnv](https://huggingface.co/blog/sergiopaniego/trl-openenv-harness-training)
-- [Cennik HF Jobs](https://huggingface.co/docs/hub/jobs-pricing), [przewodnik HF Jobs](https://huggingface.co/docs/huggingface_hub/guides/jobs)
+- [Cennik HF Jobs](https://huggingface.co/docs/hub/jobs-pricing), [przewodnik HF Jobs](https://huggingface.co/docs/huggingface_hub/guides/jobs), [HF PRO](https://huggingface.co/pro)
+- [Cennik Modal](https://modal.com/pricing), [Modal: darmowe GPU](https://modal.com/resources/best-free-cloud-gpu-tiers), [Spheron: darmowe kredyty 2026](https://www.spheron.network/blog/free-gpu-cloud-credits-2026/), [Thunder Compute: najtańsze GPU](https://www.thundercompute.com/blog/cheapest-cloud-gpu-providers), [porównanie RunPod/Lambda/Vast.ai](https://klymentiev.com/blog/runpod-vs-lambda-vs-vast)
+- [Cloudflare: LoRA w Workers AI](https://blog.cloudflare.com/fine-tuned-inference-with-loras)
 
 FineEnvs:
 - [FineEnvs (GitHub)](https://github.com/adithya-s-k/FineEnvs), [organizacja na HF](https://huggingface.co/FineEnvs), [RL Explorer](https://huggingface.co/spaces/FineEnvs/RL-Explorer), [SmolDataEnvs](https://huggingface.co/datasets/FineEnvs/SmolDataEnvs)
