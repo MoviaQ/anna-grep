@@ -64,6 +64,15 @@ MODELS = {
         size=1_280_835_840,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
+    # D-039: mniejsza kontrola dodana przez właściciela (2026-12-10).
+    "qwen3.5-0.8b-q4_k_m": ModelPin(
+        repo="unsloth/Qwen3.5-0.8B-GGUF",
+        revision="6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        file="Qwen3.5-0.8B-Q4_K_M.gguf",
+        sha256="bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        size=532_517_120,
+        note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
+    ),
     "minicpm5-1b-q4_k_m": ModelPin(
         repo="openbmb/MiniCPM5-1B-GGUF",
         revision="5385560dd3e232bcc3577fd9442c332cad2facbd",
