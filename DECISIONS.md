@@ -337,7 +337,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-037: Pliki modeli do konkursu D-023 i sprawdzanie limitu D-019
 
 - **Data:** 2026-12-08
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-10: limit dziesiętny, własna kwantyzacja MiniCPM5-2B, MiniCPM5-1B jako mniejsza kontrola)
 - **Uzupełnia:** D-019, D-023, D-033
 - **Kod:** `MODELS`, `MAX_WEIGHTS_BYTES` i `fetch_model` w `anna_grep/agent/llama.py`.
 - **Ustalenie:** kandydaci D-023 sprawdzeni na Hugging Face (2026-12-08). Wszystkie szablony czatu w GGUF obsługują narzędzia, a architektury (`llama`, `qwen35`, `lfm2`) są w llama.cpp 6e782a1.
@@ -358,7 +358,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-038: Poprawki harnessu po drugim przebiegu Qwen3-1.7B
 
 - **Data:** 2026-12-08
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-10)
 - **Dotyczy:** D-034, D-035, przebieg `eval/results/agent-qwen3-1.7b-q4_k_m-dev-tune.*` (commit 20549f8)
 - **Ustalenia:**
   - **11 z 27 awarii („brak finish w kroku tylko-odpowiedź”)** to nie brak odpowiedzi, tylko jej forma. Model napisał wywołanie `finish` jako zwykły tekst, bez znacznika `<tool_call>`, i powtarzał je do limitu 1024 tokenów (około 130 s dekodowania na zadanie). Wymuszenie `tool_choice` w llama.cpp 6e782a1 tego nie blokuje: gramatyka z logu serwera (`--verbose`) to `... until-N? tool-calls`, czyli dowolnie długi tekst przed wywołaniem. Wyłączenie `parallel_tool_calls` w kroku odpowiedzi niczego nie zmienia (3 z 3 zadań nadal padają).
@@ -378,3 +378,19 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Decyzja:** do konkursu D-023 dochodzi Qwen3.5-0.8B jako dodatkowa mała kontrola, obok MiniCPM5-1B i LFM2.5-1.2B.
 - **Powód:** to najmniejszy model, na którym Hugging Face pokazał GRPO z LoRA (PyTorch Day Japan 2026), a TRL oficjalnie obsługuje w nim narzędzia (por. `docs/research/2026-12-10-post-trening-hf/raport.md`). Jeśli wypadnie blisko większych modeli, będzie najtańszy do treningu i najszybszy w użyciu.
 - **Plik:** `Qwen3.5-0.8B-Q4_K_M.gguf` z `unsloth/Qwen3.5-0.8B-GGUF` (Apache-2.0), 0,533 GB, przypięty rewizją i sha256 w `MODELS`. Qwen nie publikuje GGUF tego modelu, więc jak dla Qwen3.5-2B (D-037) bierzemy kwantyzację Unsloth.
+
+## D-040: Wykonanie D-037 i D-038 oraz korekty po próbach
+
+- **Data:** 2026-12-10
+- **Status:** Przyjęte (wykonanie zgody właściciela na D-037 i D-038 z 2026-12-10); korekty poniżej to ustalenia z prób, nie nowe wybory
+- **Koryguje:** D-038 (punkt 1: znacznik MiniCPM5), D-039 (lista kontroli)
+- **Kod:** `ModelPin`, `HubFile`, `Quantization`, `fetch_model`, `LlamaServerPolicy` w `anna_grep/agent/llama.py`; `anna_grep/agent/prompts.py`; `RepoTools.resolve`.
+- **Skład konkursu D-023:** Qwen3-1.7B (punkt odniesienia), Qwen3.5-2B, MiniCPM5-2B (`Q4_K_S`, własna kwantyzacja), MiniCPM5-1B, Qwen3.5-0.8B. **LFM2.5-1.2B wypada** (D-037: mniejszą kontrolą jest MiniCPM5-1B), więc nie ma go też w `MODELS`. To koryguje zdanie D-039 „obok MiniCPM5-1B i LFM2.5-1.2B”.
+- **MiniCPM5-2B (D-037):**
+  - plik F16 autorów (`openbmb/MiniCPM5-2B-GGUF` @ 8ad02b7, 5 039 006 688 B, sha256 sprawdzony) skwantyzowany przez `llama-quantize` z llama.cpp 6e782a1 do `Q4_K_S`: **1 498 481 632 B**, 1,5 MB poniżej limitu D-019;
+  - trzy przebiegi (8 i 4 wątki ręcznie, trzeci przez `fetch_model`) dały ten sam sha256 `bf4493ab…41ad`. Czy na innym procesorze wyjdzie ten sam plik, nie sprawdzaliśmy; inny wynik kończy się odmową, a nie cichą zmianą wag;
+  - metadane pliku podają rozmiar „2.6B” parametrów, mimo nazwy modelu.
+- **Przypięcie modeli:** `ModelPin` ma `source` (plik z Hugging Face) i `quantization` (typ, commit llama.cpp, plik, rozmiar, sha256) albo jawne `None`. Limit D-019 dotyczy pliku, który ładujemy, a nie źródła. `fetch_model` kwantyzuje tylko narzędziem, które wypisuje przypięty commit (`run_baseline --llama-quantize`); bez tej ścieżki odmawia.
+- **Prefill (D-038 p. 1), korekta:** MiniCPM5 nie ma znacznika `<tool_sep>`; jego wywołanie to `<function name="...">`. Próba z `--verbose` pokazała też, że llama.cpp 6e782a1 w tym formacie **nie wymusza nazwanego `tool_choice`**: gramatyka dopuszcza wszystkie 4 narzędzia, a model z `FINISH_CHOICE` wywołał `grep`. Prefill MiniCPM5 to więc `<function name="finish">`, który wymusza też nazwę. Qwen3 i Qwen3.5: `<tool_call>\n` (w Qwen3.5 to token specjalny, gramatyka go przyjmuje). `ModelPin.answer_prefill` jest wymagany, pusty jest odrzucany.
+- **Ścieżki (D-038 p. 2):** nagłówek „Top-level entries of the repository:” zamiast znacznika; opisy `path` w `grep` („relative, e.g. `src/app.py`; use `.` for the root”) i `read`; zdanie o `.` w prompcie systemowym; podpowiedź „katalog główny to `.`” w błędzie ścieżki bezwzględnej. `/` nadal jest odrzucane.
+- **Nie zrobione, do decyzji:** ograniczenie długości `finish.locations` (`maxItems` w schemacie, które gramatyka llama.cpp by egzekwowała). Powód do rozważenia: Qwen3.5-0.8B z prefillem na sztucznym prompcie powtarzał tę samą pozycję do limitu tokenów. Bez ograniczenia ten przypadek kończy się w raporcie jako awaria, a nie znika po cichu.

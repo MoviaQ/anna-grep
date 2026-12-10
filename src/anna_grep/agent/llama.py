@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import socket
 import subprocess
 import time
@@ -31,63 +32,131 @@ MAX_WEIGHTS_BYTES = 1_500_000_000
 
 
 @dataclass(frozen=True)
-class ModelPin:
+class HubFile:
+    """Plik z Hugging Face przypięty rewizją, rozmiarem i sha256."""
+
     repo: str
     revision: str
     file: str
     sha256: str
     size: int
-    note: str
 
     @property
     def url(self) -> str:
         return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.file}"
 
+    def path(self, models_dir: Path) -> Path:
+        return models_dir / self.repo.replace("/", "__") / self.revision / self.file
+
+
+@dataclass(frozen=True)
+class Quantization:
+    """Własna kwantyzacja pliku źródłowego przez `llama-quantize` (D-037).
+
+    Wynik jest przypięty sha256: ten sam plik wyszedł z dwóch przebiegów na różnej liczbie
+    wątków. Czy wychodzi taki sam na innym procesorze, nie sprawdzaliśmy; inny wynik
+    kończy się odmową, nie cichą zmianą wag.
+    """
+
+    quant_type: str
+    llama_cpp_commit: str
+    file: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class ModelPin:
+    """Przypięty model. `answer_prefill` to początek odpowiedzi w kroku tylko-odpowiedź (D-038)."""
+
+    source: HubFile
+    quantization: Quantization | None
+    answer_prefill: str
+    note: str
+
+    @property
+    def weights_size(self) -> int:
+        return self.quantization.size if self.quantization else self.source.size
+
+
+# D-038: znacznik wywołania narzędzia z szablonu czatu. Qwen3 i Qwen3.5 zaczynają wywołanie
+# tokenem `<tool_call>`. MiniCPM5 ma format `<function name="...">`, a llama.cpp 6e782a1 nie
+# wymusza w nim nazwanego `tool_choice` (gramatyka dopuszcza wszystkie narzędzia, w próbie
+# model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
+_QWEN_PREFILL = "<tool_call>\n"
+_MINICPM5_PREFILL = '<function name="finish">'
 
 MODELS = {
     # Qwen publikuje Qwen3-1.7B w GGUF tylko jako Q8_0, a D-023 wymaga Q4, więc bierzemy
     # kwantyzację Unsloth (Apache-2.0, jak model bazowy). Plik 1,107 GB < 1,5 GB (D-019).
     "qwen3-1.7b-q4_k_m": ModelPin(
-        repo="unsloth/Qwen3-1.7B-GGUF",
-        revision="d7f544eead698dbd1f15126ef60b45a1e1933222",
-        file="Qwen3-1.7B-Q4_K_M.gguf",
-        sha256="b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-        size=1_107_409_472,
+        source=HubFile(
+            repo="unsloth/Qwen3-1.7B-GGUF",
+            revision="d7f544eead698dbd1f15126ef60b45a1e1933222",
+            file="Qwen3-1.7B-Q4_K_M.gguf",
+            sha256="b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+            size=1_107_409_472,
+        ),
+        quantization=None,
+        answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
     # Kandydaci D-023 (D-037). Qwen nie publikuje Qwen3.5-2B w Q4, więc znów Unsloth.
     "qwen3.5-2b-q4_k_m": ModelPin(
-        repo="unsloth/Qwen3.5-2B-GGUF",
-        revision="f6d5376be1edb4d416d56da11e5397a961aca8ae",
-        file="Qwen3.5-2B-Q4_K_M.gguf",
-        sha256="aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-        size=1_280_835_840,
+        source=HubFile(
+            repo="unsloth/Qwen3.5-2B-GGUF",
+            revision="f6d5376be1edb4d416d56da11e5397a961aca8ae",
+            file="Qwen3.5-2B-Q4_K_M.gguf",
+            sha256="aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+            size=1_280_835_840,
+        ),
+        quantization=None,
+        answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
     # D-039: mniejsza kontrola dodana przez właściciela (2026-12-10).
     "qwen3.5-0.8b-q4_k_m": ModelPin(
-        repo="unsloth/Qwen3.5-0.8B-GGUF",
-        revision="6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
-        file="Qwen3.5-0.8B-Q4_K_M.gguf",
-        sha256="bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
-        size=532_517_120,
+        source=HubFile(
+            repo="unsloth/Qwen3.5-0.8B-GGUF",
+            revision="6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+            file="Qwen3.5-0.8B-Q4_K_M.gguf",
+            sha256="bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+            size=532_517_120,
+        ),
+        quantization=None,
+        answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
-    "minicpm5-1b-q4_k_m": ModelPin(
-        repo="openbmb/MiniCPM5-1B-GGUF",
-        revision="5385560dd3e232bcc3577fd9442c332cad2facbd",
-        file="MiniCPM5-1B-Q4_K_M.gguf",
-        sha256="81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa",
-        size=688_065_920,
-        note="kwantyzacja autorów (OpenBMB)",
+    # D-037: jedyny Q4 od autorów ma 1,561 GB, więc kwantyzujemy ich F16 do Q4_K_S.
+    "minicpm5-2b-q4_k_s": ModelPin(
+        source=HubFile(
+            repo="openbmb/MiniCPM5-2B-GGUF",
+            revision="8ad02b786ab81e33d465e1c80562640c55ab2877",
+            file="MiniCPM5-2B-F16.gguf",
+            sha256="0ffba3682a853295566b98bc38c0ab755d6b2d91b994bc031ed727a08cfcdf25",
+            size=5_039_006_688,
+        ),
+        quantization=Quantization(
+            quant_type="Q4_K_S",
+            llama_cpp_commit="6e782a1",
+            file="MiniCPM5-2B-Q4_K_S.gguf",
+            sha256="bf4493ab24bb75b42d124279529f5e6fa32d2bed48b99f7f92f1fd77120541ad",
+            size=1_498_481_632,
+        ),
+        answer_prefill=_MINICPM5_PREFILL,
+        note="własna kwantyzacja Q4_K_S z F16 autorów (OpenBMB)",
     ),
-    "lfm2.5-1.2b-q4_k_m": ModelPin(
-        repo="LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
-        revision="8ed288026e23958ad9dfa92d53ed773a8eee7125",
-        file="LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
-        sha256="b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
-        size=730_895_168,
-        note="kwantyzacja autorów (Liquid AI); licencja LFM Open License v1.0, nie Apache",
+    "minicpm5-1b-q4_k_m": ModelPin(
+        source=HubFile(
+            repo="openbmb/MiniCPM5-1B-GGUF",
+            revision="5385560dd3e232bcc3577fd9442c332cad2facbd",
+            file="MiniCPM5-1B-Q4_K_M.gguf",
+            sha256="81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa",
+            size=688_065_920,
+        ),
+        quantization=None,
+        answer_prefill=_MINICPM5_PREFILL,
+        note="kwantyzacja autorów (OpenBMB)",
     ),
 }
 
@@ -104,33 +173,73 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def fetch_model(key: str, models_dir: Path) -> Path:
-    """Ścieżka do przypiętego pliku GGUF; pobiera go i sprawdza sha256."""
+def _verify(path: Path, size: int, sha256: str) -> None:
+    got = path.stat().st_size
+    if got != size:
+        raise ModelError(f"plik {path} ma rozmiar {got}, oczekiwano {size}; usuń go")
+    digest = _sha256(path)
+    if digest != sha256:
+        raise ModelError(f"plik {path} ma sha256 {digest}, oczekiwano {sha256}; usuń go")
+
+
+def _download(hub: HubFile, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    try:
+        with urllib.request.urlopen(hub.url, timeout=600) as response, partial.open("wb") as fh:
+            while chunk := response.read(1 << 20):
+                fh.write(chunk)
+        _verify(partial, hub.size, hub.sha256)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def _quantize(binary: str, source: Path, quant: Quantization, target: Path) -> None:
+    partial = target.with_name(target.name + ".part")
+    try:
+        proc = subprocess.run(
+            [binary, str(source), str(partial), quant.quant_type],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        output = proc.stdout + "\n" + proc.stderr
+        version = re.search(r"^version: .*\(build \d+, commit (\w+)\)$", output, re.MULTILINE)
+        if version is None or version.group(1) != quant.llama_cpp_commit:
+            found = version.group(0) if version else "brak wiersza version"
+            raise ModelError(f"{binary} nie jest z llama.cpp {quant.llama_cpp_commit} ({found})")
+        if proc.returncode != 0:
+            raise ModelError(f"{binary} zakończył się kodem {proc.returncode}: {output[-500:]}")
+        _verify(partial, quant.size, quant.sha256)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def fetch_model(key: str, models_dir: Path, llama_quantize: str | None = None) -> Path:
+    """Ścieżka do przypiętego pliku GGUF; pobiera go (i kwantyzuje) oraz sprawdza sha256."""
     pin = MODELS[key]
-    if pin.size > MAX_WEIGHTS_BYTES:
-        raise ModelError(f"{pin.file}: {pin.size} B przekracza limit D-019 ({MAX_WEIGHTS_BYTES} B)")
-    target = models_dir / pin.repo.replace("/", "__") / pin.revision / pin.file
+    if pin.weights_size > MAX_WEIGHTS_BYTES:
+        raise ModelError(
+            f"{key}: {pin.weights_size} B przekracza limit D-019 ({MAX_WEIGHTS_BYTES} B)"
+        )
+    source = pin.source.path(models_dir)
+    quant = pin.quantization
+    if quant is None:
+        if not source.exists():
+            _download(pin.source, source)
+        _verify(source, pin.source.size, pin.source.sha256)
+        return source
+    target = source.with_name(quant.file)
     if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        partial = target.with_name(target.name + ".part")
-        try:
-            with urllib.request.urlopen(pin.url, timeout=600) as response, partial.open("wb") as fh:
-                while chunk := response.read(1 << 20):
-                    fh.write(chunk)
-            got = partial.stat().st_size
-            if got != pin.size:
-                raise ModelError(f"rozmiar {pin.file} to {got}, oczekiwano {pin.size}")
-            digest = _sha256(partial)
-            if digest != pin.sha256:
-                raise ModelError(f"sha256 {pin.file} to {digest}, oczekiwano {pin.sha256}")
-            partial.replace(target)
-        finally:
-            partial.unlink(missing_ok=True)
-    if target.stat().st_size != pin.size:
-        raise ModelError(f"plik {target} ma rozmiar {target.stat().st_size}, oczekiwano {pin.size}")
-    digest = _sha256(target)
-    if digest != pin.sha256:
-        raise ModelError(f"plik {target} ma sha256 {digest}, oczekiwano {pin.sha256}; usuń go")
+        if llama_quantize is None:
+            raise ModelError(f"{key} wymaga kwantyzacji: podaj ścieżkę do llama-quantize")
+        if not source.exists():
+            _download(pin.source, source)
+        _verify(source, pin.source.size, pin.source.sha256)
+        _quantize(llama_quantize, source, quant, target)
+    _verify(target, quant.size, quant.sha256)
     return target
 
 
@@ -219,7 +328,12 @@ class LlamaServerPolicy:
     temperature: float
     seed: int
     enable_thinking: bool
+    answer_prefill: str
     timeout: float = 900.0
+
+    def __post_init__(self) -> None:
+        if not self.answer_prefill:
+            raise ValueError("answer_prefill nie może być pusty (D-038)")
 
     def request_body(
         self,
@@ -227,6 +341,11 @@ class LlamaServerPolicy:
         tools: list[dict[str, Any]],
         tool_choice: ToolChoice,
     ):
+        if isinstance(tool_choice, dict):
+            # D-038: wymuszony `finish` w kroku tylko-odpowiedź. Gramatyka llama.cpp dopuszcza
+            # dowolny tekst przed wywołaniem, więc zaczynamy odpowiedź od znacznika wywołania.
+            # Prefill nie trafia do historii pętli; po tej turze epizod się kończy.
+            messages = [*messages, {"role": "assistant", "content": self.answer_prefill}]
         return {
             "messages": messages,
             "tools": tools,

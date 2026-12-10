@@ -67,6 +67,13 @@ def test_read_refuses_absolute_path(tools: RepoTools, layout: tuple[Path, Path])
         tools.read(str(layout[1] / "secret.txt"))
 
 
+@pytest.mark.parametrize("path", ["/", "/pkg"])
+def test_absolute_path_error_points_to_root(tools: RepoTools, path: str) -> None:
+    # D-038: "/" nie jest po cichu katalogiem głównym; komunikat podpowiada `.`.
+    with pytest.raises(ToolError, match="katalog główny to `.`"):
+        tools.grep("x", path)
+
+
 def test_read_refuses_nul(tools: RepoTools) -> None:
     with pytest.raises(ToolError, match="NUL"):
         tools.read("pkg/mod.py\x00")

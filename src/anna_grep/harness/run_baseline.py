@@ -167,6 +167,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", required=True, choices=["dev-tune", "dev-select", "test"])
     parser.add_argument("--model", choices=sorted(MODELS), help="dla --system agent")
     parser.add_argument("--llama-server", default="llama-server", help="ścieżka do llama-server")
+    parser.add_argument(
+        "--llama-quantize",
+        help="ścieżka do llama-quantize; potrzebna tylko modelom z własną kwantyzacją (D-037)",
+    )
     parser.add_argument("--threads", type=int, help="wątki llama-server (domyślnie: wszystkie)")
     parser.add_argument("--max-tasks", type=int, help="tylko N pierwszych zadań (test dymny)")
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
@@ -212,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
 
         run(oracle, name, args.split, args.work_dir, out, args.max_tasks)
     else:
-        model = fetch_model(args.model, ROOT / "eval" / "models")
+        model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
         config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
         meta.update(
             model=asdict(MODELS[args.model]),
@@ -224,7 +228,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
         with llama_server(args.llama_server, model, config, log_path) as base_url:
-            policy = LlamaServerPolicy(base_url=base_url, **D033_POLICY)
+            policy = LlamaServerPolicy(
+                base_url=base_url,
+                answer_prefill=MODELS[args.model].answer_prefill,
+                **D033_POLICY,
+            )
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
                 tools = RepoTools(tree, AGENT_LIMITS)

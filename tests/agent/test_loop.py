@@ -205,7 +205,8 @@ def test_first_message_lists_top_level_entries(tools: RepoTools) -> None:
     policy = Scripted([finish(("pkg/mod.py", 1, 1))])
     run_episode(policy, tools, "bug", D020)
     first_user = policy.seen_messages[0][1]["content"]
-    assert "<repository_root>\npkg/\nsetup.py\n</repository_root>" in first_user
+    assert "Top-level entries of the repository:\npkg/\nsetup.py\n\n" in first_user
+    assert "<repository_root>" not in first_user  # D-038: model brał znacznik za ścieżkę
     assert ".git" not in first_user
 
 

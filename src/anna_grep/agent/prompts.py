@@ -22,7 +22,8 @@ commit where the issue exists, find the files and line ranges a developer must r
 You do not write the fix.
 
 Tools are read-only, idempotent and have no side effects. Paths are relative to the repository \
-root. Use several tool calls in one turn when they are independent.
+root, e.g. `src/app.py`; the root itself is `.`. Use several tool calls in one turn when they \
+are independent.
 
 When done, call `finish` with `locations`: a list of {"path", "start_line", "end_line"} \
 objects (1-based, inclusive), most important first. Prefer precise ranges (the function or \
@@ -32,11 +33,15 @@ Do not include tests or documentation.\
 
 
 def user_prompt(problem_statement: str, budget: Budget, top_level: str) -> str:
-    """Pierwsza wiadomość: budżet, wpisy katalogu głównego repozytorium (D-035) i zgłoszenie."""
+    """Pierwsza wiadomość: budżet, wpisy katalogu głównego repozytorium (D-035) i zgłoszenie.
+
+    Wpisy idą pod zwykłym nagłówkiem, nie w znaczniku: model brał nazwę znacznika
+    `<repository_root>` za ścieżkę (22 wywołania w przebiegu z D-038).
+    """
     return (
         f"Budget: at most {budget.max_tool_turns} turns with tool calls and at most "
         f"{budget.max_calls_per_turn} calls per turn. After that you can only call `finish`.\n\n"
-        f"<repository_root>\n{top_level}\n</repository_root>\n\n"
+        f"Top-level entries of the repository:\n{top_level}\n\n"
         f"<issue>\n{problem_statement.strip()}\n</issue>"
     )
 
@@ -70,7 +75,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "`path:line:text` rows. Read-only, idempotent, no side effects.",
         {
             "pattern": {"type": "string", "description": "Regular expression."},
-            "path": {"type": "string", "description": "File or directory. Default: root."},
+            "path": {
+                "type": "string",
+                "description": "File or directory, relative, e.g. `src/app.py`; use `.` for "
+                "the root. Default: `.`.",
+            },
             "ignore_case": {"type": "boolean"},
             "glob": {"type": "string", "description": "File name filter, e.g. *.py"},
         },
@@ -87,7 +96,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read",
         "Read lines of a file, prefixed with line numbers. Read-only, idempotent, no side effects.",
         {
-            "path": {"type": "string"},
+            "path": {"type": "string", "description": "File, relative, e.g. `src/app.py`."},
             "start_line": {"type": "integer", "minimum": 1},
             "end_line": {"type": "integer", "minimum": 1},
         },
