@@ -394,3 +394,26 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Prefill (D-038 p. 1), korekta:** MiniCPM5 nie ma znacznika `<tool_sep>`; jego wywołanie to `<function name="...">`. Próba z `--verbose` pokazała też, że llama.cpp 6e782a1 w tym formacie **nie wymusza nazwanego `tool_choice`**: gramatyka dopuszcza wszystkie 4 narzędzia, a model z `FINISH_CHOICE` wywołał `grep`. Prefill MiniCPM5 to więc `<function name="finish">`, który wymusza też nazwę. Qwen3 i Qwen3.5: `<tool_call>\n` (w Qwen3.5 to token specjalny, gramatyka go przyjmuje). `ModelPin.answer_prefill` jest wymagany, pusty jest odrzucany.
 - **Ścieżki (D-038 p. 2):** nagłówek „Top-level entries of the repository:” zamiast znacznika; opisy `path` w `grep` („relative, e.g. `src/app.py`; use `.` for the root”) i `read`; zdanie o `.` w prompcie systemowym; podpowiedź „katalog główny to `.`” w błędzie ścieżki bezwzględnej. `/` nadal jest odrzucane.
 - **Nie zrobione, do decyzji:** ograniczenie długości `finish.locations` (`maxItems` w schemacie, które gramatyka llama.cpp by egzekwowała). Powód do rozważenia: Qwen3.5-0.8B z prefillem na sztucznym prompcie powtarzał tę samą pozycję do limitu tokenów. Bez ograniczenia ten przypadek kończy się w raporcie jako awaria, a nie znika po cichu.
+
+## D-041: Ograniczenie listy `finish` i przykład ścieżki po teście dymnym
+
+- **Data:** 2026-12-10
+- **Status:** Propozycja
+- **Dotyczy:** D-038, D-040 (punkt „nie zrobione, do decyzji”)
+- **Test dymny (commit 217e6d7):** 5 modeli × 2 zadania dev-tune (`django__django-12754`, `sympy__sympy-15017`, w drugim przebiegu Qwen3-1.7B oba kończyły się „brak finish”). Wszystkie 10 epizodów doszło do kroku tylko-odpowiedź i we wszystkich 10 serwer odczytał wywołanie `finish`, więc prefill działa we wszystkich trzech szablonach. Wyniki:
+
+  | Model | 12754 | 15017 |
+  |---|---|---|
+  | Qwen3-1.7B | zła ścieżka (`models/fields/related.py`) | zła ścieżka (`NDimArray.py`) |
+  | Qwen3.5-2B | ok (`setup.py`) | ok (`ndim_array.py:164-178`) |
+  | Qwen3.5-0.8B | `setup.py:1-100`, plik ma 76 linii | **lista do limitu 1024 tokenów** (`array.py` co 100 linii) |
+  | MiniCPM5-1B | **`src/app.py`**, przykład z opisu `path` | **lista do limitu 1024 tokenów** (powtarzane `coverage_doctest.py:205`) |
+  | MiniCPM5-2B | ok (`autodetector.py:511-586`) | ok (`ndim_array.py:1-100`) |
+
+- **Ustalenia:**
+  - u dwóch najmniejszych modeli połowa odpowiedzi to lista pozycji rosnąca do limitu tokenów; ucięty JSON przepada w całości, razem z dobrymi pozycjami z początku;
+  - MiniCPM5-1B przepisał przykład `src/app.py`, który D-038 dodał do opisu `path`. Przykład szkodzi.
+- **Propozycja:**
+  1. `"maxItems": 10` w schemacie `finish.locations`. llama.cpp 6e782a1 czyta `maxItems` (`common/json-schema.cpp`), więc gramatyka zamknie listę po 10 pozycjach. W drugim przebiegu Qwen3-1.7B 38 z 39 list `finish` miało do 7 pozycji, jedna 16. Limit jest widoczny dla modelu w schemacie, więc to nie jest cicha naprawa;
+  2. opisy `path` bez przykładowej ścieżki: „Relative to the repository root; `.` is the root.” Zdanie w prompcie systemowym tak samo.
+- **Do sprawdzenia po zmianie:** że gramatyka faktycznie zamyka listę (próba `--verbose` na Qwen3.5-0.8B i MiniCPM5-1B z tymi samymi zadaniami).
