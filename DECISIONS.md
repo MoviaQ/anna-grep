@@ -398,7 +398,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-041: Ograniczenie listy `finish` i przykład ścieżki po teście dymnym
 
 - **Data:** 2026-12-10
-- **Status:** Propozycja
+- **Status:** Przyjęte (właściciel, 2026-12-10; przykład ścieżki do dalszego zbadania, D-042)
 - **Dotyczy:** D-038, D-040 (punkt „nie zrobione, do decyzji”)
 - **Test dymny (commit 217e6d7):** 5 modeli × 2 zadania dev-tune (`django__django-12754`, `sympy__sympy-15017`, w drugim przebiegu Qwen3-1.7B oba kończyły się „brak finish”). Wszystkie 10 epizodów doszło do kroku tylko-odpowiedź i we wszystkich 10 serwer odczytał wywołanie `finish`, więc prefill działa we wszystkich trzech szablonach. Wyniki:
 
@@ -417,3 +417,16 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   1. `"maxItems": 10` w schemacie `finish.locations`. llama.cpp 6e782a1 czyta `maxItems` (`common/json-schema.cpp`), więc gramatyka zamknie listę po 10 pozycjach. W drugim przebiegu Qwen3-1.7B 38 z 39 list `finish` miało do 7 pozycji, jedna 16. Limit jest widoczny dla modelu w schemacie, więc to nie jest cicha naprawa;
   2. opisy `path` bez przykładowej ścieżki: „Relative to the repository root; `.` is the root.” Zdanie w prompcie systemowym tak samo.
 - **Do sprawdzenia po zmianie:** że gramatyka faktycznie zamyka listę (próba `--verbose` na Qwen3.5-0.8B i MiniCPM5-1B z tymi samymi zadaniami).
+- **Wykonanie i sprawdzenie (2026-12-10):**
+  - `maxItems: 10` (`MAX_LOCATIONS` w `prompts.py`) w schemacie i „at most 10” w prompcie systemowym; przykład `src/app.py` usunięty z promptu i opisów `path`;
+  - pętla odrzuca `finish` z ponad 10 pozycjami jako awarię („limit 10”), nie przycina listy po cichu. W praktyce nie powinno do tego dochodzić, bo pilnuje gramatyka;
+  - **gramatyka działa:** próba z poleceniem „podaj wszystkie 15 pozycji” dała w wywołaniu `finish` dokładnie 10 pozycji u MiniCPM5-1B, Qwen3.5-0.8B i Qwen3-1.7B. Qwen3-1.7B dopisał resztę w drugim wywołaniu `finish`; pętla bierze pierwsze, a drugie zapisuje w logu jako `ignored_with_finish`;
+  - powtórzony test dymny dwóch najmniejszych modeli: 4 z 4 odpowiedzi to poprawnie odczytane `finish`, bez ucięcia (MiniCPM5-1B dał 10 pozycji). Przebiegi różnią się od poprzednich także dlatego, że zmienił się prompt, więc sam ten test nie dowodzi działania limitu; dowodem jest próba z 15 pozycjami.
+
+## D-042: Czy przykład ścieżki w opisie narzędzi pomaga, czy szkodzi
+
+- **Data:** 2026-12-10
+- **Status:** Otwarte
+- **Dotyczy:** D-038, D-041
+- **Pytanie:** właściciel zauważył, że przepisanie `src/app.py` przez MiniCPM5-1B mogło być jednorazowe (1 odpowiedź na 10). D-041 usunął przykład na wszelki wypadek, ale wpływ przykładu trzeba zmierzyć.
+- **Jak zbadać:** po konkursie D-023 przebieg zwycięzcy (i MiniCPM5-1B) na dev-tune w dwóch wersjach promptu: z przykładem i bez. Porównać liczbę ścieżek, których nie ma w repozytorium, liczbę dosłownych kopii przykładu i file F1. Przykład realistyczny dla repozytorium (np. pierwszy plik `.py` z listy katalogu głównego) jest trzecią wersją do sprawdzenia.
