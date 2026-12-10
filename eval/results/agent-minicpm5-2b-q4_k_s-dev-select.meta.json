@@ -1,0 +1,52 @@
+{
+  "system": "agent-minicpm5-2b-q4_k_s",
+  "split": "dev-select",
+  "max_tasks": null,
+  "anna_grep_commit": "1f828fed3ea2b1aef8ee80f9ff3c3a98b7b16f25",
+  "host": {
+    "platform": "Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu_count": 4
+  },
+  "model": {
+    "source": {
+      "repo": "openbmb/MiniCPM5-2B-GGUF",
+      "revision": "8ad02b786ab81e33d465e1c80562640c55ab2877",
+      "file": "MiniCPM5-2B-F16.gguf",
+      "sha256": "0ffba3682a853295566b98bc38c0ab755d6b2d91b994bc031ed727a08cfcdf25",
+      "size": 5039006688
+    },
+    "quantization": {
+      "quant_type": "Q4_K_S",
+      "llama_cpp_commit": "6e782a1",
+      "file": "MiniCPM5-2B-Q4_K_S.gguf",
+      "sha256": "bf4493ab24bb75b42d124279529f5e6fa32d2bed48b99f7f92f1fd77120541ad",
+      "size": 1498481632
+    },
+    "answer_prefill": "<function name=\"finish\">",
+    "note": "własna kwantyzacja Q4_K_S z F16 autorów (OpenBMB)"
+  },
+  "llama_server_version": "version: 1.1.1-dev (build 1, commit 6e782a1)\nbuilt with GNU 13.3.0 for Linux x86_64",
+  "server": {
+    "context": 32768,
+    "threads": 4,
+    "extra_args": []
+  },
+  "policy": {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": false
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0
+  }
+}
