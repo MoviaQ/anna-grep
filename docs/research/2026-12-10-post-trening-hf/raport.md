@@ -109,6 +109,25 @@ Szacunek [S, do zmierzenia]: LoRA GRPO na 1,7B na jednym GPU klasy L4 lub A10G, 
 5. **Zmienność API TRL**: przypiąć wersję i testować `environment_factory` w CI na małym modelu. [P]
 6. **Licencje**: model bazowy (Apache-2.0 dla Qwen3, Qwen3.5, MiniCPM5), dane (CC BY 4.0 wymaga atrybucji), modele, które wygenerowały przebiegi (D-010). [S]
 
+## 6a. Notatki z wystąpienia HF na PyTorch Day Japan 2026 (zdjęcia slajdów od właściciela)
+
+Liczby ze slajdów zgadzają się z README FineEnvs tam, gdzie się pokrywają (RetroEnv 0,12 → 0,34, DesignWorld 4,1 → 41,7). [D]
+
+- **„An environment = tasks + a verifier”**: zadanie (prompt, stan świata), polityka (model działa narzędziami przez wiele tur), weryfikator, nagroda, aktualizacja wag. Teza slajdu: trudno jest zdobyć zróżnicowane zadania z prawdziwych danych i weryfikatory, którym można ufać. U nas oba elementy już są: zadania z prawdziwych łatek i scoring z D-025 i D-031. Brakuje tylko zadań z repozytoriów treningowych (D-005).
+- **„Train agents inside the harness they'll run in”**: proxy OpenEnv nagrywa dokładne tokeny i logprob z niezmienionego harnessu (Claude Code, Codex, OpenCode, Mini-SWE-Agent), a TRL GRPO uczy na tych tokenach. Dla nas: model ma działać w **naszej** pętli, więc trening ma iść w tej samej pętli, z tym samym formatem narzędzi i tym samym krokiem odpowiedzi (D-038). Najprościej przez `environment_factory`; proxy nie jest nam potrzebne.
+- **„All six, before and after”**:
+  - GeoGuesser 0,48 → 0,64 (+33%);
+  - SmolDataEnvs 42% → 55% pass@1 w 4 harnessach (+29%);
+  - Multilingual 57% → 64% (+12%);
+  - Simulation 0,20 → 0,89 (bez RL, naiwny plan wobec najlepszego modelu);
+  - RetroEnv 0,12 → 0,34 (+186%);
+  - DesignWorld 4,1 → 41,7 (baza → SFT → RL).
+
+  Typowy zysk z RL na trudnym, wąskim zadaniu to +10–35% względnie. Duże mnożniki są tam, gdzie punkt wyjścia był bliski zera. U LightOn było podobnie: F1 plików 55 → 67, czyli +22%.
+- **RetroEnv na tle modeli frontier**: Qwen3.8-27B po treningu wyraźnie poprawia się wobec bazy, ale zostaje za najlepszymi modelami zamkniętymi. Wniosek dla nas: celem jest przebicie rg, modelu bez treningu i ColGrep-Agent-2B, a nie dużego agenta.
+- **LoRA GRPO („small & efficient”)**: dla dużego modelu synchronizacja wag spada z 1,63 TB do 51 MB na krok. **Dla małego modelu (Qwen3.5-0.8B, Geometry3K, 4× GB300)**: synchronizacja z 2,2 GB do 38 MB, krok z 10,4 s do 8,6 s, LoRA rank 8 na projekcjach attention. Potwierdza, że LoRA GRPO to zalecana ścieżka także dla małych modeli. Czas kroku pochodzi z GB300; na T4 lub L4 będzie wielokrotnie dłuższy. [D]
+- **Qwen3.5-0.8B** jako przykład małego modelu w GRPO: nie było go w kandydatach D-023. To naturalna mniejsza kontrola obok MiniCPM5-1B i LFM2.5-1.2B, z oficjalnym wsparciem narzędzi w TRL. [S]
+
 ## 7. Proponowany plan (do decyzji, nie zmiana `DECISIONS.md`)
 
 1. **`AnnaGrepEnv` dla TRL** [0 USD]: `reset(instance_id, repo, commit)` robi checkout i zwraca `user_prompt`, metody `grep`/`glob`/`read`/`finish` delegują do `RepoTools`, a `get_reward()` liczy nasz scoring plus karę za tury. Test na CPU: 2–3 kroki GRPO na Qwen3-0.6B na kilku zadaniach z repozytoriów treningowych.
