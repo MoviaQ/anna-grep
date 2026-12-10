@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import threading
@@ -8,15 +9,17 @@ import pytest
 
 from anna_grep.agent import llama
 from anna_grep.agent.llama import (
+    HubFile,
     LlamaServerPolicy,
     ModelError,
     ModelPin,
+    Quantization,
     ServerConfig,
     fetch_model,
     llama_server,
     parse_response,
 )
-from anna_grep.agent.loop import MalformedReply, PolicyError
+from anna_grep.agent.loop import FINISH_CHOICE, MalformedReply, PolicyError
 
 TOOLS = [{"type": "function", "function": {"name": "grep", "parameters": {}}}]
 
@@ -58,6 +61,7 @@ def _policy(httpd: HTTPServer) -> LlamaServerPolicy:
         temperature=0.0,
         seed=0,
         enable_thinking=False,
+        answer_prefill="<tool_call>\n",
         timeout=10,
     )
 
@@ -112,7 +116,7 @@ def test_unparsable_tool_call_is_malformed_reply(server) -> None:
 
 
 def test_unreachable_server_is_policy_error() -> None:
-    policy = LlamaServerPolicy("http://127.0.0.1:9", 8, 0.0, 0, False, timeout=2)
+    policy = LlamaServerPolicy("http://127.0.0.1:9", 8, 0.0, 0, False, "<tool_call>\n", timeout=2)
     with pytest.raises(PolicyError, match="nie odpowiada"):
         policy([], TOOLS, "auto")
 
@@ -128,29 +132,50 @@ def test_plain_text_reply_has_no_calls() -> None:
     assert turn.tool_calls == [] and turn.content == "thinking"
 
 
-def test_fetch_model_refuses_wrong_checksum(tmp_path: Path, monkeypatch) -> None:
-    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, 13, "test")
-    monkeypatch.setitem(llama.MODELS, "test", pin)
-    target = tmp_path / "o__m" / pin.revision / pin.file
+def _hub(size: int, sha256: str = "0" * 64) -> HubFile:
+    return HubFile("o/m", "r" * 40, "m.gguf", sha256, size)
+
+
+def _pin(source: HubFile, quantization: Quantization | None = None) -> ModelPin:
+    return ModelPin(source, quantization, "<tool_call>\n", "test")
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _place(tmp_path: Path, hub: HubFile, data: bytes) -> Path:
+    target = hub.path(tmp_path)
     target.parent.mkdir(parents=True)
-    target.write_bytes(b"not the model")
+    target.write_bytes(data)
+    return target
+
+
+def test_fetch_model_returns_verified_file(tmp_path: Path, monkeypatch) -> None:
+    hub = _hub(4, _sha(b"gguf"))
+    monkeypatch.setitem(llama.MODELS, "test", _pin(hub))
+    target = _place(tmp_path, hub, b"gguf")
+    assert fetch_model("test", tmp_path) == target
+
+
+def test_fetch_model_refuses_wrong_checksum(tmp_path: Path, monkeypatch) -> None:
+    hub = _hub(13)
+    monkeypatch.setitem(llama.MODELS, "test", _pin(hub))
+    _place(tmp_path, hub, b"not the model")
     with pytest.raises(ModelError, match="sha256"):
         fetch_model("test", tmp_path)
 
 
 def test_fetch_model_refuses_wrong_size(tmp_path: Path, monkeypatch) -> None:
-    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, 999, "test")
-    monkeypatch.setitem(llama.MODELS, "test", pin)
-    target = tmp_path / "o__m" / pin.revision / pin.file
-    target.parent.mkdir(parents=True)
-    target.write_bytes(b"not the model")
+    hub = _hub(999)
+    monkeypatch.setitem(llama.MODELS, "test", _pin(hub))
+    _place(tmp_path, hub, b"not the model")
     with pytest.raises(ModelError, match="rozmiar"):
         fetch_model("test", tmp_path)
 
 
 def test_fetch_model_refuses_pin_over_weight_limit(tmp_path: Path, monkeypatch) -> None:
-    pin = ModelPin("o/m", "r" * 40, "m.gguf", "0" * 64, llama.MAX_WEIGHTS_BYTES + 1, "test")
-    monkeypatch.setitem(llama.MODELS, "test", pin)
+    monkeypatch.setitem(llama.MODELS, "test", _pin(_hub(llama.MAX_WEIGHTS_BYTES + 1)))
     with pytest.raises(ModelError, match="D-019"):
         fetch_model("test", tmp_path)
     assert not (tmp_path / "o__m").exists()
@@ -159,7 +184,82 @@ def test_fetch_model_refuses_pin_over_weight_limit(tmp_path: Path, monkeypatch) 
 @pytest.mark.parametrize("key", sorted(llama.MODELS))
 def test_pinned_models_fit_weight_limit(key: str) -> None:
     # D-019: limit dotyczy pliku wag; GB liczone dziesiętnie, jak w D-033 (1,107 GB).
-    assert llama.MODELS[key].size <= llama.MAX_WEIGHTS_BYTES
+    assert llama.MODELS[key].weights_size <= llama.MAX_WEIGHTS_BYTES
+
+
+@pytest.mark.parametrize("key", sorted(llama.MODELS))
+def test_pinned_models_have_answer_prefill(key: str) -> None:
+    assert llama.MODELS[key].answer_prefill
+
+
+SOURCE = b"f16 weights, bigger than the limit"
+QUANTIZED = b"q4"
+
+
+def _fake_quantize(tmp_path: Path, commit: str = "6e782a1", output: bytes = QUANTIZED) -> str:
+    fake = tmp_path / "fake-quantize"
+    fake.write_text(
+        f"#!{sys.executable}\nimport sys\n"
+        f"print('version: 1.1.1-dev (build 1, commit {commit})', file=sys.stderr)\n"
+        f"assert sys.argv[3] == 'Q4_K_S'\n"
+        f"open(sys.argv[2], 'wb').write({output!r})\n"
+    )
+    fake.chmod(0o755)
+    return str(fake)
+
+
+def _quant_pin(tmp_path: Path, monkeypatch) -> ModelPin:
+    hub = _hub(len(SOURCE), _sha(SOURCE))
+    quant = Quantization("Q4_K_S", "6e782a1", "m-q4.gguf", _sha(QUANTIZED), len(QUANTIZED))
+    pin = _pin(hub, quant)
+    monkeypatch.setitem(llama.MODELS, "test", pin)
+    # Źródło jest większe od limitu, a wynik się mieści: limit dotyczy wag, które ładujemy.
+    monkeypatch.setattr(llama, "MAX_WEIGHTS_BYTES", len(SOURCE) - 1)
+    _place(tmp_path, hub, SOURCE)
+    return pin
+
+
+def test_fetch_model_quantizes_and_verifies(tmp_path: Path, monkeypatch) -> None:
+    _quant_pin(tmp_path, monkeypatch)
+    path = fetch_model("test", tmp_path, _fake_quantize(tmp_path))
+    assert path.name == "m-q4.gguf" and path.read_bytes() == QUANTIZED
+    # Drugie wywołanie nie kwantyzuje ponownie, tylko sprawdza plik.
+    assert fetch_model("test", tmp_path, None) == path
+
+
+def test_fetch_model_needs_quantize_binary(tmp_path: Path, monkeypatch) -> None:
+    _quant_pin(tmp_path, monkeypatch)
+    with pytest.raises(ModelError, match="llama-quantize"):
+        fetch_model("test", tmp_path, None)
+
+
+def test_fetch_model_refuses_other_llama_cpp(tmp_path: Path, monkeypatch) -> None:
+    pin = _quant_pin(tmp_path, monkeypatch)
+    with pytest.raises(ModelError, match="6e782a1"):
+        fetch_model("test", tmp_path, _fake_quantize(tmp_path, commit="abc1234"))
+    assert not pin.source.path(tmp_path).with_name("m-q4.gguf").exists()
+
+
+def test_fetch_model_refuses_different_quantization(tmp_path: Path, monkeypatch) -> None:
+    pin = _quant_pin(tmp_path, monkeypatch)
+    with pytest.raises(ModelError, match="sha256"):
+        fetch_model("test", tmp_path, _fake_quantize(tmp_path, output=b"q5"))
+    target = pin.source.path(tmp_path).with_name("m-q4.gguf")
+    assert not target.exists() and not target.with_name("m-q4.gguf.part").exists()
+
+
+def test_answer_step_gets_prefill() -> None:
+    policy = LlamaServerPolicy("http://x", 8, 0.0, 0, False, answer_prefill="<tool_call>\n")
+    history = [{"role": "user", "content": "hi"}]
+    body = policy.request_body(history, TOOLS, FINISH_CHOICE)
+    assert body["messages"] == [*history, {"role": "assistant", "content": "<tool_call>\n"}]
+    assert history == [{"role": "user", "content": "hi"}]  # historia pętli bez zmian
+    assert policy.request_body(history, TOOLS, "auto")["messages"] == history
+
+
+def test_empty_prefill_is_refused() -> None:
+    with pytest.raises(ValueError, match="D-038"):
+        LlamaServerPolicy("http://x", 8, 0.0, 0, False, answer_prefill="")
 
 
 def test_server_that_dies_is_reported(tmp_path: Path) -> None:

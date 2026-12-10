@@ -61,7 +61,9 @@ class RepoTools:
         if "\x00" in rel_path:
             raise ToolError("ścieżka zawiera bajt NUL")
         if Path(rel_path).is_absolute() or PurePosixPath(rel_path).is_absolute():
-            raise ToolError(f"ścieżka musi być względna wobec repozytorium: {rel_path}")
+            raise ToolError(
+                f"ścieżka musi być względna wobec repozytorium: {rel_path} (katalog główny to `.`)"
+            )
         candidate = self.root / rel_path
         try:
             real = candidate.resolve(strict=True)
