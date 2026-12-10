@@ -121,6 +121,14 @@ def test_glob_refuses_escaping_patterns(tools: RepoTools, pattern: str) -> None:
         tools.glob(pattern)
 
 
+@pytest.mark.parametrize("pattern", [".", "./", "./.", "a**b/*.py"])
+def test_glob_refuses_patterns_pathlib_cannot_take(tools: RepoTools, pattern: str) -> None:
+    # Python 3.12 rzuca na nich IndexError/AttributeError/ValueError; model ma dostać
+    # czytelny błąd narzędzia, a nie wywrócić cały przebieg (awaria konkursu D-023).
+    with pytest.raises(ToolError, match="wzorzec"):
+        tools.glob(pattern)
+
+
 def test_root_must_exist(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         RepoTools(tmp_path / "missing", LIMITS)

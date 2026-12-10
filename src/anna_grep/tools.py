@@ -143,6 +143,12 @@ class RepoTools:
             raise ToolError(f"wzorzec musi być względny: {pattern}")
         if ".." in pure.parts:
             raise ToolError(f"wzorzec nie może zawierać '..': {pattern}")
+        # pathlib w Pythonie 3.12 wywraca się na tych wzorcach (IndexError, AttributeError,
+        # ValueError), więc odrzucamy je tu z czytelnym powodem.
+        if not pure.parts:
+            raise ToolError(f"wzorzec {pattern!r} nie wybiera plików; podaj np. `*` albo `**/*.py`")
+        if any("**" in part and part != "**" for part in pure.parts):
+            raise ToolError(f"wzorzec: `**` musi być całym członem ścieżki: {pattern}")
         found: set[str] = set()
         rejected = 0
         for match in self.root.glob(pattern):
