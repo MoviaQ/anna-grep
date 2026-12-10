@@ -22,13 +22,12 @@ commit where the issue exists, find the files and line ranges a developer must r
 You do not write the fix.
 
 Tools are read-only, idempotent and have no side effects. Paths are relative to the repository \
-root, e.g. `src/app.py`; the root itself is `.`. Use several tool calls in one turn when they \
-are independent.
+root; the root itself is `.`. Use several tool calls in one turn when they are independent.
 
-When done, call `finish` with `locations`: a list of {"path", "start_line", "end_line"} \
-objects (1-based, inclusive), most important first. Prefer precise ranges (the function or \
-statement to change) over whole files. Only report ranges you have seen in tool results. \
-Do not include tests or documentation.\
+When done, call `finish` with `locations`: a list of at most 10 {"path", "start_line", \
+"end_line"} objects (1-based, inclusive), most important first. Prefer precise ranges (the \
+function or statement to change) over whole files. Only report ranges you have seen in tool \
+results. Do not include tests or documentation.\
 """
 
 
@@ -68,6 +67,8 @@ def _function(name: str, description: str, properties: dict[str, Any], required:
     }
 
 
+MAX_LOCATIONS = 10
+
 TOOL_SPECS: list[dict[str, Any]] = [
     _function(
         "grep",
@@ -77,8 +78,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "pattern": {"type": "string", "description": "Regular expression."},
             "path": {
                 "type": "string",
-                "description": "File or directory, relative, e.g. `src/app.py`; use `.` for "
-                "the root. Default: `.`.",
+                "description": "File or directory, relative to the repository root; `.` is the "
+                "root. Default: `.`.",
             },
             "ignore_case": {"type": "boolean"},
             "glob": {"type": "string", "description": "File name filter, e.g. *.py"},
@@ -96,7 +97,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read",
         "Read lines of a file, prefixed with line numbers. Read-only, idempotent, no side effects.",
         {
-            "path": {"type": "string", "description": "File, relative, e.g. `src/app.py`."},
+            "path": {"type": "string", "description": "File, relative to the repository root."},
             "start_line": {"type": "integer", "minimum": 1},
             "end_line": {"type": "integer", "minimum": 1},
         },
@@ -108,6 +109,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         {
             "locations": {
                 "type": "array",
+                # D-041: gramatyka llama.cpp zamyka listę po 10 pozycjach; bez tego małe modele
+                # pisały listę do limitu tokenów i ucięta odpowiedź przepadała w całości.
+                "maxItems": MAX_LOCATIONS,
                 "items": {
                     "type": "object",
                     "properties": {

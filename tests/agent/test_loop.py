@@ -281,3 +281,25 @@ def test_model_text_is_kept_in_the_trace(tools: RepoTools) -> None:
     assert record["trace"]["turns"][-1]["content"] == '<tool_call>{"name": "finish", "argu'
     assert record["trace"]["turns"][-1]["finish_reason"] == "length"
     assert record["trace"]["turns"][0]["content"] is None
+
+
+# --- D-041: limit długości listy `finish` -------------------------------------------------
+
+
+def test_finish_schema_and_prompt_bound_locations() -> None:
+    from anna_grep.agent.prompts import MAX_LOCATIONS, SYSTEM_PROMPT, TOOL_SPECS
+
+    spec = next(t for t in TOOL_SPECS if t["function"]["name"] == "finish")
+    locations = spec["function"]["parameters"]["properties"]["locations"]
+    assert locations["maxItems"] == MAX_LOCATIONS == 10
+    assert f"at most {MAX_LOCATIONS} " in SYSTEM_PROMPT
+    assert "src/app.py" not in json.dumps(TOOL_SPECS) + SYSTEM_PROMPT  # D-041: bez przykładu
+
+
+def test_finish_over_location_limit_is_refused(tools: RepoTools) -> None:
+    # Gramatyka powinna to uniemożliwić; jeśli nie zadziała, awaria jest widoczna, a lista
+    # nie jest po cichu przycinana (jak każda zła odpowiedź finish).
+    policy = Scripted([finish(*[("pkg/mod.py", 1, 1)] * 11)])
+    ep = run_episode(policy, tools, "bug", D020)
+    assert ep.status == "failed" and "limit 10" in (ep.reason or "")
+    assert ep.locations == []

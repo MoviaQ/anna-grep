@@ -19,7 +19,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from anna_grep.agent.prompts import SYSTEM_PROMPT, TOOL_SPECS, budget_note, user_prompt
+from anna_grep.agent.prompts import (
+    MAX_LOCATIONS,
+    SYSTEM_PROMPT,
+    TOOL_SPECS,
+    budget_note,
+    user_prompt,
+)
 from anna_grep.answer import Location, validate_answer
 from anna_grep.tools import RepoTools, ToolError, ToolResult
 
@@ -228,6 +234,9 @@ def _finish_answer(raw: str) -> list[Any]:
         raise ToolError("finish przyjmuje dokładnie jeden argument: locations")
     if not isinstance(args["locations"], list):
         raise ToolError("locations musi być listą")
+    if len(args["locations"]) > MAX_LOCATIONS:
+        # D-041: schemat ma maxItems; dłuższa lista znaczy, że gramatyka go nie wymusiła.
+        raise ToolError(f"locations ma {len(args['locations'])} pozycji, limit {MAX_LOCATIONS}")
     return args["locations"]
 
 
