@@ -369,3 +369,12 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   2. znacznik `<repository_root>` zamieniony na zwykły nagłówek („Top-level entries of the repository:”), a opis parametru `path` uzupełniony o „relative, e.g. `src/app.py`; use `.` for the root”. Komunikat błędu dla ścieżki bezwzględnej podpowiada `.`. Ścieżki `/` **nie** przyjmujemy po cichu jako katalogu głównego;
   3. po obu zmianach ponowny przebieg Qwen3-1.7B na dev-tune, a dopiero potem konkurs D-023 na dev-select.
 - **Odrzucone:** odczytywanie JSON-a `finish` ze zwykłego tekstu („rescue”). To naprawa po cichu, a karta ColGrep-Agent-2B też podaje wyniki „without rescue”.
+
+## D-039: Qwen3.5-0.8B w konkursie D-023
+
+- **Data:** 2026-12-10
+- **Status:** Przyjęte (właściciel, 2026-12-10)
+- **Uzupełnia:** D-023, D-037
+- **Decyzja:** do konkursu D-023 dochodzi Qwen3.5-0.8B jako dodatkowa mała kontrola, obok MiniCPM5-1B i LFM2.5-1.2B.
+- **Powód:** to najmniejszy model, na którym Hugging Face pokazał GRPO z LoRA (PyTorch Day Japan 2026), a TRL oficjalnie obsługuje w nim narzędzia (por. `docs/research/2026-12-10-post-trening-hf/raport.md`). Jeśli wypadnie blisko większych modeli, będzie najtańszy do treningu i najszybszy w użyciu.
+- **Plik:** `Qwen3.5-0.8B-Q4_K_M.gguf` z `unsloth/Qwen3.5-0.8B-GGUF` (Apache-2.0), 0,533 GB, przypięty rewizją i sha256 w `MODELS`. Qwen nie publikuje GGUF tego modelu, więc jak dla Qwen3.5-2B (D-037) bierzemy kwantyzację Unsloth.
