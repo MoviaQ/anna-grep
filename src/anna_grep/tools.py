@@ -10,6 +10,7 @@ Wartości limitów nie mają wartości domyślnych, bo D-015 każe je wyznaczyć
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -219,9 +220,17 @@ class RepoTools:
             raise ToolError("wzorzec musi być niepustym napisem")
         if "\x00" in pattern:
             raise ToolError("wzorzec zawiera bajt NUL")
+        rg = shutil.which("rg")
+        if rg is None:
+            # Bez tego użytkownik dostawał FileNotFoundError z subprocess, bez podpowiedzi.
+            raise ToolError(
+                "nie znaleziono `rg` (ripgrep) w PATH; grep go wymaga — "
+                "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
+                "albo `sudo apt-get install ripgrep` (Linux)"
+            )
         target = self._rel(self.resolve(rel_path)) or "."
         args = [
-            "rg",
+            rg,
             "--no-config",  # ignoruje RIPGREP_CONFIG_PATH użytkownika
             "--line-number",
             "--no-heading",

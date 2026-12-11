@@ -105,6 +105,15 @@ def test_grep_ignores_user_ripgrep_config(
     assert tools.grep("hello").text == "README.md:1:hello"
 
 
+def test_missing_ripgrep_is_reported_as_tool_error(
+    tools: RepoTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bez `rg` w PATH użytkownik ma dostać czytelny komunikat, a nie FileNotFoundError.
+    monkeypatch.setattr("anna_grep.tools.shutil.which", lambda _name: None)
+    with pytest.raises(ToolError, match="ripgrep"):
+        tools.grep("hello")
+
+
 def test_glob_does_not_list_outside_or_git(tools: RepoTools) -> None:
     result = tools.glob("**/*")
     listed = result.text.splitlines()
