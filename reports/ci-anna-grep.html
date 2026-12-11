@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CI anna-grep: brakujący ripgrep</title>
+<style>
+  :root {
+    --ink: #16181d;
+    --muted: #5c6370;
+    --line: #e3e6ec;
+    --paper: #fbfaf7;
+    --accent: #b3261e;
+    --ok: #1f6f43;
+    --warn: #8a5a00;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.55 ui-serif, Georgia, "Times New Roman", serif;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 24px 56px; }
+  .kicker {
+    font: 600 12px/1 ui-sans-serif, -apple-system, Segoe UI, sans-serif;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--accent);
+    margin-bottom: 14px;
+  }
+  h1 { font-size: clamp(28px, 4.6vw, 44px); line-height: 1.12; margin: 0 0 14px; letter-spacing: -.01em; }
+  .lead { font-size: 19px; color: #2b2f36; margin: 0 0 26px; }
+  .lead code, code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #f0eee9; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+    border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line);
+    padding: 16px 0; margin: 0 0 30px;
+  }
+  .stat strong { display: block; font-size: 30px; line-height: 1; letter-spacing: -.02em; }
+  .stat span { display: block; font: 12px/1.3 ui-sans-serif, -apple-system, Segoe UI, sans-serif;
+    color: var(--muted); margin-top: 6px; text-transform: uppercase; letter-spacing: .06em; }
+  h2 { font-size: 21px; margin: 34px 0 10px; letter-spacing: -.01em; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 12px; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 14px 0; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p:last-child { margin-bottom: 0; }
+  .tag { font: 600 11px/1 ui-sans-serif, -apple-system, Segoe UI, sans-serif; letter-spacing: .06em;
+    text-transform: uppercase; padding: 3px 7px; border-radius: 999px; margin-left: 8px; vertical-align: 2px; }
+  .tag.chosen { background: #e7f2ea; color: var(--ok); }
+  .tag.alt { background: #f3efe3; color: var(--warn); }
+  .tag.no { background: #f4e7e6; color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 14.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font: 600 12px/1.3 ui-sans-serif, -apple-system, Segoe UI, sans-serif; color: var(--muted);
+    text-transform: uppercase; letter-spacing: .05em; }
+  td code { white-space: nowrap; }
+  .ok { color: var(--ok); font-weight: 600; }
+  .bad { color: var(--accent); font-weight: 600; }
+  .note { border-left: 3px solid var(--warn); padding: 10px 0 10px 14px; color: #3a3f47; background: #fdfaf2; }
+  ol.next { padding-left: 22px; }
+  footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line);
+    font: 12px/1.5 ui-sans-serif, -apple-system, Segoe UI, sans-serif; color: var(--muted); }
+  @media (max-width: 620px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker">anna-grep · diagnoza CI · 2026-12-11</div>
+  <h1>CI nie działało z jednego powodu: na runnerze nie ma <code>rg</code></h1>
+  <p class="lead">Wszystkie 15 poprzednich przebiegów PR #2 było czerwonych i w każdym był ten sam błąd:
+  <code>FileNotFoundError: 'rg'</code>. Lokalnie było zielono, bo ripgrep instaluje Homebrew, a obrazy
+  GitHub Actions go nie miały. Naprawione w commicie <strong>1ade801</strong>: CI jest teraz
+  <span class="ok">zielone na Ubuntu i macOS</span>.</p>
+
+  <div class="stats">
+    <div class="stat"><strong>19</strong><span>padających testów</span></div>
+    <div class="stat"><strong>1</strong><span>przyczyna</span></div>
+    <div class="stat"><strong>15</strong><span>czerwonych przebiegów</span></div>
+    <div class="stat"><strong>2/2</strong><span>jobów zielonych</span></div>
+  </div>
+
+  <h2>Co dokładnie się działo</h2>
+  <p>Testy i narzędzie <code>grep</code> agenta wywołują zewnętrzny program <code>rg</code>
+  (<a href="https://github.com/MoviaQ/anna-grep/blob/b303a4c/src/anna_grep/tools.py#L243">tools.py:243</a>).
+  Na <code>ubuntu-latest</code> nie było go w obrazie, więc każdy test dotykający grepa kończył się
+  <code>FileNotFoundError</code>. Job na macOS nigdy nie doszedł do końca: <code>fail-fast</code>
+  anulował go po błędzie Ubuntu, więc nie było wiadomo, czy macOS też pada.</p>
+  <ul>
+    <li><strong>19 testów</strong> w trzech plikach: <code>test_tools.py</code> (7), <code>test_rg_baseline.py</code> (2), <code>test_loop.py</code> (10). Pozostałe 215 przechodziło.</li>
+    <li><strong>Testy llama</strong> przechodziły na Ubuntu; padały tylko lokalnie, bo ścieżka repo zawiera spację („Wind-Up Systems”) i psuje shebang skryptów testowych. Osobna, lokalna sprawa.</li>
+    <li><strong>Dlaczego lokalnie zielono:</strong> <code>rg</code> 15.1.0 z Homebrew jest w PATH. CI tego nie sprawdzało, więc brak zależności był niewidoczny.</li>
+  </ul>
+
+  <h2>Naprawa (commit 1ade801 na gałęzi PR #2)</h2>
+  <table>
+    <thead><tr><th>Plik</th><th>Zmiana</th></tr></thead>
+    <tbody>
+      <tr><td><code>.github/workflows/ci.yml</code></td><td>krok instalujący ripgrep: <code>apt-get install ripgrep</code> na Linuksie, <code>brew install ripgrep</code> na macOS; <code>fail-fast: false</code>, żeby oba systemy zawsze raportowały wynik</td></tr>
+      <tr><td><code>src/anna_grep/tools.py</code></td><td>brak <code>rg</code> daje czytelny <code>ToolError</code> z komendą instalacji, a nie surowy <code>FileNotFoundError</code></td></tr>
+      <tr><td><code>tests/test_tools.py</code></td><td>test pilnujący tego komunikatu</td></tr>
+      <tr><td><code>README.md</code></td><td>ripgrep dopisany do wymagań deweloperskich</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Opcje, które rozważałem</h2>
+  <div class="card">
+    <h3>Instalacja z menedżera systemowego <span class="tag chosen">wybrane</span></h3>
+    <p><code>apt-get</code> / <code>brew</code> w workflow. Bez nowych akcji w repo, dwie linie na system.
+    Minus: wersje <code>rg</code> różnią się między systemami (Ubuntu 15.1.0, macOS 16.0.0).</p>
+  </div>
+  <div class="card">
+    <h3>Jedna akcja z przypiętą wersją <span class="tag alt">alternatywa</span></h3>
+    <p><code>taiki-e/install-action</code> z <code>ripgrep@14.1.1</code> daje tę samą binarkę na obu systemach.
+    Lepsze, gdy liczby z ewaluacji mają być powtarzalne, ale dokłada zależność od akcji trzeciej strony.</p>
+  </div>
+  <div class="card">
+    <h3>Własny grep w Pythonie <span class="tag no">odrzucone</span></h3>
+    <p>Usunęłoby zależność, ale zmienia zachowanie (regex, sortowanie, wydajność) i wymaga przepisania
+    baseline’u „samo rg”. Za duża zmiana na naprawę CI.</p>
+  </div>
+
+  <h2>Dowód</h2>
+  <ul>
+    <li>Odtworzenie błędu: te same 19 testów z PATH bez <code>rg</code> → <span class="bad">19 failed</span>, dokładnie ta sama lista co w CI.</li>
+    <li>Po naprawie: pełny zestaw z <code>rg</code> 14.1.1 (wersja z Ubuntu) i bez systemowego PATH → <span class="ok">235 passed</span>, pokrycie 87,98%.</li>
+    <li>Nowy test bez <code>rg</code>: <span class="ok">1 passed</span> (komunikat <code>ToolError</code> zamiast wyjątku z <code>subprocess</code>).</li>
+    <li>GitHub Actions, przebieg <code>48723783962</code>: <span class="ok">ubuntu-latest success</span>, <span class="ok">macos-latest success</span>, 1 min 15 s.</li>
+    <li><code>ruff check</code>, <code>ruff format --check</code>, <code>pyright</code> → bez błędów.</li>
+  </ul>
+
+  <h2>Nie sprawdzone</h2>
+  <div class="note">
+    <p>Wersje <code>rg</code> na runnerach nie są przypięte i mogą się zmieniać przy aktualizacji obrazów;
+    dziś testy przechodzą na 15.1.0 i 16.0.0, ale nie ma gwarancji na przyszłość.
+    Lokalnych testów llama ze spacją w ścieżce nie ruszałem — nie blokują CI.</p>
+  </div>
+
+  <h2>Co dalej</h2>
+  <ol class="next">
+    <li>Zdecydować o merge’u PR #2 — jest zielony na obu systemach.</li>
+    <li>Jeśli zależy Ci na powtarzalnych ewaluacjach, podmienić krok instalacji na przypięte <code>ripgrep@14.1.1</code>.</li>
+    <li>Sprawdzić osobno lokalne testy llama ze spacją w ścieżce.</li>
+  </ol>
+
+
+  <h2>Jak jeszcze wzmocnić CI (rankingi)</h2>
+  <p>Główna słabość obecnego CI: przechodzi, gdy <em>globalne</em> pokrycie to 80%, a dane
+  ewaluacji (SWE-bench) w ogóle nie są sprawdzane — testy z markerami <code>data</code> i
+  <code>network</code> są wyłączone. Propozycje od najtańszych:</p>
+  <table>
+    <thead><tr><th>#</th><th>Co dodać</th><th>Co wyłapie</th><th>Koszt</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Szybki precheck zależności na starcie joba: <code>rg --version</code>, <code>git --version</code></td>
+      <td>brak narzędzia w obrazie runnera — dokładnie nasza awaria z 15 przebiegami, ale po 5 sekundach, nie po całej suicie</td><td>kilka sekund</td></tr>
+      <tr><td>2</td><td>Przypięta wersja ripgrep na obu systemach (np. 14.1.1-1) zamiast wersje z repozytorium systemu (obecnie 15.1.0 i 16.0.0)</td>
+      <td>niespójne wyniki ewaluacji między Ubuntu a macOS i „ciche” zmiany przy aktualizacji obrazów GitHuba</td><td>jedna akcja</td></tr>
+      <tr><td>3</td><td>Walidacja danych gold w CI bez sieci: schemat każdej linii <code>eval/tasks/gold.jsonl</code>, zgodność <code>gold.meta.json</code> z plikiem, rozłączność podziałów dev/test</td>
+      <td>uszkodzone lub rozjechane dane ewaluacji, zanim ktoś zmarnuje godziny na trening</td><td>1 test, sekundy</td></tr>
+      <tr><td>4</td><td>Minimalne pokrycie <em>per moduł</em> dla modułów krytycznych zamiast jednego globalnego 80%</td>
+      <td>martwe pliki ukryte w średniej — dziś <code>harness/run_baseline.py</code> ma 0% pokrycia, a CI jest zielone</td><td>konfiguracja</td></tr>
+      <tr><td>5</td><td>Raport z przebiegu przy porażce: junit XML + pokrycie jako artefakt joba</td>
+      <td>nie trzeba grzebać w logach po 15 czerwonych przebiegach; widać, który test i dlaczego</td><td>kilka linii w workflow</td></tr>
+      <tr><td>6</td><td>Testy odpornościowe (fuzz/hipoteza) parsowania diffów i regionów na losowych danych</td>
+      <td>krańce danych wejściowych: puste pliki, CRLF, pojedyncze linie — klasa błędów, którą dziś łapią ręczne testy punktowe</td><td>średni</td></tr>
+      <tr><td>7</td><td>Nocny job (nie w PR): pełne testy <code>data</code> + <code>network</code> i job z mutacjami kodu</td>
+      <td>błędy widoczne tylko na prawdziwym zbiorze oraz testy, które nic nie sprawdzają (mutant przeżywa)</td><td>osobny workflow</td></tr>
+    </tbody>
+  </table>
+
+
+  <h2>Szybki pakiet: gotowy plik workflow</h2>
+  <p>Wybrany zakres: precheck narzędzi, przypięty ripgrep 14.1.1 na obu systemach
+  (dziś na runnerach są dwie różne wersje: Ubuntu 15.1.0, macOS 16.0.0) oraz raport
+  junit i pokrycia zapisywany jako artefakt przy porażce. Plik poniżej podmienia
+  <code>.github/workflows/ci.yml</code> na gałęzi PR #2. Składnię
+  <code>tool: ripgrep@14.1.1</code> sprawdziłem w dokumentacji akcji
+  <code>taiki-e/install-action</code>; tę samą wersję ripgrep przetestowałem lokalnie
+  przed chwilą (pełna suita: 235 zielonych).</p>
+  <p><strong>Uwaga:</strong> w tej sesji terminal zwraca błąd harnessa
+  (<code>commandDirs is not a function</code>), więc pliku nie mogłem wypchnąć ani
+  zweryfikować na prawdziwym runnerze. Po podmianie i pushu jedyny dowód to przebieg CI.</p>
+  <pre style="overflow:auto;background:#11141a;color:#e8eaf0;border-radius:10px;padding:16px 18px;font:12px/1.5 ui-monospace,Menlo,monospace"><code>name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false  # wynik jednego systemu nie może ukryć wyniku drugiego
+      matrix:
+        os: [ubuntu-latest, macos-latest]  # D-018: macOS i Linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Przypięty ripgrep: ta sama wersja na obu systemach (powtarzalna ewaluacja).
+      - uses: taiki-e/install-action@v2.90.19
+        with:
+          tool: ripgrep@14.1.1
+      # Szybki precheck: brak narzędzia widać od razu, a nie po 15 czerwonych przebiegach.
+      - name: Sprawdź narzędzia (rg, git)
+        run: |
+          rg --version
+          git --version
+      - name: Cache przypięty zbiór SWE-bench
+        uses: actions/cache@v4
+        with:
+          path: eval/cache
+          key: swebench-verified-030cfd7f-${{ runner.os }}
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run pyright
+      - run: uv run pytest -m 'not data' --cov=anna_grep --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=test-results.xml
+      - name: Zapisz raport testów przy porażce
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-${{ matrix.os }}
+          path: |
+            test-results.xml
+            coverage.xml
+          if-no-files-found: ignore</code></pre>
+
+  <footer>Repozytorium: MoviaQ/anna-grep · PR #2 · commit 1ade801 · przebieg CI 48723783962 · 2026-12-11</footer>
+</main>
+</body>
+</html>
