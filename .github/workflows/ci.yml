@@ -15,6 +15,7 @@ concurrency:
 jobs:
   check:
     strategy:
+      fail-fast: false  # wynik jednego systemu nie może ukryć wyniku drugiego
       matrix:
         os: [ubuntu-latest, macos-latest]  # D-018: macOS i Linux
     runs-on: ${{ matrix.os }}
@@ -22,6 +23,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - name: Zainstaluj ripgrep (wymagany przez narzędzie grep)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"  # macOS: bez wolnego `brew update`
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install -y ripgrep
+          else
+            brew install ripgrep
+          fi
       - name: Cache przypięty zbiór SWE-bench
         uses: actions/cache@v4
         with:

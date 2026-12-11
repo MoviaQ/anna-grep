@@ -8,7 +8,15 @@ Cel i przyjęte decyzje: [DECISIONS.md](DECISIONS.md).
 
 ## Uruchomienie (dla deweloperów)
 
-Wymagany [uv](https://docs.astral.sh/uv/). Działa na macOS i Linuksie.
+Wymagane: [uv](https://docs.astral.sh/uv/) i [ripgrep](https://github.com/BurntSushi/ripgrep)
+(`rg` w PATH — narzędzie `grep` agenta go wywołuje). Działa na macOS i Linuksie.
+
+Instalacja ripgrepa:
+
+```bash
+brew install ripgrep           # macOS
+sudo apt-get install ripgrep   # Debian/Ubuntu
+```
 
 ```bash
 uv sync
