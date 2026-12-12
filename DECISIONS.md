@@ -257,3 +257,176 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **CI dodatkowo:** test zgodności z przypiętym zbiorem (bez klonów) na Ubuntu i macOS, próg pokrycia 80%, `pyright` w trybie basic, cache przypiętego parquetu, limit czasu joba i anulowanie nieaktualnych przebiegów PR.
 - **Dlaczego:** bez tego zielone CI nie dowodzi, że gold odpowiada kodowi ani że metryki liczą się na aktualnym wzorcu.
 - **Odrzucone:** odcisk z `ast.unparse` (zależy od wersji Pythona) i pełny test z klonami w każdym PR (1,7 GB, zbyt wolny).
+
+## D-031: Szczegóły punktacji, których D-025 i D-029 nie rozstrzygają
+
+- **Data:** 2026-12-07
+- **Status:** Przyjęte (właściciel, 2026-12-07; ucięcie przez skracanie zakresu)
+- **Uzupełnia:** D-025, D-029, D-006
+- **Kod:** `src/anna_grep/harness/scoring.py`, `anna_grep.answer.truncate`.
+- **Ustalenia:**
+  - **ucięcie do progu linii (przyjęte: skracanie):** liczymy linie każdego zakresu, także powtórzone (serwer MCP wkleja kod dla każdej pozycji osobno). Zakres, który nie mieści się w całości, jest skracany do pozostałego budżetu, a dalsze pozycje odpadają. Alternatywa (pomijanie całej pozycji, jak w D-015 „giną pozycje”) dawałaby zero zadaniu z jednym zakresem dłuższym niż próg;
+  - **powtórzenia:** dla anna-grep powtórzona linia to błąd jakości odpowiedzi, a nie coś, co wolno robić. Egzamin go nie poprawia (tak samo dla wszystkich systemów, także rywali), tylko liczy: powtórzenie zjada budżet linii, a `n_lines_repeated` trafia do miar pomocniczych (D-014). Czy serwer MCP ma scalać nakładające się zakresy przed wklejeniem kodu, rozstrzygniemy przy budowie serwera;
+  - **limit 5 plików** obowiązuje we wszystkich progach, także bez progu linii; pozycja z szóstym plikiem kończy odpowiedź;
+  - **linie w pliku wzorca bez metryki linii** (`line_scored: false`, np. plik usunięty) nie są ani poprawne, ani błędne. Dziś takich plików w `gold.jsonl` jest 0;
+  - **zadanie bez jednostek linii** ma metryki linii `None`, nie 0 ani 1; agregacja podaje ich liczbę. Dziś takich zadań jest 0;
+  - **ciasność** = linie regionów wzorca / linie zwrócone w punktowanych plikach, najwyżej 1;
+  - **przedział ufności:** 95%, percentylowy bootstrap grupowy po repozytoriach (2000 losowań, stałe ziarno), zgodnie z raportem 2026-12-03.
+- **Sprawdzian:** odpowiedź idealna (regiony wzorca) dostaje F1 plików i linii równe 1 na wszystkich 498 zadaniach (`tests/harness/test_scoring.py`). Odsetek zadań, których regiony mieszczą się w progach 100/200/300, wynosi 79,7% / 93,8% / 96,6%, zgodnie z pomiarem w D-029.
+
+## D-032: Pętla agenta: szczegóły, których D-020 nie rozstrzyga
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-08)
+- **Uzupełnia:** D-013, D-014, D-015, D-016, D-020
+- **Kod:** `src/anna_grep/agent/loop.py`, `src/anna_grep/agent/prompts.py`, `AGENT_LIMITS` w `harness/run_baseline.py`.
+- **Propozycja:**
+  - **tura** to jedna wypowiedź modelu. Tura bez żadnego wywołania też zużywa budżet (inaczej model mógłby „myśleć” bez końca);
+  - **odpowiedź** to wywołanie narzędzia `finish(locations=[...])`, a nie tekst do parsowania. Wywołania obok `finish` w tej samej turze nie są wykonywane i trafiają do logu jako zignorowane;
+  - **krok tylko-odpowiedź:** model dostaje tylko `finish`. Inne wywołanie w tym kroku kończy epizod jako `failed` i jest liczone jako naruszenie budżetu;
+  - **wywołania ponad 8 w turze** nie są wykonywane; model dostaje komunikat „Odrzucone”. Nieznane narzędzie i złe argumenty to błąd narzędzia, który zużywa miejsce w budżecie tury;
+  - **limity wyników narzędzi agenta:** `read` 200 linii, `grep` 50 trafień, `glob` 100 ścieżek, 300 znaków na linię, 10 s na `grep`. To zgadywane wartości startowe; raport podaje odsetek uciętych wyników, a wartości poprawiamy na dev-tune po pierwszym przebiegu modelu;
+  - **prompt po angielsku**, stały dla wszystkich zadań; zmienna część (zgłoszenie) jest w pierwszej wiadomości użytkownika. Historia jest tylko dopisywana, żeby prefiks był stały (cache prefiksu, synteza 2026-12-07 §1.4). Opisy narzędzi deklarują „read-only, idempotent, no side effects” (synteza §1.5);
+  - **„widziane linie”** (D-015): liczymy, ile linii odpowiedzi model wcześniej dostał w wynikach `read` albo `grep`. Na razie tylko mierzymy; reguły „zwracaj tylko widziane” nie włączamy.
+- **Sprawdzian:** agent-wyrocznia (zna wzorzec, czyta regiony i je zwraca) na dev-tune: F1 plików i linii bez progu 1,000 w 50 z 50 zadań, plik wzorca w wynikach narzędzi w turze 1 w 50 zadaniach, 0 naruszeń budżetu, 3 ze 110 wyników ucięte przez limit `read`.
+
+## D-033: Model bez treningu w llama.cpp: ustawienia przebiegu
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-08, plik Q4 od Unsloth)
+- **Uzupełnia:** D-023, D-024
+- **Kod:** `anna_grep/agent/llama.py` (`MODELS`, `ServerConfig`, `LlamaServerPolicy`), `D033_*` w `harness/run_baseline.py`.
+- **Propozycja:**
+  - **plik modelu:** Qwen publikuje Qwen3-1.7B w GGUF tylko jako Q8_0, a D-023 wymaga Q4. Bierzemy `Qwen3-1.7B-Q4_K_M.gguf` z `unsloth/Qwen3-1.7B-GGUF` (Apache-2.0), przypięty rewizją i sha256; 1,107 GB, mieści się w limicie D-019. Alternatywa: własna kwantyzacja z wag Qwen przez `llama-quantize`, jeśli kwantyzacja zewnętrzna okaże się podejrzana;
+  - **dekodowanie:** temperatura 0, ziarno 0, najwyżej 1024 tokeny na turę, tryb myślenia Qwen3 wyłączony (`enable_thinking: false`): myślenie wydłuża trajektorię, a czas decyduje o opłacalności (D-020). Tryb myślenia można zmierzyć osobno;
+  - **serwer:** `--ctx-size 32768`, `--parallel 1` (jeden slot, cache prefiksu należy do bieżącego zadania), `--jinja`, wszystkie rdzenie maszyny. Kontekst 32k, bo 4 tury × 8 wywołań z limitami D-032 mogą przekroczyć 16k; przekroczenie kończy zadanie jawną awarią;
+  - **metadane:** każdy przebieg zapisuje `.meta.json` (commit anna-grep, wersja llama-server, model, ustawienia, maszyna) i log serwera.
+- **Zastrzeżenie:** czasy z kontenera (4 rdzenie x86, bez GPU) nie są czasami z D-002. Na wykres opóźnienia trafiają tylko pomiary z M2 Pro.
+
+## D-034: Krok tylko-odpowiedź bez zmiany listy narzędzi
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-08)
+- **Zastępuje:** punkt „krok tylko-odpowiedź” w D-032
+- **Decyzja:** w kroku tylko-odpowiedź model dostaje tę samą listę narzędzi co wcześniej, a odpowiedź wymusza `tool_choice: "required"` i komunikat „Call `finish` now”. Wywołanie innego narzędzia niż `finish` nadal kończy zadanie jako `failed` i liczy się jako naruszenie budżetu.
+- **Powód (pomiar):** lista narzędzi jest częścią promptu. Gdy w kroku odpowiedzi zostawało samo `finish`, prefiks się zmieniał i serwer liczył cały prompt od nowa: w teście dymnym cache spadł z ok. 2650 do 198 tokenów, a ta tura trwała 39 s. Po zmianie cache objął 1896 z 1983 i 2708 z 4025 tokenów promptu.
+
+## D-035: Poprawki harnessu po pierwszym przebiegu modelu
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-08: lista katalogów i naprawa problemów z przebiegu); szczegóły rozwiązań poniżej to moja propozycja w ramach tej zgody
+- **Uzupełnia:** D-032, D-034
+- **Pomiar, który to wywołał** (`eval/results/agent-qwen3-1.7b-q4_k_m-dev-tune.md`, commit `e8259ee`): 30 z 50 awarii to odpowiedzi z nieistniejącymi ścieżkami (najczęstszy błąd: `src/...`), w 38 zadaniach model powtarzał identyczne wywołania, 7 razy w kroku odpowiedzi wywołał inne narzędzie niż `finish`, raz serwer odrzucił nieczytelne wywołanie (HTTP 500) i zadanie przepadło w całości.
+- **Zmiany (takie same dla każdego systemu w pętli):**
+  - **lista wpisów katalogu głównego** repozytorium w pierwszej wiadomości (`<repository_root>`), bez `.git`, z tymi samymi zabezpieczeniami co narzędzia (D-016);
+  - **powtórzone identyczne wywołanie** (ta sama nazwa i argumenty po normalizacji JSON, wcześniej udane) nie jest wykonywane ponownie: model dostaje „Same call as in turn N; the result is unchanged (see above)”. Nadal zużywa miejsce w budżecie. Wywołanie, które wcześniej skończyło się błędem, można powtórzyć;
+  - **nieczytelne wywołanie** (serwer nie umie sparsować JSON) kosztuje turę, a nie całe zadanie: model dostaje komunikat i gra dalej. W kroku tylko-odpowiedź nadal kończy zadanie jako `failed`. Inne błędy serwera nadal kończą zadanie (D-015);
+  - **krok tylko-odpowiedź** wymusza konkretnie `finish` przez `tool_choice: {"type": "function", "function": {"name": "finish"}}` zamiast `"required"` (zastępuje ten punkt D-034). Lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada;
+  - **`parallel_tool_calls: true`** jawnie w zapytaniu, zgodnie z promptem, który zachęca do kilku wywołań w turze.
+- **Czego te zmiany nie naprawiają (celowo):** że model odpowiada bez patrzenia w kod i rzadko widzi plik wzorca. To zachowanie modelu, które ma poprawić trening, a nie harness.
+
+## D-036: Przyczyna błędów HTTP 500 i poprawka historii
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (naprawa błędu w ramach zgody z D-035)
+- **Koryguje:** D-035, punkt „nieczytelne wywołanie”
+- **Ustalenie:** HTTP 500 „Failed to parse tool call arguments as JSON” nie dotyczył odpowiedzi modelu, tylko **historii**, którą wysyłał harness. Model przerwany limitem tokenów zostawił ucięty JSON argumentów (`{`). Pętla odsyłała go w historii bez zmian, a serwer parsuje argumenty z historii przy każdej turze, więc każda kolejna tura kończyła się błędem 500. Widać to w teście dymnym po D-035: po turze z uciętym wywołaniem wszystkie 4 kolejne tury dostały 500.
+- **Decyzja:** w historii argumenty, które nie są poprawnym obiektem JSON, zastępujemy `{}`. Surowy tekst zostaje w logu (`CallLog.arguments`), a model dostaje w wyniku tego wywołania błąd „argumenty nie są poprawnym JSON”.
+- **Skutek dla D-035:** obsługa `MalformedReply` (tura przepada, zadanie trwa) zostaje dla błędów, których źródłem jest odpowiedź modelu. Po tej poprawce historia nie powinna już ich wywoływać; raport liczy je osobno.
+
+## D-037: Pliki modeli do konkursu D-023 i sprawdzanie limitu D-019
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-10: limit dziesiętny, własna kwantyzacja MiniCPM5-2B, MiniCPM5-1B jako mniejsza kontrola)
+- **Uzupełnia:** D-019, D-023, D-033
+- **Kod:** `MODELS`, `MAX_WEIGHTS_BYTES` i `fetch_model` w `anna_grep/agent/llama.py`.
+- **Ustalenie:** kandydaci D-023 sprawdzeni na Hugging Face (2026-12-08). Wszystkie szablony czatu w GGUF obsługują narzędzia, a architektury (`llama`, `qwen35`, `lfm2`) są w llama.cpp 6e782a1.
+
+  | Kandydat | Plik Q4_K_M | Rozmiar | Źródło | Licencja |
+  |---|---|---|---|---|
+  | Qwen3-1.7B | przypięty w D-033 | 1,107 GB | Unsloth | Apache-2.0 |
+  | Qwen3.5-2B | `unsloth/Qwen3.5-2B-GGUF` | 1,281 GB | Unsloth (Qwen nie publikuje Q4) | Apache-2.0 |
+  | MiniCPM5-1B | `openbmb/MiniCPM5-1B-GGUF` | 0,688 GB | autorzy | Apache-2.0 |
+  | LFM2.5-1.2B-Instruct | `LiquidAI/LFM2.5-1.2B-Instruct-GGUF` | 0,731 GB | autorzy | LFM Open License v1.0 |
+  | MiniCPM5-2B | `openbmb/MiniCPM5-2B-GGUF` | **1,561 GB** | autorzy (jedyny plik Q4) | Apache-2.0 |
+
+- **Propozycja:**
+  - **limit w kodzie:** D-019 liczymy dziesiętnie (1,5 GB = 1 500 000 000 B), tak jak „1,107 GB” w D-033. `fetch_model` odmawia pliku ponad limit i sprawdza rozmiar oraz sha256; test pilnuje, żeby każdy przypięty plik mieścił się w limicie;
+  - **MiniCPM5-2B:** jedyny Q4 od autorów przekracza limit o 61 MB (w GiB byłby to 1,454 i by się zmieścił, dlatego wybór jednostki jest decyzją). Rekomendacja: własna kwantyzacja `Q4_K_S` z pliku F16 autorów przez `llama-quantize` z przypiętej wersji llama.cpp, z sha256 pliku wejściowego i wyniku w `MODELS`. Alternatywy: liczyć limit w GiB albo odrzucić MiniCPM5-2B z konkursu;
+  - **mniejsza kontrola:** oba mniejsze modele są gotowe. Rekomendacja: MiniCPM5-1B, bo ma licencję Apache-2.0 (kryterium licencji z D-023); LFM2.5 ma licencję własną Liquid AI.
+
+## D-038: Poprawki harnessu po drugim przebiegu Qwen3-1.7B
+
+- **Data:** 2026-12-08
+- **Status:** Przyjęte (właściciel, 2026-12-10)
+- **Dotyczy:** D-034, D-035, przebieg `eval/results/agent-qwen3-1.7b-q4_k_m-dev-tune.*` (commit 20549f8)
+- **Ustalenia:**
+  - **11 z 27 awarii („brak finish w kroku tylko-odpowiedź”)** to nie brak odpowiedzi, tylko jej forma. Model napisał wywołanie `finish` jako zwykły tekst, bez znacznika `<tool_call>`, i powtarzał je do limitu 1024 tokenów (około 130 s dekodowania na zadanie). Wymuszenie `tool_choice` w llama.cpp 6e782a1 tego nie blokuje: gramatyka z logu serwera (`--verbose`) to `... until-N? tool-calls`, czyli dowolnie długi tekst przed wywołaniem. Wyłączenie `parallel_tool_calls` w kroku odpowiedzi niczego nie zmienia (3 z 3 zadań nadal padają).
+  - **Prefill** w kroku odpowiedzi, czyli dopisany początek odpowiedzi asystenta `<tool_call>\n`, naprawia formę: na tych samych 3 zadaniach 3 z 3 dają poprawne wywołanie `finish` (2 ok, 1 z pustą listą pozycji, co jest wyborem modelu), w 16–421 tokenach.
+  - **52 wywołania z nieistniejącą ścieżką katalogu głównego:** `"/"` (30) i `"repository_root"` (22). Drugie to nazwa naszego znacznika z D-035, więc błąd jest nasz.
+- **Propozycja:**
+  1. prefill w kroku tylko-odpowiedź, zapisany w przypięciu modelu (`ModelPin`), bo znacznik zależy od szablonu: Qwen3 i Qwen3.5 mają `<tool_call>\n`, MiniCPM5 `<tool_sep>`, a LFM2.5 jeszcze inny. Przed konkursem każdy model przechodzi test dymny kroku odpowiedzi. Prefill nie trafia do historii, a epizod i tak kończy się po tej turze, więc nie psuje cache prefiksu;
+  2. znacznik `<repository_root>` zamieniony na zwykły nagłówek („Top-level entries of the repository:”), a opis parametru `path` uzupełniony o „relative, e.g. `src/app.py`; use `.` for the root”. Komunikat błędu dla ścieżki bezwzględnej podpowiada `.`. Ścieżki `/` **nie** przyjmujemy po cichu jako katalogu głównego;
+  3. po obu zmianach ponowny przebieg Qwen3-1.7B na dev-tune, a dopiero potem konkurs D-023 na dev-select.
+- **Odrzucone:** odczytywanie JSON-a `finish` ze zwykłego tekstu („rescue”). To naprawa po cichu, a karta ColGrep-Agent-2B też podaje wyniki „without rescue”.
+
+## D-039: Qwen3.5-0.8B w konkursie D-023
+
+- **Data:** 2026-12-10
+- **Status:** Przyjęte (właściciel, 2026-12-10)
+- **Uzupełnia:** D-023, D-037
+- **Decyzja:** do konkursu D-023 dochodzi Qwen3.5-0.8B jako dodatkowa mała kontrola, obok MiniCPM5-1B i LFM2.5-1.2B.
+- **Powód:** to najmniejszy model, na którym Hugging Face pokazał GRPO z LoRA (PyTorch Day Japan 2026), a TRL oficjalnie obsługuje w nim narzędzia (por. `docs/research/2026-12-10-post-trening-hf/raport.md`). Jeśli wypadnie blisko większych modeli, będzie najtańszy do treningu i najszybszy w użyciu.
+- **Plik:** `Qwen3.5-0.8B-Q4_K_M.gguf` z `unsloth/Qwen3.5-0.8B-GGUF` (Apache-2.0), 0,533 GB, przypięty rewizją i sha256 w `MODELS`. Qwen nie publikuje GGUF tego modelu, więc jak dla Qwen3.5-2B (D-037) bierzemy kwantyzację Unsloth.
+
+## D-040: Wykonanie D-037 i D-038 oraz korekty po próbach
+
+- **Data:** 2026-12-10
+- **Status:** Przyjęte (wykonanie zgody właściciela na D-037 i D-038 z 2026-12-10); korekty poniżej to ustalenia z prób, nie nowe wybory
+- **Koryguje:** D-038 (punkt 1: znacznik MiniCPM5), D-039 (lista kontroli)
+- **Kod:** `ModelPin`, `HubFile`, `Quantization`, `fetch_model`, `LlamaServerPolicy` w `anna_grep/agent/llama.py`; `anna_grep/agent/prompts.py`; `RepoTools.resolve`.
+- **Skład konkursu D-023:** Qwen3-1.7B (punkt odniesienia), Qwen3.5-2B, MiniCPM5-2B (`Q4_K_S`, własna kwantyzacja), MiniCPM5-1B, Qwen3.5-0.8B. **LFM2.5-1.2B wypada** (D-037: mniejszą kontrolą jest MiniCPM5-1B), więc nie ma go też w `MODELS`. To koryguje zdanie D-039 „obok MiniCPM5-1B i LFM2.5-1.2B”.
+- **MiniCPM5-2B (D-037):**
+  - plik F16 autorów (`openbmb/MiniCPM5-2B-GGUF` @ 8ad02b7, 5 039 006 688 B, sha256 sprawdzony) skwantyzowany przez `llama-quantize` z llama.cpp 6e782a1 do `Q4_K_S`: **1 498 481 632 B**, 1,5 MB poniżej limitu D-019;
+  - trzy przebiegi (8 i 4 wątki ręcznie, trzeci przez `fetch_model`) dały ten sam sha256 `bf4493ab…41ad`. Czy na innym procesorze wyjdzie ten sam plik, nie sprawdzaliśmy; inny wynik kończy się odmową, a nie cichą zmianą wag;
+  - metadane pliku podają rozmiar „2.6B” parametrów, mimo nazwy modelu.
+- **Przypięcie modeli:** `ModelPin` ma `source` (plik z Hugging Face) i `quantization` (typ, commit llama.cpp, plik, rozmiar, sha256) albo jawne `None`. Limit D-019 dotyczy pliku, który ładujemy, a nie źródła. `fetch_model` kwantyzuje tylko narzędziem, które wypisuje przypięty commit (`run_baseline --llama-quantize`); bez tej ścieżki odmawia.
+- **Prefill (D-038 p. 1), korekta:** MiniCPM5 nie ma znacznika `<tool_sep>`; jego wywołanie to `<function name="...">`. Próba z `--verbose` pokazała też, że llama.cpp 6e782a1 w tym formacie **nie wymusza nazwanego `tool_choice`**: gramatyka dopuszcza wszystkie 4 narzędzia, a model z `FINISH_CHOICE` wywołał `grep`. Prefill MiniCPM5 to więc `<function name="finish">`, który wymusza też nazwę. Qwen3 i Qwen3.5: `<tool_call>\n` (w Qwen3.5 to token specjalny, gramatyka go przyjmuje). `ModelPin.answer_prefill` jest wymagany, pusty jest odrzucany.
+- **Ścieżki (D-038 p. 2):** nagłówek „Top-level entries of the repository:” zamiast znacznika; opisy `path` w `grep` („relative, e.g. `src/app.py`; use `.` for the root”) i `read`; zdanie o `.` w prompcie systemowym; podpowiedź „katalog główny to `.`” w błędzie ścieżki bezwzględnej. `/` nadal jest odrzucane.
+- **Nie zrobione, do decyzji:** ograniczenie długości `finish.locations` (`maxItems` w schemacie, które gramatyka llama.cpp by egzekwowała). Powód do rozważenia: Qwen3.5-0.8B z prefillem na sztucznym prompcie powtarzał tę samą pozycję do limitu tokenów. Bez ograniczenia ten przypadek kończy się w raporcie jako awaria, a nie znika po cichu.
+
+## D-041: Ograniczenie listy `finish` i przykład ścieżki po teście dymnym
+
+- **Data:** 2026-12-10
+- **Status:** Przyjęte (właściciel, 2026-12-10; przykład ścieżki do dalszego zbadania, D-042)
+- **Dotyczy:** D-038, D-040 (punkt „nie zrobione, do decyzji”)
+- **Test dymny (commit 217e6d7):** 5 modeli × 2 zadania dev-tune (`django__django-12754`, `sympy__sympy-15017`, w drugim przebiegu Qwen3-1.7B oba kończyły się „brak finish”). Wszystkie 10 epizodów doszło do kroku tylko-odpowiedź i we wszystkich 10 serwer odczytał wywołanie `finish`, więc prefill działa we wszystkich trzech szablonach. Wyniki:
+
+  | Model | 12754 | 15017 |
+  |---|---|---|
+  | Qwen3-1.7B | zła ścieżka (`models/fields/related.py`) | zła ścieżka (`NDimArray.py`) |
+  | Qwen3.5-2B | ok (`setup.py`) | ok (`ndim_array.py:164-178`) |
+  | Qwen3.5-0.8B | `setup.py:1-100`, plik ma 76 linii | **lista do limitu 1024 tokenów** (`array.py` co 100 linii) |
+  | MiniCPM5-1B | **`src/app.py`**, przykład z opisu `path` | **lista do limitu 1024 tokenów** (powtarzane `coverage_doctest.py:205`) |
+  | MiniCPM5-2B | ok (`autodetector.py:511-586`) | ok (`ndim_array.py:1-100`) |
+
+- **Ustalenia:**
+  - u dwóch najmniejszych modeli połowa odpowiedzi to lista pozycji rosnąca do limitu tokenów; ucięty JSON przepada w całości, razem z dobrymi pozycjami z początku;
+  - MiniCPM5-1B przepisał przykład `src/app.py`, który D-038 dodał do opisu `path`. Przykład szkodzi.
+- **Propozycja:**
+  1. `"maxItems": 10` w schemacie `finish.locations`. llama.cpp 6e782a1 czyta `maxItems` (`common/json-schema.cpp`), więc gramatyka zamknie listę po 10 pozycjach. W drugim przebiegu Qwen3-1.7B 38 z 39 list `finish` miało do 7 pozycji, jedna 16. Limit jest widoczny dla modelu w schemacie, więc to nie jest cicha naprawa;
+  2. opisy `path` bez przykładowej ścieżki: „Relative to the repository root; `.` is the root.” Zdanie w prompcie systemowym tak samo.
+- **Do sprawdzenia po zmianie:** że gramatyka faktycznie zamyka listę (próba `--verbose` na Qwen3.5-0.8B i MiniCPM5-1B z tymi samymi zadaniami).
+- **Wykonanie i sprawdzenie (2026-12-10):**
+  - `maxItems: 10` (`MAX_LOCATIONS` w `prompts.py`) w schemacie i „at most 10” w prompcie systemowym; przykład `src/app.py` usunięty z promptu i opisów `path`;
+  - pętla odrzuca `finish` z ponad 10 pozycjami jako awarię („limit 10”), nie przycina listy po cichu. W praktyce nie powinno do tego dochodzić, bo pilnuje gramatyka;
+  - **gramatyka działa:** próba z poleceniem „podaj wszystkie 15 pozycji” dała w wywołaniu `finish` dokładnie 10 pozycji u MiniCPM5-1B, Qwen3.5-0.8B i Qwen3-1.7B. Qwen3-1.7B dopisał resztę w drugim wywołaniu `finish`; pętla bierze pierwsze, a drugie zapisuje w logu jako `ignored_with_finish`;
+  - powtórzony test dymny dwóch najmniejszych modeli: 4 z 4 odpowiedzi to poprawnie odczytane `finish`, bez ucięcia (MiniCPM5-1B dał 10 pozycji). Przebiegi różnią się od poprzednich także dlatego, że zmienił się prompt, więc sam ten test nie dowodzi działania limitu; dowodem jest próba z 15 pozycjami.
+
+## D-042: Czy przykład ścieżki w opisie narzędzi pomaga, czy szkodzi
+
+- **Data:** 2026-12-10
+- **Status:** Otwarte
+- **Dotyczy:** D-038, D-041
+- **Pytanie:** właściciel zauważył, że przepisanie `src/app.py` przez MiniCPM5-1B mogło być jednorazowe (1 odpowiedź na 10). D-041 usunął przykład na wszelki wypadek, ale wpływ przykładu trzeba zmierzyć.
+- **Jak zbadać:** po konkursie D-023 przebieg zwycięzcy (i MiniCPM5-1B) na dev-tune w dwóch wersjach promptu: z przykładem i bez. Porównać liczbę ścieżek, których nie ma w repozytorium, liczbę dosłownych kopii przykładu i file F1. Przykład realistyczny dla repozytorium (np. pierwszy plik `.py` z listy katalogu głównego) jest trzecią wersją do sprawdzenia.

@@ -1,0 +1,46 @@
+{
+  "system": "agent-qwen3.5-0.8b-q4_k_m",
+  "split": "dev-select",
+  "max_tasks": null,
+  "anna_grep_commit": "48dcca1b2912eeeba07db2ea2ec9e747d88dc21a",
+  "host": {
+    "platform": "Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu_count": 4
+  },
+  "model": {
+    "source": {
+      "repo": "unsloth/Qwen3.5-0.8B-GGUF",
+      "revision": "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+      "file": "Qwen3.5-0.8B-Q4_K_M.gguf",
+      "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+      "size": 532517120
+    },
+    "quantization": null,
+    "answer_prefill": "<tool_call>\n",
+    "note": "kwantyzacja zewnętrzna (Unsloth), nie Qwen"
+  },
+  "llama_server_version": "version: 1.1.1-dev (build 1, commit 6e782a1)\nbuilt with GNU 13.3.0 for Linux x86_64",
+  "server": {
+    "context": 32768,
+    "threads": 4,
+    "extra_args": []
+  },
+  "policy": {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": false
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0
+  }
+}

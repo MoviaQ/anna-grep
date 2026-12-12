@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Konkurs modeli D-023</title>
+<meta name="claude:search" content="Krótkie podsumowanie konkursu pięciu małych modeli językowych w znajdowaniu miejsc w kodzie. Poziome paski pokazują wynik F1 każdego modelu z przedziałem ufności i liczbę awarii, pod nimi trzy krótkie wnioski i pytania do decyzji. Raport z wynikami porównania, w stylu prostej tabeli wyników.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: krótki raport z konkursu, dla osoby, która chce przeczytać to w minutę
+   IDEA tablica wyników zawodów: zwycięzca na górze, reszta pod nim, na jednej skali
+   PICTURE poziome paski F1 z wąsami przedziału ufności i kolumną awarii
+   COLOUR biel, czerń, betonowe tło #d8d8d4 pod wykresem, żółty #ffe600 tylko na zwycięzcy
+   TYPE Hanken Grotesk 500 + Hanken Grotesk
+   LAYOUT tytuł i jedno zdanie, pod nimi wykres na pełną szerokość, potem trzy krótkie kolumny */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#eee);--mute:light-dark(#5a5a56,#a8a8a2);--plane:light-dark(#d8d8d4,#2a2a28);--bar:light-dark(#111,#e6e6e2);--hi:#ffe600;--rule:light-dark(#bdbdb8,#444440)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1040px;margin:0 auto}
+h1{font-weight:500;font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.lead{margin:0;max-width:62ch;color:var(--mute)}
+.board{background:var(--plane)}
+.row{display:grid;grid-template-columns:9.5em minmax(0,1fr) 3.5em 5.5em;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--rule)}
+.row:first-of-type{border-top:0}
+.name{font-weight:700;font-size:16px}
+.track{position:relative;height:34px}
+.fill{position:absolute;left:0;top:6px;height:22px;background:var(--bar)}
+.win .fill{background:var(--hi);outline:1px solid #111}
+.ci{position:absolute;top:16px;height:2px;background:var(--mute)}
+.ci::before,.ci::after{content:"";position:absolute;top:-6px;width:2px;height:14px;background:var(--mute)}
+.ci::before{left:0}.ci::after{right:0}
+.val{text-align:right;font-size:15px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fail{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:16px}
+.head{display:grid;grid-template-columns:9.5em minmax(0,1fr) 3.5em 5.5em;gap:14px;font-size:14px;color:var(--mute);padding-bottom:6px}
+.head span:last-child{text-align:right}
+.note{font-size:14px;color:var(--mute);margin:14px 0 0}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,40px)}
+h2{font-weight:500;font-size:22px;line-height:1.2;margin:0 0 8px}
+.cols p{margin:0}
+.ask{border:2px solid var(--ink);padding:18px 20px;margin-top:8px}
+.ask ol{margin:8px 0 0;padding-left:1.3em}
+code{font-size:15px}
+@media(max-width:600px){.row,.head{grid-template-columns:6.3em minmax(0,1fr) 3em 3.6em;gap:8px}.name{font-size:14px}.cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<h1>Wygrywa MiniCPM5-2B</h1>
+<p class="lead">5 modeli, po 99 zadań (zbiór dev-select). Miara: F1 plików, czyli jak dobrze model wskazuje właściwe pliki. 1 = idealnie.</p>
+</div></section>
+
+<section class="band board"><div class="wrap">
+<div class="head"><span>Model</span><span>F1 plików (kreska = 95% przedział ufności)</span><span style="text-align:right">F1</span><span>Awarie</span></div>
+<div id="rows"></div>
+<p class="note">Awaria = model nie podał żadnej poprawnej odpowiedzi; liczy się jako 0.</p>
+</div></section>
+
+<section class="band"><div class="wrap cols">
+<div><h2>Zwycięzca jest pewny</h2><p>MiniCPM5-2B odpowiedział we wszystkich 99 zadaniach. Jego przedział nie zachodzi na żaden inny, więc to nie przypadek.</p></div>
+<div><h2>MiniCPM5-1B nie działa</h2><p>Myli kropkę (katalog główny) z nazwą pliku i podaje pliki typu <code>.gitignore</code>. Możliwe, że nasz nowy opis z D-041 to nasila.</p></div>
+<div><h2>Naprawiony błąd</h2><p>Wywołanie <code>glob(".")</code> wywracało cały przebieg. Teraz model dostaje zwykły komunikat. Wyniki innych modeli bez zmian.</p></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<div class="ask"><h2>Do Twojej decyzji</h2>
+<ol>
+<li>Zapisać w DECISIONS.md, że wybieramy MiniCPM5-2B?</li>
+<li>Zacząć badanie D-042 (czy przykład ścieżki w opisie pomaga) na MiniCPM5-2B i MiniCPM5-1B?</li>
+</ol></div>
+</div></section>
+
+<script>
+{
+const data=[
+ ["MiniCPM5-2B",.777,.738,.855,0],
+ ["Qwen3.5-2B",.535,.448,.787,21],
+ ["Qwen3.5-0.8B",.308,.201,.442,33],
+ ["Qwen3-1.7B",.287,.214,.414,16],
+ ["MiniCPM5-1B",0,0,0,89]
+];
+const pc=v=>(v*100).toFixed(1)+"%";
+const fmt=v=>v.toFixed(3).replace(".",",");
+document.getElementById("rows").innerHTML=data.map((d,i)=>{
+ const [n,f,lo,hi,a]=d;
+ const ci=hi>lo?`<div class="ci" style="left:${pc(lo)};width:${pc(hi-lo)}"></div>`:"";
+ return `<div class="row${i===0?" win":""}"><span class="name">${n}</span><div class="track"><div class="fill" style="width:${pc(f)}"></div>${ci}</div><span class="val">${fmt(f)}</span><span class="fail">${a} z 99</span></div>`;
+}).join("");
+}
+</script>
+</body>
+</html>

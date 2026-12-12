@@ -30,6 +30,8 @@ adapters/
 # Pobrane dane i klony repozytoriów do ewaluacji
 eval/cache/
 eval/repos/
+eval/work/
+eval/models/
 data/raw/
 
 # Duże wyniki; małe pliki wyników commitujemy ręcznie w eval/results/

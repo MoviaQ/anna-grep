@@ -1,0 +1,46 @@
+{
+  "system": "agent-minicpm5-1b-q4_k_m",
+  "split": "dev-select",
+  "max_tasks": null,
+  "anna_grep_commit": "8e136c93a4ba4389990711e3b0fd92256c864200",
+  "host": {
+    "platform": "Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu_count": 4
+  },
+  "model": {
+    "source": {
+      "repo": "openbmb/MiniCPM5-1B-GGUF",
+      "revision": "5385560dd3e232bcc3577fd9442c332cad2facbd",
+      "file": "MiniCPM5-1B-Q4_K_M.gguf",
+      "sha256": "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa",
+      "size": 688065920
+    },
+    "quantization": null,
+    "answer_prefill": "<function name=\"finish\">",
+    "note": "kwantyzacja autorów (OpenBMB)"
+  },
+  "llama_server_version": "version: 1.1.1-dev (build 1, commit 6e782a1)\nbuilt with GNU 13.3.0 for Linux x86_64",
+  "server": {
+    "context": 32768,
+    "threads": 4,
+    "extra_args": []
+  },
+  "policy": {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": false
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0
+  }
+}
