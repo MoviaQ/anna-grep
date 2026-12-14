@@ -430,3 +430,27 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Dotyczy:** D-038, D-041
 - **Pytanie:** właściciel zauważył, że przepisanie `src/app.py` przez MiniCPM5-1B mogło być jednorazowe (1 odpowiedź na 10). D-041 usunął przykład na wszelki wypadek, ale wpływ przykładu trzeba zmierzyć.
 - **Jak zbadać:** po konkursie D-023 przebieg zwycięzcy (i MiniCPM5-1B) na dev-tune w dwóch wersjach promptu: z przykładem i bez. Porównać liczbę ścieżek, których nie ma w repozytorium, liczbę dosłownych kopii przykładu i file F1. Przykład realistyczny dla repozytorium (np. pierwszy plik `.py` z listy katalogu głównego) jest trzecią wersją do sprawdzenia.
+
+## D-043: Wynik konkursu D-023: MiniCPM5-2B modelem bazowym
+
+- **Data:** 2026-12-14
+- **Status:** Przyjęte (właściciel, 2026-12-14)
+- **Rozstrzyga:** D-023
+- **Decyzja:** modelem bazowym jest MiniCPM5-2B w pliku `Q4_K_S` z własnej kwantyzacji (D-040), Apache-2.0.
+- **Wyniki na dev-select (99 zadań, bez treningu, bez progu linii):**
+
+  | Model | F1 plików [95% CI] | F1 linii | Awarie | Czas na zadanie (mediana) |
+  |---|---|---|---|---|
+  | **MiniCPM5-2B** | **0,777 [0,738; 0,855]** | **0,487** | **0** | 73,9 s |
+  | Qwen3.5-2B | 0,535 [0,448; 0,787] | 0,266 | 21 | 47,6 s |
+  | Qwen3.5-0.8B | 0,308 [0,201; 0,442] | 0,148 | 33 | 20,9 s |
+  | Qwen3-1.7B | 0,287 [0,214; 0,414] | 0,067 | 16 | 58,9 s |
+  | MiniCPM5-1B | 0,000 | 0,000 | 89 | 14,7 s |
+
+  Źródło: `eval/results/agent-*-dev-select.md`, podsumowanie w `docs/research/2026-12-11-konkurs-d023/index.html`.
+- **Powód:** wygrywa w trzech pierwszych kryteriach D-023 (F1 plików, metryki linii, awarie). Przedział ufności F1 plików nie zachodzi na żaden inny model.
+- **Ryzyka:**
+  - jest najwolniejszy. Czasy pochodzą z maszyny z `.meta.json`, nie z M2 Pro, więc czwarte kryterium D-023 jest jeszcze niezmierzone. Prefill to około 73% czasu (mediana 53,9 s z 73,9 s), więc zgodnie z syntezą z 2026-12-07 optymalizujemy najpierw prefill i cache prefiksu;
+  - metadane pliku podają 2,6 mld parametrów (D-040), a plik ma 1,5 MB zapasu do limitu D-019. Douczone wagi po kwantyzacji muszą zmieścić się w tym samym limicie;
+  - TRL nie wymienia MiniCPM5 wśród przetestowanych modeli (`docs/research/2026-12-10-post-trening-hf/raport.md`). Zanim zaplanujemy trening, sprawdzamy, czy szablon czatu i narzędzia działają w TRL.
+- **Następny krok:** badanie D-042 na MiniCPM5-2B i MiniCPM5-1B.
