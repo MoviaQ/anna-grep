@@ -196,10 +196,8 @@ def _download(hub: HubFile, target: Path) -> None:
 
 
 def _same_commit(found: str, pinned: str) -> bool:
-    """Git skraca hash do długości zależnej od klonu (6e782a1 albo 6e782a1e6), więc porównujemy
-    prefiksy. Krótszy niż 7 znaków skrót nie identyfikuje commita."""
-    short, long = sorted((found.lower(), pinned.lower()), key=len)
-    return len(short) >= 7 and long.startswith(short)
+    """`pinned` to skrót commita; git wypisuje go dłużej, gdy klon ma więcej obiektów."""
+    return found.lower().startswith(pinned.lower())
 
 
 def _quantize(binary: str, source: Path, quant: Quantization, target: Path) -> None:
