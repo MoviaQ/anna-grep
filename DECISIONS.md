@@ -425,11 +425,33 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 
 ## D-042: Czy przykład ścieżki w opisie narzędzi pomaga, czy szkodzi
 
-- **Data:** 2026-12-10
-- **Status:** Otwarte
+- **Data:** 2026-12-10, rozstrzygnięte 2026-12-14
+- **Status:** Rozstrzygnięte: zostaje wariant A bez przykładu (D-041). Czeka na akceptację właściciela.
 - **Dotyczy:** D-038, D-041
 - **Pytanie:** właściciel zauważył, że przepisanie `src/app.py` przez MiniCPM5-1B mogło być jednorazowe (1 odpowiedź na 10). D-041 usunął przykład na wszelki wypadek, ale wpływ przykładu trzeba zmierzyć.
-- **Jak zbadać:** po konkursie D-023 przebieg zwycięzcy (i MiniCPM5-1B) na dev-tune w dwóch wersjach promptu: z przykładem i bez. Porównać liczbę ścieżek, których nie ma w repozytorium, liczbę dosłownych kopii przykładu i file F1. Przykład realistyczny dla repozytorium (np. pierwszy plik `.py` z listy katalogu głównego) jest trzecią wersją do sprawdzenia.
+- **Warianty** (flaga `--path-example` w `run_baseline`, wszystko inne bez zmian): A `none` bez przykładu (stan po D-041); B `fixed` z przykładem `src/app.py`; C `repo` z pierwszym plikiem `.py` z listy katalogu głównego danego repozytorium. B i C mają brzmienie sprzed D-041 w trzech miejscach: zdanie w prompcie systemowym i opisy `path` w `grep` i `read`. Limit 10 pozycji z D-041 zostaje. Przez `/apply-template` serwera sprawdziłem, że szablon czatu obu modeli przenosi przykład w te trzy miejsca.
+- **Reguła decyzji (ustalona przed wynikami):** B albo C wchodzi tylko wtedy, gdy u MiniCPM5-2B różnica F1 plików liczona parami (wariant minus A, te same zadania) ma dolną granicę 95% CI powyżej zera, a liczba ścieżek spoza repozytorium w `finish` nie rośnie. W przeciwnym razie zostaje A, bo jest prostszy. MiniCPM5-1B służy tylko do oceny szkody, czyli kopiowania przykładu.
+- **Przebiegi:** dev-tune, M2 Pro (Metal), llama.cpp 6e782a1, wszystkie 6 z commita `d0fb760`. Zadanie `sphinx-doc__sphinx-10614` nie ma pliku `.py` w katalogu głównym (repo ma tylko `pyproject.toml`), więc wariant C go pomija (status `skipped`, decyzja właściciela 2026-12-14). Porównanie obejmuje 49 zadań wspólnych. Raport: `eval/results/d042-path-example.md` (`anna_grep.harness.path_example_report`).
+
+  | Model | Wariant | F1 plików [95% CI] | Różnica do A [95% CI] | Awarie | `finish` spoza repo | `read`/`grep` spoza repo | Kopie `src/app.py` w `finish` | Kopie przykładu z repo w `finish` |
+  |---|---|---|---|---|---|---|---|---|
+  | MiniCPM5-2B | A | 0,695 [0,641; 0,845] | — | 1 | 1 z 75 | 8 z 248 | 0 | 0 |
+  | MiniCPM5-2B | B | 0,695 [0,626; 0,841] | +0,000 [−0,093; +0,048] | 3 | 3 z 73 | 6 z 218 | 0 | 0 |
+  | MiniCPM5-2B | C | 0,690 [0,630; 0,855] | −0,005 [−0,028; +0,058] | 1 | 1 z 74 | 3 z 233 | 0 | 0 |
+  | MiniCPM5-1B | A | 0,027 [0,000; 0,063] | — | 38 | 28 z 125 | 67 z 365 | 0 | 0 |
+  | MiniCPM5-1B | B | 0,014 [0,000; 0,023] | −0,014 [−0,062; +0,000] | 41 | 45 z 119 | 55 z 247 | **11** | 2 |
+  | MiniCPM5-1B | C | 0,020 [0,000; 0,035] | −0,007 [−0,062; +0,011] | 42 | 13 z 80 | 50 z 197 | 0 | **7** |
+
+  Żadna z kopii nie należała do wzorca. Awarie to „odpowiedź bez poprawnych pozycji”.
+- **Wynik:**
+  - u MiniCPM5-2B przykład nie zmienia F1 plików: obie różnice są bliskie zera, a przedziały obejmują zero. B ma więcej ścieżek spoza repozytorium w `finish` (3 zamiast 1) i więcej awarii (3 zamiast 1). Żaden wariant nie spełnia reguły, więc **zostaje A**;
+  - model 2B nie przepisał przykładu w `finish` w żadnym wariancie. W argumentach narzędzi raz użył ścieżki `setup.py` (wariant B, `sphinx-doc__sphinx-10323`), która jest przykładem wariantu C dla tego repozytorium, a nie przykładem pokazanym w B;
+  - u MiniCPM5-1B przykład szkodzi: w wariancie B 11 ścieżek `src/app.py` w `finish` (w A 0), a liczba ścieżek spoza repozytorium w `finish` rośnie z 28 do 45. W wariancie C 7 kopii przykładu z repozytorium (istniejący plik, ale nigdy z wzorca). To potwierdza obserwację z D-041: kopiowanie nie było jednorazowe.
+- **Czas:** mediana na zadanie u 2B około 10 s (A 10,7 s, B 9,9 s, C 9,1 s), więcej niż 6,3 s z próby 10 zadań dev-select w D-044; u 1B około 3 s. Wariant C ma inny prompt dla każdego repozytorium, więc cache prefiksu działa tylko w obrębie zadań z tym samym przykładem. Na czas nie wpłynęło to widocznie.
+- **Nie sprawdzone:**
+  - opis `glob` ma we wszystkich wariantach przykład `src/**/*.py`; jego wpływ nie był badany;
+  - jeden przebieg na wariant, bez powtórzeń. Przy `temperature 0` wynik zależy od platformy (D-044), więc liczby obowiązują dla M2 Pro;
+  - dev-select i test nietknięte.
 
 ## D-043: Wynik konkursu D-023: MiniCPM5-2B modelem bazowym
 

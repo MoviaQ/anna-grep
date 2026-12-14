@@ -57,7 +57,7 @@ def path_example(mode: str, tools: RepoTools) -> str | None:
         for entry in tools.top_level_entries():
             if entry.endswith(".py"):  # katalogi mają `/` na końcu
                 return entry
-        raise PathExampleError(f"brak pliku .py w katalogu głównym {tools.root}")
+        raise PathExampleError("brak pliku .py w katalogu głównym repozytorium")
     raise PathExampleError(f"nieznany wariant przykładu ścieżki: {mode!r}")
 
 

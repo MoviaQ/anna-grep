@@ -88,8 +88,10 @@ def test_path_example_modes(tmp_path: Path) -> None:
 
 def test_repo_mode_without_root_py_file_is_refused(tmp_path: Path) -> None:
     tools = _repo(tmp_path, ["README.rst"], dirs=["pkg.py"])
-    with pytest.raises(PathExampleError, match="brak pliku .py"):
+    with pytest.raises(PathExampleError, match="brak pliku .py") as exc:
         path_example("repo", tools)
+    # Komunikat trafia do pliku wyników w publicznym repo: bez lokalnej ścieżki.
+    assert str(tmp_path) not in str(exc.value)
 
 
 def test_unknown_mode_is_refused(tmp_path: Path) -> None:
