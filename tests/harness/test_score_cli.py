@@ -119,11 +119,30 @@ def test_partial_traces_are_refused(tmp_path: Path) -> None:
         report(_write(tmp_path / "p.jsonl", records), GOLD)
 
 
-def test_report_refuses_skipped_tasks(tmp_path: Path) -> None:
-    # Pominięcie (D-042, wariant `repo`) nie jest wynikiem: zwykły raport go nie punktuje.
-    t = load_gold(GOLD, "dev-tune")[0]
-    with pytest.raises(ScoringError, match="nieznany status"):
-        report(
-            _write(tmp_path / "s.jsonl", [{"instance_id": t.instance_id, "status": "skipped"}]),
-            GOLD,
-        )
+def test_skipped_tasks_count_as_zero_and_are_listed(tmp_path: Path) -> None:
+    # Pominięcie (D-042, wariant `repo`) to zadanie niepróbowane: 0 jak awaria (D-015),
+    # bez przebiegu agenta, wymienione osobno.
+    tasks = load_gold(GOLD, "dev-tune")
+    trace = {
+        "tool_turns": 1,
+        "budget_violations": 0,
+        "answer_lines_seen": 1,
+        "answer_lines_total": 1,
+        "turns": [],
+    }
+    records = [
+        {
+            "instance_id": t.instance_id,
+            "status": "ok",
+            "locations": [[x.path, x.start_line, x.end_line] for x in oracle_answer(t)],
+            "trace": trace,
+        }
+        for t in tasks
+    ]
+    records[0] = {"instance_id": tasks[0].instance_id, "status": "skipped", "reason": "D-042: x"}
+    text = report(_write(tmp_path / "s.jsonl", records), GOLD)
+    assert "awarie (liczone jako 0): 0 z 50" in text
+    assert "pominięte, niepróbowane (liczone jako 0): 1 z 50" in text
+    assert f"  - {tasks[0].instance_id}: D-042: x" in text
+    f1_row = next(line for line in text.splitlines() if line.startswith("| F1 plików |"))
+    assert f1_row.split("|")[-2].strip().startswith("0.980")

@@ -1,8 +1,14 @@
 """Flaga `--path-example` (D-042): nazwa pliku wyników i odmowy."""
 
+from pathlib import Path
+from typing import Any
+
 import pytest
 
-from anna_grep.harness.run_baseline import main, results_name
+from anna_grep.agent.loop import AssistantTurn, ToolCall, ToolChoice
+from anna_grep.harness.path_example import UnknownPathExampleMode
+from anna_grep.harness.run_baseline import AGENT_LIMITS, agent_record, main, results_name
+from anna_grep.tools import RepoTools
 
 
 def test_agent_results_name_contains_the_variant() -> None:
@@ -55,36 +61,37 @@ def test_unknown_path_example_is_refused(capsys) -> None:
 # --- D-042, wariant `repo` bez pliku .py w katalogu głównym (decyzja właściciela) ---------
 
 
-def _finish_policy(messages, specs, choice):
-    from anna_grep.agent.loop import AssistantTurn, ToolCall
-
+def _finish_policy(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: ToolChoice
+) -> AssistantTurn:
     args = '{"locations": [{"path": "a.py", "start_line": 1, "end_line": 1}]}'
     return AssistantTurn(content=None, tool_calls=[ToolCall("c1", "finish", args)])
 
 
-def _tools(tmp_path, files):
-    from anna_grep.harness.run_baseline import AGENT_LIMITS
-    from anna_grep.tools import RepoTools
+def _never_called(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: ToolChoice
+) -> AssistantTurn:
+    raise AssertionError("model nie powinien dostać zadania")
 
+
+def _tools(tmp_path: Path, files: list[str]) -> RepoTools:
     for f in files:
         (tmp_path / f).write_text("x = 1\n")
     return RepoTools(tmp_path, AGENT_LIMITS)
 
 
-def test_agent_record_stores_the_example(tmp_path) -> None:
-    from anna_grep.harness.run_baseline import agent_record
-
+def test_agent_record_stores_the_example(tmp_path: Path) -> None:
     record = agent_record(_finish_policy, _tools(tmp_path, ["a.py"]), "bug", "repo")
     assert record["status"] == "ok" and record["path_example"] == "a.py"
     assert agent_record(_finish_policy, _tools(tmp_path, []), "bug", "none")["path_example"] is None
 
 
-def test_repo_variant_without_root_py_is_skipped_not_run(tmp_path) -> None:
-    from anna_grep.harness.run_baseline import agent_record
-
-    def never_called(*_):
-        raise AssertionError("model nie powinien dostać zadania")
-
-    record = agent_record(never_called, _tools(tmp_path, ["README.rst"]), "bug", "repo")
+def test_repo_variant_without_root_py_is_skipped_not_run(tmp_path: Path) -> None:
+    record = agent_record(_never_called, _tools(tmp_path, ["README.rst"]), "bug", "repo")
     assert record["status"] == "skipped"
     assert "brak pliku .py" in record["reason"] and record["path_example"] is None
+
+
+def test_agent_record_refuses_unknown_mode(tmp_path: Path) -> None:
+    with pytest.raises(UnknownPathExampleMode):
+        agent_record(_never_called, _tools(tmp_path, ["a.py"]), "bug", "inny")

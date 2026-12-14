@@ -5,8 +5,10 @@ Użycie:
     uv run python -m anna_grep.harness.score eval/results/rg-dev-tune.predictions.jsonl
 
 Plik odpowiedzi: jeden rekord JSON na zadanie z polami `instance_id`, `status`
-(`ok`/`failed`), `locations` (lista `[path, start_line, end_line]`), opcjonalnie `reason`
+(`ok`/`failed`/`skipped`), `locations` (lista `[path, start_line, end_line]`), opcjonalnie `reason`
 i `seconds`. Podział bierzemy z wzorca; plik musi obejmować dokładnie zadania tego podziału.
+`skipped` to zadanie, którego system nie próbował (wariant `repo` z D-042 bez przykładu):
+liczy się jak awaria, czyli 0 (D-015), i raport podaje je osobno.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ def predictions_from_records(records: list[dict]) -> dict[str, Prediction]:
     for r in records:
         if r["instance_id"] in preds:
             raise ScoringError(f"zadanie {r['instance_id']} występuje dwa razy")
-        if r["status"] == "failed":
+        if r["status"] in ("failed", "skipped"):
             preds[r["instance_id"]] = Failed(r.get("reason") or "brak powodu")
         elif r["status"] == "ok":
             preds[r["instance_id"]] = [Location(p, s, e) for p, s, e in r["locations"]]
@@ -64,7 +66,8 @@ def trace_stats(records: list[dict], tasks: list[GoldTask]) -> list[str]:
     traced = [r for r in records if "trace" in r]
     if not traced:
         return []
-    if len(traced) != len(records):
+    # Pominięte zadania nie mają przebiegu, bo model ich nie dostał.
+    if len(traced) != sum(r["status"] != "skipped" for r in records):
         raise ScoringError("tylko część rekordów ma przebieg agenta")
     gold_paths = {t.instance_id: t.paths for t in tasks}
     tool_turns = [r["trace"]["tool_turns"] for r in traced]
@@ -226,6 +229,11 @@ def report(path: Path, gold_path: Path) -> str:
     lines.append(f"- awarie (liczone jako 0): {len(failed)} z {len(records)}")
     for r in failed:
         lines.append(f"  - {r['instance_id']}: {r.get('reason')}")
+    skipped = [r for r in records if r["status"] == "skipped"]
+    if skipped:
+        lines.append(f"- pominięte, niepróbowane (liczone jako 0): {len(skipped)} z {len(records)}")
+        for r in skipped:
+            lines.append(f"  - {r['instance_id']}: {r.get('reason')}")
     lines.append(f"- odrzucone pozycje odpowiedzi: {rejected}")
     lines.append(f"- powtórzone linie (bez progu, D-031): {repeated}")
     if seconds:

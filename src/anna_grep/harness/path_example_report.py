@@ -24,13 +24,14 @@ import argparse
 import json
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import fmean
-from typing import Any
+from typing import Any, NamedTuple
 
-from anna_grep.agent.prompts import FIXED_PATH_EXAMPLE, path_example
 from anna_grep.harness.checkout import checkout
+from anna_grep.harness.path_example import FIXED_PATH_EXAMPLE, repo_path_example
 from anna_grep.harness.run_baseline import AGENT_LIMITS
 from anna_grep.harness.score import predictions_from_records
 from anna_grep.harness.scoring import (
@@ -97,8 +98,7 @@ def count_paths(
     return counts
 
 
-@dataclass(frozen=True)
-class Diff:
+class Diff(NamedTuple):
     mean: float
     ci_low: float
     ci_high: float
@@ -137,6 +137,7 @@ class Run:
     variant: str
     records: list[dict[str, Any]]
     scores: dict[str, dict[int | None, TaskScore]]
+    counts: Counter[str] = field(default_factory=Counter)
 
 
 def _read_run(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -154,9 +155,18 @@ def _f(x: float) -> str:
     return f"{x:.3f}"
 
 
-def report(paths: list[Path], gold_path: Path, work_dir: Path) -> str:
-    gold_rows = [json.loads(line) for line in gold_path.read_text(encoding="utf-8").splitlines()]
-    base_commits = {r["instance_id"]: r["base_commit"] for r in gold_rows}
+def _copies(c: Counter[str], label: str) -> str:
+    return ", ".join(
+        f"{c[f'{src}_copy_{label}']} ({c[f'{src}_copy_{label}_gold']})"
+        for src in ("finish", "tool")
+    )
+
+
+TreeOf = Callable[[GoldTask], Path]
+
+
+def report(paths: list[Path], gold_path: Path, tree_of: TreeOf) -> str:
+    """`tree_of` daje drzewo repozytorium zadania w jego `base_commit` (w CLI: `checkout`)."""
     loaded = [_read_run(p) for p in paths]
     keep, skipped = common_task_ids([records for _, records in loaded])
     tasks = [t for t in load_gold(gold_path, "dev-tune") if t.instance_id in keep]
@@ -173,10 +183,9 @@ def report(paths: list[Path], gold_path: Path, work_dir: Path) -> str:
     if len(set(keys)) != len(keys):
         raise ScoringError(f"powtórzony przebieg (model, wariant): {keys}")
 
-    counts = {id(r): Counter[str]() for r in runs}
     for task in tasks:
-        tree = checkout(work_dir, task.repo, base_commits[task.instance_id])
-        repo_example = path_example("repo", RepoTools(tree, AGENT_LIMITS))
+        tree = tree_of(task)
+        repo_example = repo_path_example(RepoTools(tree, AGENT_LIMITS))
         for run in runs:
             record = next(x for x in run.records if x["instance_id"] == task.instance_id)
             recorded = record.get("path_example")
@@ -186,7 +195,7 @@ def report(paths: list[Path], gold_path: Path, work_dir: Path) -> str:
                     f"{run.path.name} {task.instance_id}: przykład {recorded!r}, "
                     f"oczekiwano {expected[run.variant]!r}"
                 )
-            counts[id(run)] += count_paths(record, tree, task.paths, repo_example)
+            run.counts += count_paths(record, tree, task.paths, repo_example)
 
     lines = [
         "# D-042: przykład ścieżki w prompcie",
@@ -203,20 +212,14 @@ def report(paths: list[Path], gold_path: Path, work_dir: Path) -> str:
         "|---|---|---|---|---|---|---|---|",
     ]
     for run in runs:
-        c = counts[id(run)]
+        c = run.counts
         s = summarize({k: v[None] for k, v in run.scores.items()}, tasks, lambda x: x.files.f1)
         failed = sum(r["status"] == "failed" for r in run.records)
-
-        def copies(label: str, c: Counter[str] = c) -> str:
-            return ", ".join(
-                f"{c[f'{src}_copy_{label}']} ({c[f'{src}_copy_{label}_gold']})"
-                for src in ("finish", "tool")
-            )
-
         lines.append(
             f"| {run.model} | {run.variant} | {_f(s.mean)} [{_f(s.ci_low)}, {_f(s.ci_high)}] "
             f"| {failed} | {c['finish_missing']} / {c['finish_total']} "
-            f"| {c['tool_missing']} / {c['tool_total']} | {copies('fixed')} | {copies('repo')} |"
+            f"| {c['tool_missing']} / {c['tool_total']} "
+            f"| {_copies(c, 'fixed')} | {_copies(c, 'repo')} |"
         )
 
     lines += ["", "## Różnica F1 plików parami (wariant − `none`)", ""]
@@ -239,7 +242,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     parser.add_argument("--out", type=Path, help="zapisz raport do pliku zamiast na stdout")
     args = parser.parse_args(argv)
-    text = report(args.predictions, args.gold, args.work_dir)
+    gold_rows = [json.loads(x) for x in args.gold.read_text(encoding="utf-8").splitlines()]
+    base_commits = {r["instance_id"]: r["base_commit"] for r in gold_rows}
+
+    def tree_of(task: GoldTask) -> Path:
+        return checkout(args.work_dir, task.repo, base_commits[task.instance_id])
+
+    text = report(args.predictions, args.gold, tree_of)
     if args.out:
         args.out.write_text(text, encoding="utf-8")
     else:

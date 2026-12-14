@@ -11,7 +11,7 @@ w prompcie agenta (domyślnie `none`, jak po D-041).
 
 Wynik: `eval/results/<system>-<split>.predictions.jsonl` (agent: `...-path-<wariant>`),
 plus `.meta.json` z wersjami i ustawieniami, a dla modelu `.server.log`; jeden rekord na zadanie:
-status (`ok`/`failed`), zwalidowane pozycje, odrzucone pozycje z powodem, czas i dane
+status (`ok`/`failed`/`skipped`), zwalidowane pozycje, odrzucone pozycje z powodem, czas i dane
 diagnostyczne systemu. Punktuje `anna_grep.harness.score`.
 """
 
@@ -42,11 +42,15 @@ from anna_grep.agent.llama import (
 )
 from anna_grep.agent.loop import D020, Policy, episode_record, run_episode
 from anna_grep.agent.oracle import OraclePolicy
-from anna_grep.agent.prompts import PATH_EXAMPLE_MODES, PathExampleError, path_example
 from anna_grep.answer import validate_answer
 from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS, fetch
+from anna_grep.harness.path_example import (
+    PATH_EXAMPLE_MODES,
+    PathExampleUnavailable,
+    path_example,
+)
 from anna_grep.harness.scoring import GoldTask, load_gold
 from anna_grep.tools import Limits, RepoTools, ToolError
 
@@ -171,14 +175,12 @@ def agent_record(
     """Rekord agenta z przykładem ścieżki użytym w prompcie (D-042).
 
     Wariant `repo` bez pliku `.py` w katalogu głównym nie uruchamia modelu: zadanie dostaje
-    status `skipped` z powodem. Raport D-042 porównuje wtedy wszystkie warianty na zadaniach
-    wspólnych; zwykły `score` takiego pliku nie punktuje (decyzja właściciela, 2026-12-14).
+    status `skipped` z powodem (decyzja właściciela, 2026-12-14). `score` liczy je jako 0,
+    a raport D-042 porównuje wszystkie warianty na zadaniach wspólnych.
     """
     try:
         example = path_example(example_mode, tools)
-    except PathExampleError as exc:
-        if example_mode != "repo":
-            raise
+    except PathExampleUnavailable as exc:
         return {
             "status": "skipped",
             "reason": f"D-042: {exc}",
@@ -190,11 +192,15 @@ def agent_record(
     return {**record, "path_example": example}
 
 
+def system_name(system: str, model: str | None) -> str:
+    return system if system != "agent" else f"agent-{model}"
+
+
 def results_name(
     system: str, model: str | None, split: str, max_tasks: int | None, example_mode: str
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały."""
-    name = system if system != "agent" else f"agent-{model}"
+    name = system_name(system, model)
     variant = f"-path-{example_mode}" if system == "agent" else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
     return f"{name}-{split}{variant}{suffix}"
@@ -230,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--path-example dotyczy tylko --system agent")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    name = args.system if args.system != "agent" else f"agent-{args.model}"
+    name = system_name(args.system, args.model)
     stem = results_name(args.system, args.model, args.split, args.max_tasks, args.path_example)
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
