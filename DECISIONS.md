@@ -426,7 +426,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 ## D-042: Czy przykład ścieżki w opisie narzędzi pomaga, czy szkodzi
 
 - **Data:** 2026-12-10, rozstrzygnięte 2026-12-14
-- **Status:** Rozstrzygnięte: zostaje wariant A bez przykładu (D-041). Czeka na akceptację właściciela.
+- **Status:** Przyjęte (właściciel, 2026-12-14): zostaje wariant A bez przykładu (D-041).
 - **Dotyczy:** D-038, D-041
 - **Pytanie:** właściciel zauważył, że przepisanie `src/app.py` przez MiniCPM5-1B mogło być jednorazowe (1 odpowiedź na 10). D-041 usunął przykład na wszelki wypadek, ale wpływ przykładu trzeba zmierzyć.
 - **Warianty** (flaga `--path-example` w `run_baseline`, wszystko inne bez zmian): A `none` bez przykładu (stan po D-041); B `fixed` z przykładem `src/app.py`; C `repo` z pierwszym plikiem `.py` z listy katalogu głównego danego repozytorium. B i C mają brzmienie sprzed D-041 w trzech miejscach: zdanie w prompcie systemowym i opisy `path` w `grep` i `read`. Limit 10 pozycji z D-041 zostaje. Przez `/apply-template` serwera sprawdziłem, że szablon czatu obu modeli przenosi przykład w te trzy miejsca.
