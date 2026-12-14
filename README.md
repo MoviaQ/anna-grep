@@ -48,6 +48,25 @@ uv run python -m anna_grep.harness.run_baseline --system agent --model qwen3-1.7
 
 Notatki z researchu: [docs/research/](docs/research/README.md).
 
+## Trening (bramka TRL)
+
+Zależności treningu (torch, transformers, TRL, peft) są w osobnej grupie, więc testy i CI ich
+nie pobierają. Sonda sprawdza, czy model bazowy, jego szablon czatu i nasze narzędzia mieszczą
+się w `GRPOTrainer`; pobiera tokenizer i konfigurację, nie wagi:
+
+```bash
+uv sync --group train
+uv run --group train python -m anna_grep.train.trl_check
+```
+
+Jeden krok GRPO na syntetycznym repozytorium (pobiera 5 GB wag, kilka minut na M2 Pro):
+
+```bash
+uv run --group train python -m anna_grep.train.trl_step --device mps --num-generations 4
+```
+
+Wynik i zastrzeżenia: [D-045](DECISIONS.md).
+
 ## Licencja
 
 Kod: MIT, zobacz [LICENSE](LICENSE).

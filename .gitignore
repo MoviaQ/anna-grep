@@ -43,3 +43,6 @@ data/raw/
 .DS_Store
 .idea/
 .vscode/
+
+# Cache narzędzia impeccable (skanuje eval/work, wynik nie jest artefaktem projektu)
+.impeccable/
