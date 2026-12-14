@@ -195,6 +195,11 @@ def _download(hub: HubFile, target: Path) -> None:
         partial.unlink(missing_ok=True)
 
 
+def _same_commit(found: str, pinned: str) -> bool:
+    """`pinned` to skrót commita; git wypisuje go dłużej, gdy klon ma więcej obiektów."""
+    return found.lower().startswith(pinned.lower())
+
+
 def _quantize(binary: str, source: Path, quant: Quantization, target: Path) -> None:
     partial = target.with_name(target.name + ".part")
     try:
@@ -206,7 +211,7 @@ def _quantize(binary: str, source: Path, quant: Quantization, target: Path) -> N
         )
         output = proc.stdout + "\n" + proc.stderr
         version = re.search(r"^version: .*\(build \d+, commit (\w+)\)$", output, re.MULTILINE)
-        if version is None or version.group(1) != quant.llama_cpp_commit:
+        if version is None or not _same_commit(version.group(1), quant.llama_cpp_commit):
             found = version.group(0) if version else "brak wiersza version"
             raise ModelError(f"{binary} nie jest z llama.cpp {quant.llama_cpp_commit} ({found})")
         if proc.returncode != 0:

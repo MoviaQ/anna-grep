@@ -240,6 +240,24 @@ def test_fetch_model_refuses_other_llama_cpp(tmp_path: Path, monkeypatch) -> Non
     assert not pin.source.path(tmp_path).with_name("m-q4.gguf").exists()
 
 
+def test_fetch_model_accepts_longer_commit_abbreviation(tmp_path: Path, monkeypatch) -> None:
+    _quant_pin(tmp_path, monkeypatch)
+    path = fetch_model("test", tmp_path, _fake_quantize(tmp_path, commit="6e782a1e6"))
+    assert path.read_bytes() == QUANTIZED
+
+
+def test_fetch_model_refuses_commit_with_same_prefix(tmp_path: Path, monkeypatch) -> None:
+    _quant_pin(tmp_path, monkeypatch)
+    with pytest.raises(ModelError, match="6e782a1"):
+        fetch_model("test", tmp_path, _fake_quantize(tmp_path, commit="6e782a2e6"))
+
+
+def test_fetch_model_refuses_commit_shorter_than_pin(tmp_path: Path, monkeypatch) -> None:
+    _quant_pin(tmp_path, monkeypatch)
+    with pytest.raises(ModelError, match="6e782a1"):
+        fetch_model("test", tmp_path, _fake_quantize(tmp_path, commit="6e782"))
+
+
 def test_fetch_model_refuses_different_quantization(tmp_path: Path, monkeypatch) -> None:
     pin = _quant_pin(tmp_path, monkeypatch)
     with pytest.raises(ModelError, match="sha256"):
