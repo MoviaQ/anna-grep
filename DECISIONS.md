@@ -454,3 +454,22 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
   - metadane pliku podają 2,6 mld parametrów (D-040), a plik ma 1,5 MB zapasu do limitu D-019. Douczone wagi po kwantyzacji muszą zmieścić się w tym samym limicie;
   - TRL nie wymienia MiniCPM5 wśród przetestowanych modeli (`docs/research/2026-12-10-post-trening-hf/raport.md`). Zanim zaplanujemy trening, sprawdzamy, czy szablon czatu i narzędzia działają w TRL.
 - **Następny krok:** badanie D-042 na MiniCPM5-2B i MiniCPM5-1B.
+
+## D-044: Kwantyzacja i przebiegi na Macu
+
+- **Data:** 2026-12-14
+- **Status:** Przyjęte (właściciel, 2026-12-14)
+- **Uzupełnia:** D-037, D-040
+- **Ustalenie:** `llama-quantize` z llama.cpp 6e782a1 zbudowany na M2 Pro z domyślnymi flagami daje inny plik MiniCPM5-2B `Q4_K_S` (sha256 `b8d9d36f…4298`) niż przypięty z Linuksa x86 (`bf4493ab…41ad`). Przyczyną jest łączenie mnożenia z dodawaniem (FMA) przez kompilator, które zmienia zaokrąglenia. Ten sam kod zbudowany z `-ffp-contract=off` daje na Macu plik identyczny z przypiętym (sha256 `bf4493ab…41ad`).
+- **Zasada 1:** `llama-quantize` do przypiętych kwantyzacji budujemy z wyłączonym FMA:
+
+  ```bash
+  cmake -B build-nofma -DGGML_METAL=OFF -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS=-ffp-contract=off -DCMAKE_CXX_FLAGS=-ffp-contract=off
+  cmake --build build-nofma --target llama-quantize
+  ```
+
+  `llama-server` budujemy normalnie (z Metal); flaga dotyczy tylko tworzenia pliku wag, a `fetch_model` i tak sprawdza jego sha256.
+- **Zasada 2:** wyniki z Maca (Metal) i z Linuksa (CPU) przy tych samych wagach i `temperature 0` nie są identyczne, bo obliczenia na GPU zaokrąglają inaczej. Na pierwszych 10 zadaniach dev-select odpowiedzi zgadzały się w 7 z 10. Liczby porównujemy więc tylko w obrębie jednej platformy, a `.meta.json` (pole `host`) mówi, z której pochodzą.
+- **Pomiar czasu (M2 Pro, Metal, 10 zadań dev-select):** mediana 6,3 s na zadanie, maks. 25,6 s; te same zadania na Linuksie x86 z 4 wątkami CPU: 56,3 s i 294,8 s. `llama-bench`: prefill 908 tok/s przy 3200 tokenach, dekodowanie 96 tok/s. To zamyka ryzyko czasu z D-043 dla M2 Pro, ale tylko na próbie 10 zadań.
+- **Nie sprawdzone:** czy rozbieżność 3 z 10 odpowiedzi zmienia F1; czy wynik kwantyzacji jest ten sam na Linuksie z `-ffp-contract=off`.
