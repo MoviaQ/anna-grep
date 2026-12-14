@@ -117,3 +117,13 @@ def test_partial_traces_are_refused(tmp_path: Path) -> None:
     del records[0]["trace"]
     with pytest.raises(ScoringError, match="przebieg"):
         report(_write(tmp_path / "p.jsonl", records), GOLD)
+
+
+def test_report_refuses_skipped_tasks(tmp_path: Path) -> None:
+    # Pominięcie (D-042, wariant `repo`) nie jest wynikiem: zwykły raport go nie punktuje.
+    t = load_gold(GOLD, "dev-tune")[0]
+    with pytest.raises(ScoringError, match="nieznany status"):
+        report(
+            _write(tmp_path / "s.jsonl", [{"instance_id": t.instance_id, "status": "skipped"}]),
+            GOLD,
+        )

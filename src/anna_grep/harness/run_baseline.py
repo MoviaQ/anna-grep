@@ -40,9 +40,9 @@ from anna_grep.agent.llama import (
     llama_server,
     server_version,
 )
-from anna_grep.agent.loop import D020, episode_record, run_episode
+from anna_grep.agent.loop import D020, Policy, episode_record, run_episode
 from anna_grep.agent.oracle import OraclePolicy
-from anna_grep.agent.prompts import PATH_EXAMPLE_MODES, path_example
+from anna_grep.agent.prompts import PATH_EXAMPLE_MODES, PathExampleError, path_example
 from anna_grep.answer import validate_answer
 from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
 from anna_grep.harness.checkout import checkout
@@ -165,6 +165,31 @@ def _git_commit() -> str:
     return proc.stdout.strip() + ("-dirty" if dirty else "")
 
 
+def agent_record(
+    policy: Policy, tools: RepoTools, statement: str, example_mode: str
+) -> dict[str, Any]:
+    """Rekord agenta z przykładem ścieżki użytym w prompcie (D-042).
+
+    Wariant `repo` bez pliku `.py` w katalogu głównym nie uruchamia modelu: zadanie dostaje
+    status `skipped` z powodem. Raport D-042 porównuje wtedy wszystkie warianty na zadaniach
+    wspólnych; zwykły `score` takiego pliku nie punktuje (decyzja właściciela, 2026-12-14).
+    """
+    try:
+        example = path_example(example_mode, tools)
+    except PathExampleError as exc:
+        if example_mode != "repo":
+            raise
+        return {
+            "status": "skipped",
+            "reason": f"D-042: {exc}",
+            "locations": [],
+            "rejected": [],
+            "path_example": None,
+        }
+    record = episode_record(run_episode(policy, tools, statement, D020, example))
+    return {**record, "path_example": example}
+
+
 def results_name(
     system: str, model: str | None, split: str, max_tasks: int | None, example_mode: str
 ) -> str:
@@ -260,11 +285,7 @@ def main(argv: list[str] | None = None) -> int:
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
                 tools = RepoTools(tree, AGENT_LIMITS)
-                # Wariant `repo` bez pliku .py w katalogu głównym przerywa przebieg (wyjątek):
-                # awaria zadania liczyłaby się jako F1 0 i zaniżała wariant.
-                example = path_example(args.path_example, tools)
-                record = episode_record(run_episode(policy, tools, statement, D020, example))
-                return {**record, "path_example": example}
+                return agent_record(policy, tools, statement, args.path_example)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)
     meta_path = out.with_name(out.name.replace(".predictions.jsonl", ".meta.json"))

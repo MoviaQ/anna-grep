@@ -12,6 +12,10 @@ wariant bez przykładu daje poziom bazowy. Przykład z repozytorium bywa poprawn
 dlatego kopie należące do wzorca są podane osobno. Na koniec różnica F1 plików parami
 (wariant minus `none` tego samego modelu, te same zadania), z przedziałem z bootstrapu po
 repozytoriach. Każde zadanie jest sprawdzane na drzewie w jego `base_commit`.
+
+Zadanie pominięte w którymkolwiek przebiegu (status `skipped`: wariant `repo` bez pliku `.py`
+w katalogu głównym) wypada ze wszystkich przebiegów, więc porównanie idzie na tych samych
+zadaniach; raport wymienia pominięte.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from typing import Any
 from anna_grep.agent.prompts import FIXED_PATH_EXAMPLE, path_example
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.run_baseline import AGENT_LIMITS
-from anna_grep.harness.score import load_predictions
+from anna_grep.harness.score import predictions_from_records
 from anna_grep.harness.scoring import (
     GoldTask,
     ScoringError,
@@ -117,6 +121,15 @@ def paired_diff(
     return Diff(fmean(v for vs in by_repo.values() for v in vs), low, high)
 
 
+def common_task_ids(runs: list[list[dict[str, Any]]]) -> tuple[set[str], set[str]]:
+    """(zadania wspólne, zadania pominięte w którymkolwiek przebiegu)."""
+    all_ids = [{r["instance_id"] for r in records} for records in runs]
+    if any(ids != all_ids[0] for ids in all_ids):
+        raise ScoringError("przebiegi obejmują różne zadania")
+    skipped = {r["instance_id"] for records in runs for r in records if r["status"] == "skipped"}
+    return all_ids[0] - skipped, skipped
+
+
 @dataclass
 class Run:
     path: Path
@@ -126,15 +139,15 @@ class Run:
     scores: dict[str, dict[int | None, TaskScore]]
 
 
-def _load_run(path: Path, tasks: list[GoldTask]) -> Run:
+def _read_run(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     meta_path = path.with_name(path.name.replace(".predictions.jsonl", ".meta.json"))
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     if "path_example" not in meta:
         raise ScoringError(f"{meta_path.name}: brak pola path_example (przebieg sprzed D-042)")
     if meta["max_tasks"] is not None:
         raise ScoringError(f"{path.name}: przebieg niepełny (max_tasks={meta['max_tasks']})")
-    preds, records = load_predictions(path)
-    return Run(path, meta["system"], meta["path_example"], records, score_run(preds, tasks))
+    records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    return meta, records
 
 
 def _f(x: float) -> str:
@@ -144,8 +157,18 @@ def _f(x: float) -> str:
 def report(paths: list[Path], gold_path: Path, work_dir: Path) -> str:
     gold_rows = [json.loads(line) for line in gold_path.read_text(encoding="utf-8").splitlines()]
     base_commits = {r["instance_id"]: r["base_commit"] for r in gold_rows}
-    tasks = load_gold(gold_path, "dev-tune")
-    runs = [_load_run(p, tasks) for p in paths]
+    loaded = [_read_run(p) for p in paths]
+    keep, skipped = common_task_ids([records for _, records in loaded])
+    tasks = [t for t in load_gold(gold_path, "dev-tune") if t.instance_id in keep]
+    if len(tasks) != len(keep):
+        raise ScoringError("przebiegi zawierają zadania spoza dev-tune")
+    runs = []
+    for path, (meta, records) in zip(paths, loaded, strict=True):
+        records = [r for r in records if r["instance_id"] in keep]
+        preds = predictions_from_records(records)
+        runs.append(
+            Run(path, meta["system"], meta["path_example"], records, score_run(preds, tasks))
+        )
     keys = [(r.model, r.variant) for r in runs]
     if len(set(keys)) != len(keys):
         raise ScoringError(f"powtórzony przebieg (model, wariant): {keys}")
@@ -168,8 +191,10 @@ def report(paths: list[Path], gold_path: Path, work_dir: Path) -> str:
     lines = [
         "# D-042: przykład ścieżki w prompcie",
         "",
-        f"Podział `dev-tune`, {len(tasks)} zadań. F1 plików bez progu linii, "
-        "[95% CI, bootstrap po repozytoriach].",
+        f"Podział `dev-tune`, {len(tasks)} zadań wspólnych dla wszystkich przebiegów. "
+        "F1 plików bez progu linii, [95% CI, bootstrap po repozytoriach].",
+        f"Pominięte (wariant `repo` bez pliku `.py` w katalogu głównym): "
+        f"{', '.join(sorted(skipped)) or 'brak'}.",
         "Ścieżki: spoza repozytorium / wszystkie. Kopie: łącznie (w tym należące do wzorca).",
         "",
         "| model | wariant | F1 plików | awarie | `finish`: spoza repo | `read`/`grep`: spoza "

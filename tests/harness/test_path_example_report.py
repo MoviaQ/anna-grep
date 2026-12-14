@@ -96,3 +96,13 @@ def test_paired_diff_refuses_different_task_sets() -> None:
     run = score_run({t.instance_id: [] for t in tasks}, tasks)
     with pytest.raises(ScoringError):
         paired_diff(run, {"a1": run["a1"]}, tasks)
+
+
+def test_common_tasks_drop_skipped_ones_from_every_run() -> None:
+    from anna_grep.harness.path_example_report import common_task_ids
+
+    a = [{"instance_id": "t1", "status": "ok"}, {"instance_id": "t2", "status": "failed"}]
+    c = [{"instance_id": "t1", "status": "ok"}, {"instance_id": "t2", "status": "skipped"}]
+    assert common_task_ids([a, c]) == ({"t1"}, {"t2"})
+    with pytest.raises(ScoringError, match="różne zadania"):
+        common_task_ids([a, [{"instance_id": "t1", "status": "ok"}]])

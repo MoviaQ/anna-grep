@@ -37,6 +37,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def load_predictions(path: Path) -> tuple[dict[str, Prediction], list[dict]]:
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return predictions_from_records(records), records
+
+
+def predictions_from_records(records: list[dict]) -> dict[str, Prediction]:
     preds: dict[str, Prediction] = {}
     for r in records:
         if r["instance_id"] in preds:
@@ -47,7 +51,7 @@ def load_predictions(path: Path) -> tuple[dict[str, Prediction], list[dict]]:
             preds[r["instance_id"]] = [Location(p, s, e) for p, s, e in r["locations"]]
         else:
             raise ScoringError(f"{r['instance_id']}: nieznany status {r['status']!r}")
-    return preds, records
+    return preds
 
 
 def _dist(values: list[int]) -> str:
