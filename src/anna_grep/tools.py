@@ -184,6 +184,19 @@ class RepoTools:
 
         Dowiązania wychodzące poza repozytorium albo zepsute są pomijane i liczone jawnie.
         """
+        entries, total, skipped = self._top_level()
+        lines = list(entries)
+        if total > len(entries):
+            lines.append(f"[ucięto: pominięto {total - len(entries)} wpisów]")
+        if skipped:
+            lines.append(f"[pominięto {skipped} dowiązań poza repozytorium lub zepsutych]")
+        return "\n".join(lines)
+
+    def top_level_entries(self) -> list[str]:
+        """Te same wpisy, które `top_level` pokazuje modelowi, bez komunikatów o pominięciach."""
+        return self._top_level()[0]
+
+    def _top_level(self) -> tuple[list[str], int, int]:
         entries: list[str] = []
         skipped = 0
         for entry in sorted(self.root.iterdir(), key=lambda p: p.name):
@@ -198,13 +211,7 @@ class RepoTools:
                 skipped += 1
                 continue
             entries.append(entry.name + ("/" if real.is_dir() else ""))
-        shown = entries[: self.limits.max_glob_results]
-        lines = list(shown)
-        if len(entries) > len(shown):
-            lines.append(f"[ucięto: pominięto {len(entries) - len(shown)} wpisów]")
-        if skipped:
-            lines.append(f"[pominięto {skipped} dowiązań poza repozytorium lub zepsutych]")
-        return "\n".join(lines)
+        return entries[: self.limits.max_glob_results], len(entries), skipped
 
     # --- grep ----------------------------------------------------------------------------
 

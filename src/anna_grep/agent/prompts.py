@@ -7,28 +7,65 @@ informacja dla modelu, a nie zabezpieczenie: zabezpieczeniem jest `RepoTools` (D
 
 Tekst promptu jest stały i nie zależy od zadania; zmienna część (opis zgłoszenia) idzie
 w pierwszej wiadomości użytkownika. Dzięki temu prefiks jest wspólny dla wszystkich zadań.
+Wyjątek to badanie D-042: wariant `repo` wstawia do promptu i opisów `path` przykład
+z danego repozytorium, więc prefiks jest wspólny tylko dla zadań z tym samym przykładem.
 """
 
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from anna_grep.agent.loop import Budget
+    from anna_grep.tools import RepoTools
 
-SYSTEM_PROMPT = """\
+_SYSTEM_PROMPT = """\
 You are a code localization agent. Given an issue report and a repository checked out at the \
 commit where the issue exists, find the files and line ranges a developer must read to fix it. \
 You do not write the fix.
 
 Tools are read-only, idempotent and have no side effects. Paths are relative to the repository \
-root; the root itself is `.`. Use several tool calls in one turn when they are independent.
+root{example}; the root itself is `.`. Use several tool calls in one turn when they are \
+independent.
 
-When done, call `finish` with `locations`: a list of at most 10 {"path", "start_line", \
-"end_line"} objects (1-based, inclusive), most important first. Prefer precise ranges (the \
+When done, call `finish` with `locations`: a list of at most 10 {{"path", "start_line", \
+"end_line"}} objects (1-based, inclusive), most important first. Prefer precise ranges (the \
 function or statement to change) over whole files. Only report ranges you have seen in tool \
 results. Do not include tests or documentation.\
 """
+
+# D-042: przykład ścieżki usunięty w D-041 i sprawdzany w trzech wariantach.
+PATH_EXAMPLE_MODES = ("none", "fixed", "repo")
+FIXED_PATH_EXAMPLE = "src/app.py"
+
+
+class PathExampleError(Exception):
+    pass
+
+
+def path_example(mode: str, tools: RepoTools) -> str | None:
+    """Przykład ścieżki dla wariantu D-042: brak, stały albo pierwszy plik `.py` z listy
+    katalogu głównego, którą widzi model. Bez takiego pliku wariant `repo` odmawia, zamiast
+    po cichu przejść na wariant bez przykładu.
+    """
+    if mode == "none":
+        return None
+    if mode == "fixed":
+        return FIXED_PATH_EXAMPLE
+    if mode == "repo":
+        for entry in tools.top_level_entries():
+            if entry.endswith(".py"):  # katalogi mają `/` na końcu
+                return entry
+        raise PathExampleError(f"brak pliku .py w katalogu głównym {tools.root}")
+    raise PathExampleError(f"nieznany wariant przykładu ścieżki: {mode!r}")
+
+
+def system_prompt(example: str | None) -> str:
+    return _SYSTEM_PROMPT.format(example=f", e.g. `{example}`" if example else "")
+
+
+SYSTEM_PROMPT = system_prompt(None)
 
 
 def user_prompt(problem_statement: str, budget: Budget, top_level: str) -> str:
@@ -69,7 +106,31 @@ def _function(name: str, description: str, properties: dict[str, Any], required:
 
 MAX_LOCATIONS = 10
 
-TOOL_SPECS: list[dict[str, Any]] = [
+
+def _path_descriptions(example: str | None) -> tuple[str, str]:
+    """Opisy `path` dla `grep` i `read`; z przykładem w brzmieniu sprzed D-041."""
+    if example is None:
+        return (
+            "File or directory, relative to the repository root; `.` is the root. Default: `.`.",
+            "File, relative to the repository root.",
+        )
+    return (
+        f"File or directory, relative, e.g. `{example}`; use `.` for the root. Default: `.`.",
+        f"File, relative, e.g. `{example}`.",
+    )
+
+
+def tool_specs(example: str | None) -> list[dict[str, Any]]:
+    """Schematy narzędzi; nowa kopia przy każdym wywołaniu."""
+    grep_path, read_path = _path_descriptions(example)
+    specs = copy.deepcopy(_TOOL_SPECS)
+    by_name = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in specs}
+    by_name["grep"]["path"]["description"] = grep_path
+    by_name["read"]["path"]["description"] = read_path
+    return specs
+
+
+_TOOL_SPECS: list[dict[str, Any]] = [
     _function(
         "grep",
         "Search file contents with a regular expression (ripgrep syntax). Returns "
@@ -78,8 +139,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "pattern": {"type": "string", "description": "Regular expression."},
             "path": {
                 "type": "string",
-                "description": "File or directory, relative to the repository root; `.` is the "
-                "root. Default: `.`.",
+                "description": "",  # tool_specs()
             },
             "ignore_case": {"type": "boolean"},
             "glob": {"type": "string", "description": "File name filter, e.g. *.py"},
@@ -97,7 +157,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read",
         "Read lines of a file, prefixed with line numbers. Read-only, idempotent, no side effects.",
         {
-            "path": {"type": "string", "description": "File, relative to the repository root."},
+            "path": {"type": "string", "description": ""},  # tool_specs()
             "start_line": {"type": "integer", "minimum": 1},
             "end_line": {"type": "integer", "minimum": 1},
         },
@@ -127,3 +187,5 @@ TOOL_SPECS: list[dict[str, Any]] = [
         ["locations"],
     ),
 ]
+
+TOOL_SPECS = tool_specs(None)
