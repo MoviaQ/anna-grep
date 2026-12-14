@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from anna_grep.agent.loop import Budget
 
 
+MAX_LOCATIONS = 10
+
+
 def system_prompt(example: str | None) -> str:
     """Prompt systemowy; `example` to przykład ścieżki (badanie D-042), domyślnie bez (D-041)."""
     example_text = f", e.g. `{example}`" if example else ""
@@ -70,9 +73,6 @@ def _function(name: str, description: str, properties: dict[str, Any], required:
             },
         },
     }
-
-
-MAX_LOCATIONS = 10
 
 
 def _path_descriptions(example: str | None) -> tuple[str, str]:

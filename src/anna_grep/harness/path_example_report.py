@@ -11,7 +11,8 @@ i pierwszego pliku `.py` z katalogu głównego. Kopie liczymy we wszystkich wari
 wariant bez przykładu daje poziom bazowy. Przykład z repozytorium bywa poprawną odpowiedzią,
 dlatego kopie należące do wzorca są podane osobno. Na koniec różnica F1 plików parami
 (wariant minus `none` tego samego modelu, te same zadania), z przedziałem z bootstrapu po
-repozytoriach. Każde zadanie jest sprawdzane na drzewie w jego `base_commit`.
+repozytoriach. Każde zadanie jest sprawdzane na drzewie w jego `base_commit`. Bez przebiegu
+`repo` przykładu z repozytorium nie liczymy (kolumna „—”), więc drzewo nie musi mieć pliku `.py`.
 
 Zadanie pominięte w którymkolwiek przebiegu (status `skipped`: wariant `repo` bez pliku `.py`
 w katalogu głównym) wypada ze wszystkich przebiegów, więc porównanie idzie na tych samych
@@ -31,7 +32,12 @@ from statistics import fmean
 from typing import Any, NamedTuple
 
 from anna_grep.harness.checkout import checkout
-from anna_grep.harness.path_example import FIXED_PATH_EXAMPLE, repo_path_example
+from anna_grep.harness.path_example import (
+    FIXED_PATH_EXAMPLE,
+    PATH_EXAMPLE_MODES,
+    PathExampleUnavailable,
+    repo_path_example,
+)
 from anna_grep.harness.run_baseline import AGENT_LIMITS
 from anna_grep.harness.score import predictions_from_records
 from anna_grep.harness.scoring import (
@@ -85,14 +91,16 @@ def _exists(tree: Path, path: str) -> bool:
 
 
 def count_paths(
-    record: dict[str, Any], tree: Path, gold_paths: frozenset[str], repo_example: str
+    record: dict[str, Any], tree: Path, gold_paths: frozenset[str], repo_example: str | None
 ) -> Counter[str]:
+    """`repo_example=None`: żaden przebieg nie ma wariantu `repo`, kopii z repo nie liczymy."""
+    examples = {"fixed": FIXED_PATH_EXAMPLE, "repo": repo_example}
     counts: Counter[str] = Counter()
     for source, path in mentions(record):
         counts[f"{source}_total"] += 1
         counts[f"{source}_missing"] += not _exists(tree, path)
-        for label, example in (("fixed", FIXED_PATH_EXAMPLE), ("repo", repo_example)):
-            if path == example:
+        for label, example in examples.items():
+            if example is not None and path == example:
                 counts[f"{source}_copy_{label}"] += 1
                 counts[f"{source}_copy_{label}_gold"] += path in gold_paths
     return counts
@@ -143,8 +151,11 @@ class Run:
 def _read_run(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     meta_path = path.with_name(path.name.replace(".predictions.jsonl", ".meta.json"))
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    # W meta `path_example` to tryb (`none`/`fixed`/`repo`), w rekordzie sam przykład albo null.
     if "path_example" not in meta:
         raise ScoringError(f"{meta_path.name}: brak pola path_example (przebieg sprzed D-042)")
+    if meta["path_example"] not in PATH_EXAMPLE_MODES:
+        raise ScoringError(f"{meta_path.name}: nieznany wariant {meta['path_example']!r}")
     if meta["max_tasks"] is not None:
         raise ScoringError(f"{path.name}: przebieg niepełny (max_tasks={meta['max_tasks']})")
     records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
@@ -165,6 +176,13 @@ def _copies(c: Counter[str], label: str) -> str:
 TreeOf = Callable[[GoldTask], Path]
 
 
+def _repo_example(task: GoldTask, tree: Path) -> str:
+    try:
+        return repo_path_example(RepoTools(tree, AGENT_LIMITS))
+    except PathExampleUnavailable as exc:
+        raise ScoringError(f"{task.instance_id}: {exc}") from exc
+
+
 def report(paths: list[Path], gold_path: Path, tree_of: TreeOf) -> str:
     """`tree_of` daje drzewo repozytorium zadania w jego `base_commit` (w CLI: `checkout`)."""
     loaded = [_read_run(p) for p in paths]
@@ -183,9 +201,10 @@ def report(paths: list[Path], gold_path: Path, tree_of: TreeOf) -> str:
     if len(set(keys)) != len(keys):
         raise ScoringError(f"powtórzony przebieg (model, wariant): {keys}")
 
+    with_repo = any(r.variant == "repo" for r in runs)
     for task in tasks:
         tree = tree_of(task)
-        repo_example = repo_path_example(RepoTools(tree, AGENT_LIMITS))
+        repo_example = _repo_example(task, tree) if with_repo else None
         for run in runs:
             record = next(x for x in run.records if x["instance_id"] == task.instance_id)
             recorded = record.get("path_example")
@@ -219,7 +238,7 @@ def report(paths: list[Path], gold_path: Path, tree_of: TreeOf) -> str:
             f"| {run.model} | {run.variant} | {_f(s.mean)} [{_f(s.ci_low)}, {_f(s.ci_high)}] "
             f"| {failed} | {c['finish_missing']} / {c['finish_total']} "
             f"| {c['tool_missing']} / {c['tool_total']} "
-            f"| {_copies(c, 'fixed')} | {_copies(c, 'repo')} |"
+            f"| {_copies(c, 'fixed')} | {_copies(c, 'repo') if with_repo else '—'} |"
         )
 
     lines += ["", "## Różnica F1 plików parami (wariant − `none`)", ""]

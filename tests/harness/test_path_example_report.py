@@ -193,3 +193,42 @@ def test_report_refuses_runs_without_d042_meta_or_with_wrong_example(
     wrong = _write_run(tmp_path, "fixed", _run_records(tasks, "setup.py", "setup.py"))
     with pytest.raises(ScoringError, match="oczekiwano 'src/app.py'"):
         report([wrong], GOLD, lambda task: tree)
+
+
+def test_report_without_repo_variant_needs_no_root_py(tmp_path: Path) -> None:
+    # Powtórka A/B po D-042: bez przebiegu `repo` drzewo bez pliku `.py` w katalogu głównym
+    # (jak sphinx-doc__sphinx-10614) nie jest błędem, a kolumna kopii z repo jest pusta.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "README.rst").write_text("x\n")
+    tasks = load_gold(GOLD, "dev-tune")
+    none = _write_run(tmp_path, "none", _run_records(tasks, None, "README.rst"))
+    fixed = _write_run(tmp_path, "fixed", _run_records(tasks, "src/app.py", "src/app.py"))
+    text = report([none, fixed], GOLD, lambda task: bare)
+    assert "50 zadań wspólnych" in text
+    rows = [line for line in text.splitlines() if line.startswith("| agent-m |")]
+    assert [r.split(" | ")[6:8] for r in rows[:2]] == [
+        ["0 (0), 0 (0)", "— |"],
+        ["50 (0), 0 (0)", "— |"],
+    ]
+
+
+def test_report_names_the_task_when_repo_variant_has_no_root_py(tmp_path: Path) -> None:
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    tasks = load_gold(GOLD, "dev-tune")
+    repo = _write_run(tmp_path, "repo", _run_records(tasks, "setup.py", "setup.py"))
+    with pytest.raises(ScoringError, match=f"{tasks[0].instance_id}: brak pliku .py"):
+        report([repo], GOLD, lambda task: bare)
+
+
+def test_report_refuses_unknown_variant(tmp_path: Path, tree: Path) -> None:
+    tasks = load_gold(GOLD, "dev-tune")
+    run = _write_run(
+        tmp_path,
+        "inny",
+        _run_records(tasks, None, "setup.py"),
+        meta={"system": "agent-m", "max_tasks": None, "path_example": "inny"},
+    )
+    with pytest.raises(ScoringError, match="nieznany wariant 'inny'"):
+        report([run], GOLD, lambda task: tree)

@@ -279,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
             policy=D033_POLICY,
             budget=asdict(D020),
             tool_limits=asdict(AGENT_LIMITS),
+            # Tryb (`none`/`fixed`/`repo`); sam przykład jest w każdym rekordzie.
             path_example=args.path_example,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
