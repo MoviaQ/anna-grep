@@ -21,9 +21,9 @@ from typing import Any, Protocol
 
 from anna_grep.agent.prompts import (
     MAX_LOCATIONS,
-    SYSTEM_PROMPT,
-    TOOL_SPECS,
     budget_note,
+    system_prompt,
+    tool_specs,
     user_prompt,
 )
 from anna_grep.answer import Location, validate_answer
@@ -241,10 +241,16 @@ def _finish_answer(raw: str) -> list[Any]:
 
 
 def run_episode(
-    policy: Policy, tools: RepoTools, problem_statement: str, budget: Budget
+    policy: Policy,
+    tools: RepoTools,
+    problem_statement: str,
+    budget: Budget,
+    path_example: str | None = None,
 ) -> Episode:
+    """`path_example`: przykład ścieżki w prompcie (badanie D-042); domyślnie bez (D-041)."""
+    specs = tool_specs(path_example)
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt(path_example)},
         {"role": "user", "content": user_prompt(problem_statement, budget, tools.top_level())},
     ]
     turns: list[TurnLog] = []
@@ -272,7 +278,7 @@ def run_episode(
         answer_phase = tool_turns_used >= budget.max_tool_turns
         started = time.perf_counter()
         try:
-            reply = policy(messages, TOOL_SPECS, FINISH_CHOICE if answer_phase else "auto")
+            reply = policy(messages, specs, FINISH_CHOICE if answer_phase else "auto")
         except MalformedReply as exc:
             log = TurnLog(
                 len(turns) + 1,

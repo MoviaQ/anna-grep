@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import fmean
@@ -236,7 +236,7 @@ Prediction = list[Location] | Failed
 
 
 def score_run(
-    predictions: dict[str, Prediction],
+    predictions: Mapping[str, Prediction],
     tasks: Sequence[GoldTask],
     thresholds: Iterable[int] = LINE_THRESHOLDS,
 ) -> dict[str, dict[int | None, TaskScore]]:
@@ -286,7 +286,7 @@ def cluster_bootstrap_ci(
 
 
 def summarize(
-    scores: dict[str, TaskScore],
+    scores: Mapping[str, TaskScore],
     tasks: Sequence[GoldTask],
     metric: Callable[[TaskScore], float | None],
 ) -> Summary:

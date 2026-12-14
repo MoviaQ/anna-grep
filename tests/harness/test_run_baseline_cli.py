@@ -1,0 +1,97 @@
+"""Flaga `--path-example` (D-042): nazwa pliku wyników i odmowy."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from anna_grep.agent.loop import AssistantTurn, ToolCall, ToolChoice
+from anna_grep.harness.path_example import UnknownPathExampleMode
+from anna_grep.harness.run_baseline import AGENT_LIMITS, agent_record, main, results_name
+from anna_grep.tools import RepoTools
+
+
+def test_agent_results_name_contains_the_variant() -> None:
+    names = {
+        mode: results_name("agent", "minicpm5-2b-q4_k_s", "dev-tune", None, mode)
+        for mode in ("none", "fixed", "repo")
+    }
+    assert names == {
+        "none": "agent-minicpm5-2b-q4_k_s-dev-tune-path-none",
+        "fixed": "agent-minicpm5-2b-q4_k_s-dev-tune-path-fixed",
+        "repo": "agent-minicpm5-2b-q4_k_s-dev-tune-path-repo",
+    }
+    assert (
+        results_name("agent", "minicpm5-1b-q4_k_m", "dev-tune", 2, "repo")
+        == "agent-minicpm5-1b-q4_k_m-dev-tune-path-repo-first2"
+    )
+
+
+def test_non_agent_results_name_is_unchanged() -> None:
+    assert results_name("rg", None, "dev-tune", None, "none") == "rg-dev-tune"
+    assert (
+        results_name("oracle-agent", None, "dev-tune", 3, "none") == "oracle-agent-dev-tune-first3"
+    )
+
+
+@pytest.mark.parametrize("system", ["rg", "oracle-agent"])
+def test_path_example_only_for_agent(system: str, capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", system, "--split", "dev-tune", "--path-example", "fixed"])
+    assert "--path-example" in capsys.readouterr().err
+
+
+def test_unknown_path_example_is_refused(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--system",
+                "agent",
+                "--model",
+                "minicpm5-1b-q4_k_m",
+                "--split",
+                "dev-tune",
+                "--path-example",
+                "inny",
+            ]
+        )
+    assert "invalid choice" in capsys.readouterr().err
+
+
+# --- D-042, wariant `repo` bez pliku .py w katalogu głównym (decyzja właściciela) ---------
+
+
+def _finish_policy(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: ToolChoice
+) -> AssistantTurn:
+    args = '{"locations": [{"path": "a.py", "start_line": 1, "end_line": 1}]}'
+    return AssistantTurn(content=None, tool_calls=[ToolCall("c1", "finish", args)])
+
+
+def _never_called(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: ToolChoice
+) -> AssistantTurn:
+    raise AssertionError("model nie powinien dostać zadania")
+
+
+def _tools(tmp_path: Path, files: list[str]) -> RepoTools:
+    for f in files:
+        (tmp_path / f).write_text("x = 1\n")
+    return RepoTools(tmp_path, AGENT_LIMITS)
+
+
+def test_agent_record_stores_the_example(tmp_path: Path) -> None:
+    record = agent_record(_finish_policy, _tools(tmp_path, ["a.py"]), "bug", "repo")
+    assert record["status"] == "ok" and record["path_example"] == "a.py"
+    assert agent_record(_finish_policy, _tools(tmp_path, []), "bug", "none")["path_example"] is None
+
+
+def test_repo_variant_without_root_py_is_skipped_not_run(tmp_path: Path) -> None:
+    record = agent_record(_never_called, _tools(tmp_path, ["README.rst"]), "bug", "repo")
+    assert record["status"] == "skipped"
+    assert "brak pliku .py" in record["reason"] and record["path_example"] is None
+
+
+def test_agent_record_refuses_unknown_mode(tmp_path: Path) -> None:
+    with pytest.raises(UnknownPathExampleMode):
+        agent_record(_never_called, _tools(tmp_path, ["a.py"]), "bug", "inny")

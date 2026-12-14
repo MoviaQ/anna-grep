@@ -6,9 +6,12 @@ Użycie:
     uv run python -m anna_grep.harness.run_baseline --system agent --model qwen3-1.7b-q4_k_m \\
         --split dev-tune --llama-server /ścieżka/do/llama-server
 
-Wynik: `eval/results/<system>-<split>.predictions.jsonl` (plus `.meta.json` z wersjami
-i ustawieniami, a dla modelu `.server.log`), jeden rekord na zadanie:
-status (`ok`/`failed`), zwalidowane pozycje, odrzucone pozycje z powodem, czas i dane
+Badanie D-042: `--path-example none|fixed|repo` wybiera wariant przykładu ścieżki
+w prompcie agenta (domyślnie `none`, jak po D-041).
+
+Wynik: `eval/results/<system>-<split>.predictions.jsonl` (agent: `...-path-<wariant>`),
+plus `.meta.json` z wersjami i ustawieniami, a dla modelu `.server.log`; jeden rekord na zadanie:
+status (`ok`/`failed`/`skipped`), zwalidowane pozycje, odrzucone pozycje z powodem, czas i dane
 diagnostyczne systemu. Punktuje `anna_grep.harness.score`.
 """
 
@@ -37,12 +40,17 @@ from anna_grep.agent.llama import (
     llama_server,
     server_version,
 )
-from anna_grep.agent.loop import D020, episode_record, run_episode
+from anna_grep.agent.loop import D020, Policy, episode_record, run_episode
 from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.answer import validate_answer
 from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS, fetch
+from anna_grep.harness.path_example import (
+    PATH_EXAMPLE_MODES,
+    PathExampleUnavailable,
+    path_example,
+)
 from anna_grep.harness.scoring import GoldTask, load_gold
 from anna_grep.tools import Limits, RepoTools, ToolError
 
@@ -161,6 +169,43 @@ def _git_commit() -> str:
     return proc.stdout.strip() + ("-dirty" if dirty else "")
 
 
+def agent_record(
+    policy: Policy, tools: RepoTools, statement: str, example_mode: str
+) -> dict[str, Any]:
+    """Rekord agenta z przykładem ścieżki użytym w prompcie (D-042).
+
+    Wariant `repo` bez pliku `.py` w katalogu głównym nie uruchamia modelu: zadanie dostaje
+    status `skipped` z powodem (decyzja właściciela, 2026-12-14). `score` liczy je jako 0,
+    a raport D-042 porównuje wszystkie warianty na zadaniach wspólnych.
+    """
+    try:
+        example = path_example(example_mode, tools)
+    except PathExampleUnavailable as exc:
+        return {
+            "status": "skipped",
+            "reason": f"D-042: {exc}",
+            "locations": [],
+            "rejected": [],
+            "path_example": None,
+        }
+    record = episode_record(run_episode(policy, tools, statement, D020, example))
+    return {**record, "path_example": example}
+
+
+def system_name(system: str, model: str | None) -> str:
+    return system if system != "agent" else f"agent-{model}"
+
+
+def results_name(
+    system: str, model: str | None, split: str, max_tasks: int | None, example_mode: str
+) -> str:
+    """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały."""
+    name = system_name(system, model)
+    variant = f"-path-{example_mode}" if system == "agent" else ""
+    suffix = f"-first{max_tasks}" if max_tasks else ""
+    return f"{name}-{split}{variant}{suffix}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--system", required=True, choices=["rg", "oracle-agent", "agent"])
@@ -173,6 +218,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--threads", type=int, help="wątki llama-server (domyślnie: wszystkie)")
     parser.add_argument("--max-tasks", type=int, help="tylko N pierwszych zadań (test dymny)")
+    parser.add_argument(
+        "--path-example",
+        choices=PATH_EXAMPLE_MODES,
+        default="none",
+        help="przykład ścieżki w prompcie agenta (D-042): brak, `src/app.py` albo pierwszy "
+        "plik .py z katalogu głównego repozytorium",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -180,11 +232,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("podział test jest zamknięty (D-026)")
     if (args.system == "agent") != (args.model is not None):
         parser.error("--model jest wymagane dla --system agent i tylko dla niego")
+    if args.system != "agent" and args.path_example != "none":
+        parser.error("--path-example dotyczy tylko --system agent")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    name = args.system if args.system != "agent" else f"agent-{args.model}"
-    suffix = f"-first{args.max_tasks}" if args.max_tasks else ""
-    out = ROOT / "eval" / "results" / f"{name}-{args.split}{suffix}.predictions.jsonl"
+    name = system_name(args.system, args.model)
+    stem = results_name(args.system, args.model, args.split, args.max_tasks, args.path_example)
+    out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
         "system": name,
         "split": args.split,
@@ -225,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
             policy=D033_POLICY,
             budget=asdict(D020),
             tool_limits=asdict(AGENT_LIMITS),
+            # Tryb (`none`/`fixed`/`repo`); sam przykład jest w każdym rekordzie.
+            path_example=args.path_example,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
         with llama_server(args.llama_server, model, config, log_path) as base_url:
@@ -236,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
                 tools = RepoTools(tree, AGENT_LIMITS)
-                return episode_record(run_episode(policy, tools, statement, D020))
+                return agent_record(policy, tools, statement, args.path_example)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)
     meta_path = out.with_name(out.name.replace(".predictions.jsonl", ".meta.json"))

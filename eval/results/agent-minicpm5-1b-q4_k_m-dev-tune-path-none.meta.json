@@ -1,0 +1,47 @@
+{
+  "system": "agent-minicpm5-1b-q4_k_m",
+  "split": "dev-tune",
+  "max_tasks": null,
+  "anna_grep_commit": "d0fb7605bcbb0df780815075f25520d4f7c37d8b",
+  "host": {
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_count": 12
+  },
+  "model": {
+    "source": {
+      "repo": "openbmb/MiniCPM5-1B-GGUF",
+      "revision": "5385560dd3e232bcc3577fd9442c332cad2facbd",
+      "file": "MiniCPM5-1B-Q4_K_M.gguf",
+      "sha256": "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa",
+      "size": 688065920
+    },
+    "quantization": null,
+    "answer_prefill": "<function name=\"finish\">",
+    "note": "kwantyzacja autorów (OpenBMB)"
+  },
+  "llama_server_version": "version: 1.1.1-dev (build 13093, commit 6e782a1e6)\nbuilt with AppleClang 21.0.0.21000334 for Darwin arm64",
+  "server": {
+    "context": 32768,
+    "threads": 12,
+    "extra_args": []
+  },
+  "policy": {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": false
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0
+  },
+  "path_example": "none"
+}
