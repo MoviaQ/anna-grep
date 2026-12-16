@@ -102,9 +102,9 @@ def sft_messages(
             continue
         for call_index, call in enumerate(calls):
             place = f"{where}, wiadomość {index}, wywołanie {call_index}"
-            function = call.get("function") or {}
-            if "arguments" not in function:
-                raise SFTFormatError(f"{place}: brak argumentów")
+            function = call.get("function")
+            if not isinstance(function, dict) or "arguments" not in function:
+                raise SFTFormatError(f"{place}: brak funkcji albo jej argumentów")
             function["arguments"] = _sft_arguments(function["arguments"], place)
     return out
 
