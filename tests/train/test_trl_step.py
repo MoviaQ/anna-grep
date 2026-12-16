@@ -1,9 +1,5 @@
 """Środowisko treningowe: narzędzia i nagroda bez PyTorcha (testy biegną w CI)."""
 
-# pyright: reportMissingImports=false
-# Zależności grupy `train` (torch, trl, transformers, peft, datasets) nie są instalowane
-# w CI (kilka GB); lokalnie `uv sync --group train && uv run pyright` sprawdza je w pełni.
-
 from pathlib import Path
 
 import pytest
@@ -67,7 +63,7 @@ def test_prompt_zbioru_jest_promptem_z_ewaluacji(tmp_path: Path) -> None:
 def test_parser_odpowiedzi_czyta_wywolanie_minicpm5() -> None:
     """Format `<function name=…><param name=…>` z szablonu modelu, nie z Qwena."""
     pytest.importorskip("transformers")
-    from transformers import AutoTokenizer
+    from transformers import AutoTokenizer  # pyright: ignore[reportMissingImports]
 
     from anna_grep.train.trl_step import MINICPM5_RESPONSE_TEMPLATE
 
@@ -92,7 +88,7 @@ def test_parser_odpowiedzi_czyta_wywolanie_minicpm5() -> None:
 def test_wszystkie_narzedzia_maja_schemat_dla_trl() -> None:
     """TRL buduje schemat z typów; `dict` musi się dać, dataclass już nie (5.27)."""
     transformers = pytest.importorskip("transformers")
-    from transformers.utils.chat_template_utils import get_json_schema
+    from transformers.utils.chat_template_utils import get_json_schema  # pyright: ignore[reportMissingImports]
 
     for name in ("grep", "glob", "read", "finish"):
         schema = get_json_schema(getattr(MiniRepoEnv, name))

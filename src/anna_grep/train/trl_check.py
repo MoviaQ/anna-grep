@@ -21,10 +21,6 @@ Uruchomienie (pobiera tokenizer i konfigurację, nie wagi):
     uv run --group train python -m anna_grep.train.trl_check
 """
 
-# pyright: reportMissingImports=false
-# Zależności grupy `train` (torch, trl, transformers, peft, datasets) nie są instalowane
-# w CI (kilka GB); lokalnie `uv sync --group train && uv run pyright` sprawdza je w pełni.
-
 from __future__ import annotations
 
 import argparse
@@ -145,8 +141,8 @@ def evaluate_architecture(
 def load_trl() -> tuple[Any, Any, Any]:
     """Importuje `transformers` i TRL; zwraca też `GRPOTrainer` i `GRPOConfig`."""
     try:
-        import transformers
-        import trl
+        import transformers  # pyright: ignore[reportMissingImports]
+        import trl  # pyright: ignore[reportMissingImports]
     except ImportError as exc:
         raise SystemExit(
             f"brak zależności treningu ({exc.name}); uruchom `uv sync --group train`"
@@ -173,7 +169,7 @@ def probe_trl() -> tuple[Gate, dict[str, Any]]:
 
 
 def probe_template(repo: str, trust_remote_code: bool) -> tuple[list[Gate], dict[str, Any]]:
-    from transformers import AutoTokenizer
+    from transformers import AutoTokenizer  # pyright: ignore[reportMissingImports]
 
     tokenizer = AutoTokenizer.from_pretrained(repo, trust_remote_code=trust_remote_code)
     messages = [
@@ -207,8 +203,8 @@ def probe_history(repo: str, trust_remote_code: bool) -> list[Gate]:
     trzyma surowy JSON. Jeśli szablon przyjmuje tylko jeden z nich, historia treningowa
     i produkcyjna nie są tym samym promptem (ryzyko z raportu 2026-12-10, §1.1).
     """
-    from jinja2 import TemplateError
-    from transformers import AutoTokenizer
+    from jinja2 import TemplateError  # pyright: ignore[reportMissingImports]
+    from transformers import AutoTokenizer  # pyright: ignore[reportMissingImports]
 
     tokenizer = AutoTokenizer.from_pretrained(repo, trust_remote_code=trust_remote_code)
     gates: list[Gate] = []
@@ -258,8 +254,8 @@ def probe_history(repo: str, trust_remote_code: bool) -> list[Gate]:
 
 
 def probe_architecture(repo: str, trust_remote_code: bool) -> tuple[Gate, dict[str, Any]]:
-    import transformers
-    from transformers import PreTrainedModel
+    import transformers  # pyright: ignore[reportMissingImports]
+    from transformers import PreTrainedModel  # pyright: ignore[reportMissingImports]
 
     config = transformers.AutoConfig.from_pretrained(repo, trust_remote_code=trust_remote_code)
     model_type = str(getattr(config, "model_type", ""))
@@ -293,7 +289,7 @@ def probe_architecture(repo: str, trust_remote_code: bool) -> tuple[Gate, dict[s
 
 def probe_weight_size(repo: str) -> dict[str, Any]:
     """Rozmiar wag z metadanych Hub, żeby policzyć budżet D-019 bez pobierania plików."""
-    from huggingface_hub import HfApi
+    from huggingface_hub import HfApi  # pyright: ignore[reportMissingImports]
 
     info = HfApi().model_info(repo, files_metadata=True)
     siblings = info.siblings or []

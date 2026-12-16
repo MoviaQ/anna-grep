@@ -21,10 +21,6 @@ Uruchomienie (pobiera 5 GB wag, liczy kilka minut na M2 Pro):
     uv run --group train python -m anna_grep.train.trl_step --device mps
 """
 
-# pyright: reportMissingImports=false
-# Zależności grupy `train` (torch, trl, transformers, peft, datasets) nie są instalowane
-# w CI (kilka GB); lokalnie `uv sync --group train && uv run pyright` sprawdza je w pełni.
-
 from __future__ import annotations
 
 import argparse
@@ -239,7 +235,7 @@ def make_synthetic_task(root: Path) -> tuple[dict[str, Any], str]:
 
 def build_dataset(repo_path: Path, record: dict[str, Any], statement: str) -> Any:
     """Jednowierszowy zbiór TRL: prompt jak w ewaluacji (system + budżet + wpisy + zgłoszenie)."""
-    from datasets import Dataset
+    from datasets import Dataset  # pyright: ignore[reportMissingImports]
 
     tools = RepoTools(repo_path, STEP_LIMITS)
     prompt = [
@@ -265,9 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-completion-length", type=int, default=96)
     args = parser.parse_args(argv)
 
-    import torch
-    from peft import LoraConfig
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    import torch  # pyright: ignore[reportMissingImports]
+    from peft import LoraConfig  # pyright: ignore[reportMissingImports]
+    from transformers import AutoModelForCausalLM, AutoTokenizer  # pyright: ignore[reportMissingImports]
 
     from anna_grep.train.trl_check import load_trl
 
