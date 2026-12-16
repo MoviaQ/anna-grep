@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from anna_grep.agent.loop import D020, REQUIRED_ARGS
 from anna_grep.agent.prompts import tool_specs
 
 # Powody odrzucenia w kolejności sprawdzania; pierwszy pasujący wygrywa i trafia do statystyki.
@@ -38,11 +39,12 @@ REASONS = (
     "rejected_locations",
     "file_f1",
     "line_f1",
+    "tool_arguments",
     "tool_turns",
     "duplicate",
     "limit",
 )
-MAX_TOOL_TURNS = 4  # D020: cztery tury z narzędziami
+MAX_TOOL_TURNS = D020.max_tool_turns
 REQUIRED_FIELDS = (
     "instance_id",
     "sample",
@@ -105,6 +107,20 @@ def sft_messages(
                 raise SFTFormatError(f"{place}: brak argumentów")
             function["arguments"] = _sft_arguments(function["arguments"], place)
     return out
+
+
+def _has_incomplete_call(messages: Sequence[Mapping[str, Any]]) -> bool:
+    """Wywołanie narzędzia bez wymaganych pól: pętla wstawia `{}` za ucięty JSON (D-035).
+
+    Model takiego wywołania nie napisał, więc nie może być wzorem w danych SFT.
+    """
+    for message in messages:
+        for call in message.get("tool_calls") or ():
+            function = call["function"]
+            required = REQUIRED_ARGS.get(function["name"], set())
+            if not required <= set(function["arguments"]):
+                return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -173,13 +189,16 @@ def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
     if not isinstance(line_f1, (int, float)) or isinstance(line_f1, bool):
         # Brak metryki linii to zadanie bez jednostek linii; nie da się go porównać z progiem.
         return Rejection(instance_id, sample, "line_f1")
+    messages = sft_messages(record["messages"], f"{instance_id} sample={sample}")
+    if _has_incomplete_call(messages):
+        return Rejection(instance_id, sample, "tool_arguments")
     return Candidate(
         instance_id=instance_id,
         sample=sample,
         line_f1=float(line_f1),
         tool_turns=int(record["tool_turns"]),
         locations=_locations(record["locations"], f"{instance_id} sample={sample}"),
-        messages=sft_messages(record["messages"], f"{instance_id} sample={sample}"),
+        messages=messages,
     )
 
 

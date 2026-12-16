@@ -16,13 +16,18 @@ from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.harness.scoring import gold_task_from_record
 from anna_grep.train import collect as collect_module
 from anna_grep.train.collect import (
-    LeakError,
     TrainingDataError,
     TrainingTask,
     check_no_leak,
     collect,
     load_training_tasks,
     main,
+)
+from anna_grep.train.tasks import OverlapError, VerifiedIndex
+
+MODEL = "test-model"
+VERIFIED = VerifiedIndex(
+    instance_ids=frozenset({"astropy__astropy-12907"}), repos=frozenset({"astropy/astropy"})
 )
 
 REPO_FILES = {
@@ -129,6 +134,7 @@ def _run_collect(
         samples,
         temperature,
         seed_base,
+        model=MODEL,
         checkout_fn=checkout_fn,
     )
     return calls, result
@@ -180,6 +186,7 @@ def test_wznowienie_pomija_zapisane_pary(tmp_path: Path) -> None:
         samples=2,
         temperature=0.8,
         seed_base=7,
+        model=MODEL,
         checkout_fn=lambda work_dir, name, commit: repo,
     )
     assert result == {"new": 0, "skipped": 4}
@@ -224,6 +231,7 @@ def test_polityka_bez_finish_konczy_sie_awaria(tmp_path: Path) -> None:
         samples=1,
         temperature=0.0,
         seed_base=0,
+        model=MODEL,
         checkout_fn=lambda work_dir, name, commit: _repo(tmp_path),
     )
     record = _read_lines(out)[0]
@@ -250,6 +258,7 @@ def test_polityka_z_blednym_json_daje_awarie(tmp_path: Path) -> None:
         samples=1,
         temperature=0.0,
         seed_base=0,
+        model=MODEL,
         checkout_fn=lambda work_dir, name, commit: _repo(tmp_path),
     )
     record = _read_lines(out)[0]
@@ -270,6 +279,7 @@ def test_zadanie_bez_jednostek_linii_ma_line_f1_none(tmp_path: Path) -> None:
         samples=1,
         temperature=0.0,
         seed_base=0,
+        model=MODEL,
         checkout_fn=lambda work_dir, name, commit: _repo(tmp_path),
     )
     assert _read_lines(out)[0]["line_f1"] is None
@@ -287,6 +297,7 @@ def test_brak_zgloszenia_w_zbiorze_to_blad_danych(tmp_path: Path) -> None:
             1,
             0.0,
             0,
+            model=MODEL,
             checkout_fn=lambda work_dir, name, commit: _repo(tmp_path),
         )
 
@@ -296,7 +307,17 @@ def test_temperatura_zero_przy_wielu_probach_jest_odrzucana(tmp_path: Path) -> N
         raise AssertionError("walidacja musi wyprzedzić budowę polityki")
 
     with pytest.raises(ValueError, match="temperatura > 0"):
-        collect(_tasks(), _statements(_tasks()), never, tmp_path, tmp_path / "o.jsonl", 2, 0.0, 0)
+        collect(
+            _tasks(),
+            _statements(_tasks()),
+            never,
+            tmp_path,
+            tmp_path / "o.jsonl",
+            2,
+            0.0,
+            0,
+            model=MODEL,
+        )
 
 
 # --- blokada przecieku -------------------------------------------------------------------
@@ -305,8 +326,17 @@ def test_temperatura_zero_przy_wielu_probach_jest_odrzucana(tmp_path: Path) -> N
 def test_przeciek_z_verified_konczy_sie_wyjatkiem() -> None:
     record = _gold_record("astropy__astropy-12907", "pkg/mod.py", 1, 2, 1)
     task = TrainingTask(gold_task_from_record(record), "a" * 40)
-    with pytest.raises(LeakError, match="Verified"):
-        check_no_leak([task])
+    with pytest.raises(OverlapError, match="Verified"):
+        check_no_leak([task], VERIFIED)
+
+
+def test_repozytorium_z_verified_to_tez_przeciek() -> None:
+    """D-005: trening z innych repozytoriów niż ewaluacja, nie tylko z innych zadań."""
+    record = {**_gold_record("astropy__astropy-99999", "pkg/mod.py", 1, 2, 1)}
+    record["repo"] = "astropy/astropy"
+    task = TrainingTask(gold_task_from_record(record), "a" * 40)
+    with pytest.raises(OverlapError, match="repo"):
+        check_no_leak([task], VERIFIED)
 
 
 def test_przeciek_nie_rusza_modelu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -319,10 +349,61 @@ def test_przeciek_nie_rusza_modelu(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         raise AssertionError("model nie powinien być pobierany przed sprawdzeniem przecieku")
 
     monkeypatch.setattr(collect_module, "fetch_model", never_fetch)
+    monkeypatch.setattr(collect_module, "load_verified_index", lambda cache_dir: VERIFIED)
     out = tmp_path / "samples.jsonl"
-    with pytest.raises(LeakError):
+    with pytest.raises(OverlapError):
         main(["--model", "minicpm5-1b-q4_k_m", "--gold", str(gold), "--out", str(out)])
     assert not out.exists()
+
+
+# --- wznawianie i pochodzenie próbek ------------------------------------------------------
+
+
+def test_rekord_ma_model(tmp_path: Path) -> None:
+    out = tmp_path / "samples.jsonl"
+    _run_collect(_tasks(), _repo(tmp_path), out, samples=1)
+    assert {r["model"] for r in _read_lines(out)} == {MODEL}
+
+
+def test_wznowienie_innym_modelem_to_blad(tmp_path: Path) -> None:
+    tasks, repo, out = _tasks(), _repo(tmp_path), tmp_path / "samples.jsonl"
+    _run_collect(tasks, repo, out, samples=1)
+    with pytest.raises(TrainingDataError, match="model"):
+        collect(
+            tasks,
+            _statements(tasks),
+            lambda seed, temperature: None,  # type: ignore[arg-type,return-value]
+            tmp_path,
+            out,
+            2,
+            0.8,
+            7,
+            model="inny-model",
+            checkout_fn=lambda work_dir, name, commit: repo,
+        )
+
+
+def test_wznowienie_po_ucietej_ostatniej_linii(tmp_path: Path) -> None:
+    """Przerwany zapis zostawia uciętą linię; wznowienie ją odcina i liczy tę parę od nowa."""
+    tasks, repo, out = _tasks(), _repo(tmp_path), tmp_path / "samples.jsonl"
+    _run_collect(tasks, repo, out, samples=1)
+    lines = out.read_text("utf-8").splitlines(keepends=True)
+    out.write_text(lines[0] + lines[1][: len(lines[1]) // 2], "utf-8")
+    calls, result = _run_collect(tasks, repo, out, samples=1)
+    assert result == {"new": 1, "skipped": 1}
+    assert [(r["instance_id"], r["sample"]) for r in _read_lines(out)] == [
+        ("train__a-1", 0),
+        ("train__b-2", 0),
+    ]
+
+
+def test_zly_json_w_srodku_pliku_to_blad(tmp_path: Path) -> None:
+    tasks, repo, out = _tasks(), _repo(tmp_path), tmp_path / "samples.jsonl"
+    _run_collect(tasks, repo, out, samples=1)
+    lines = out.read_text("utf-8").splitlines(keepends=True)
+    out.write_text("{zepsute\n" + "".join(lines), "utf-8")
+    with pytest.raises(TrainingDataError, match=":1: zły JSON"):
+        _run_collect(tasks, repo, out, samples=1)
 
 
 # --- dane treningowe ----------------------------------------------------------------------

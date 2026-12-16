@@ -10,8 +10,9 @@ Zasady:
   trafia do logu i do pliku `.meta.json`; gotowy plik przechodzi `assert_no_overlap`;
 - rekordy buduje ten sam kod co Verified (`build_gold.build_all`), więc schemat jest
   wspólny i `scoring.load_gold` czyta wynik bez zmian;
-- patch, który się nie nakłada, przerywa budowanie bez zapisu: wzorzec z niezgodnych
-  danych byłby błędny (tak samo jak dla Verified).
+- zadanie, którego patch się nie nakłada, jest pomijane (inaczej niż w Verified, gdzie
+  przerywa budowanie); lista idzie do logu i do `.meta.json`. Budowanie przerywa
+  dopiero brak jakiegokolwiek poprawnego rekordu.
 """
 
 import argparse

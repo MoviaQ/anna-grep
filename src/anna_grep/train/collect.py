@@ -13,10 +13,13 @@ Użycie:
         --gold eval/cache/train-gold.jsonl --samples 4 --temperature 0.8 \\
         --seed-base 0 --out eval/results/rejection-samples.jsonl
 
-Blokada przecieku (wymóg decyzji o zbiorach): żadne zadanie z `--gold` nie może mieć
-`instance_id` występującego w `eval/tasks/gold.jsonl` (SWE-bench Verified: dev-tune,
-dev-select, test). Sprawdzenie idzie przed pobraniem wag i startem serwera, więc
-przeciek kończy się wyjątkiem, a nie przebiegiem.
+Blokada przecieku (D-005): żadne zadanie z `--gold` nie może mieć `instance_id` ani
+`repo` z przypiętego zbioru SWE-bench Verified (ta sama reguła co `train.tasks`).
+Sprawdzenie idzie przed pobraniem wag i startem serwera, więc przeciek kończy się
+wyjątkiem, a nie przebiegiem.
+
+Obok wyników powstaje `<out>.meta.json` (model, serwer, polityka, commit), a każdy
+rekord niesie `model`; wznowienie innym modelem do tego samego pliku jest odrzucane.
 
 Treść zgłoszenia nie jest częścią rekordu gold (ten sam schemat co Verified), więc
 `main` bierze ją z przypiętego zbioru `--problems-dataset` (domyślnie `swegym`, D-005).
@@ -31,11 +34,17 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.llama import MODELS, LlamaServerPolicy, fetch_model, llama_server
+from anna_grep.agent.llama import (
+    MODELS,
+    LlamaServerPolicy,
+    fetch_model,
+    llama_server,
+    server_version,
+)
 from anna_grep.agent.loop import D020, Episode, Policy, run_episode
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS
@@ -43,14 +52,15 @@ from anna_grep.harness.run_baseline import (
     AGENT_LIMITS,
     D033_POLICY,
     D033_SERVER,
+    git_commit,
     problem_statements,
 )
 from anna_grep.harness.scoring import GoldTask, ScoringError, gold_task_from_record, score_task
 from anna_grep.tools import Limits, RepoTools
+from anna_grep.train.tasks import VerifiedIndex, assert_no_overlap, load_verified_index
 
 log = logging.getLogger("collect")
 ROOT = Path(__file__).resolve().parents[3]
-VERIFIED_GOLD = ROOT / "eval" / "tasks" / "gold.jsonl"
 TRAIN_DATASET = "swegym"  # D-005: zbiór treningowy to SWE-Gym, rozłączny z Verified
 
 # Parametry polityki wspólne dla wszystkich prób; temperaturę i seed ustawia przebieg.
@@ -61,10 +71,6 @@ POLICY_PARAMS: dict[str, Any] = {
 
 class TrainingDataError(Exception):
     """Plik zadań treningowych nie ma wymaganych danych; odmawiamy, nie zgadujemy."""
-
-
-class LeakError(Exception):
-    """Zadanie treningowe jest w SWE-bench Verified; jego przebieg byłby przeciekiem."""
 
 
 @dataclass(frozen=True)
@@ -120,47 +126,53 @@ def load_training_tasks(path: Path) -> list[TrainingTask]:
     return tasks
 
 
-def verified_ids(path: Path = VERIFIED_GOLD) -> set[str]:
-    """Wszystkie `instance_id` z pliku Verified, także rekordy niekwalifikowane."""
-    if not path.exists():
-        raise LeakError(f"brak pliku Verified ({path}); nie da się sprawdzić przecieku")
-    ids: set[str] = set()
-    with path.open(encoding="utf-8") as fh:
-        for line in fh:
-            if line.strip():
-                ids.add(json.loads(line)["instance_id"])
-    return ids
+def check_no_leak(tasks: Sequence[TrainingTask], verified: VerifiedIndex) -> None:
+    """`OverlapError`, gdy zadanie albo jego repozytorium jest w Verified (D-005, D-026).
+
+    Ta sama reguła co przy budowaniu zbioru (`tasks.assert_no_overlap`), więc ręcznie
+    złożony plik `--gold` nie przejdzie przez słabszą kontrolę.
+    """
+    assert_no_overlap(
+        [{"instance_id": t.instance_id, "repo": t.gold.repo} for t in tasks], verified
+    )
 
 
-def check_no_leak(tasks: Sequence[TrainingTask], path: Path = VERIFIED_GOLD) -> None:
-    """Wyjątek, gdy któreś zadanie treningowe jest w Verified (D-026: test zamknięty)."""
-    overlap = sorted({t.instance_id for t in tasks} & verified_ids(path))
-    if overlap:
-        raise LeakError(
-            f"{len(overlap)} zadań treningowych jest w SWE-bench Verified ({path}): "
-            f"{', '.join(overlap[:10])}"
-        )
+def _resume_pairs(path: Path, model: str) -> set[tuple[str, int]]:
+    """Pary (instance_id, sample) już zapisane w pliku wyników (wznawianie).
 
-
-def _existing_pairs(path: Path) -> set[tuple[str, int]]:
-    """Pary (instance_id, sample) już zapisane w pliku wyników (wznawianie)."""
+    Przerwany zapis zostawia na końcu linię bez znaku nowej linii: odcinamy ją z
+    ostrzeżeniem, bo inaczej następny rekord dokleiłby się do niej. Zły JSON w środku
+    pliku to błąd danych. Rekordy innego modelu to błąd: plik ma jedno źródło próbek.
+    """
     if not path.exists():
         return set()
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        keep = data.rfind(b"\n") + 1
+        log.warning("%s: ucięta ostatnia linia (%d B), odcinam", path, len(data) - keep)
+        with path.open("r+b") as fh:
+            fh.truncate(keep)
+        data = data[:keep]
     pairs: set[tuple[str, int]] = set()
-    with path.open(encoding="utf-8") as fh:
-        for line_number, line in enumerate(fh, start=1):
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise TrainingDataError(f"{path}:{line_number}: zły JSON: {exc.msg}") from None
-            try:
-                pairs.add((str(record["instance_id"]), int(record["sample"])))
-            except (KeyError, TypeError, ValueError) as exc:
-                raise TrainingDataError(
-                    f"{path}:{line_number}: brak instance_id albo sample ({exc})"
-                ) from None
+    for line_number, line in enumerate(data.decode("utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise TrainingDataError(f"{path}:{line_number}: zły JSON: {exc.msg}") from None
+        try:
+            pairs.add((str(record["instance_id"]), int(record["sample"])))
+            record_model = record["model"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise TrainingDataError(
+                f"{path}:{line_number}: brak instance_id, sample albo model ({exc})"
+            ) from None
+        if record_model != model:
+            raise TrainingDataError(
+                f"{path}:{line_number}: próbki modelu {record_model!r}, a przebieg to {model!r}; "
+                "użyj innego --out"
+            )
     return pairs
 
 
@@ -182,11 +194,13 @@ def sample_record(
     sample: int,
     seed: int,
     temperature: float,
+    model: str,
 ) -> dict[str, Any]:
-    """Rekord przebiegu: miary D-014, F1 z `score_task` i pełna historia wiadomości."""
+    """Rekord przebiegu: model, miary D-014, F1 z `score_task` i pełna historia wiadomości."""
     score = score_task(episode.locations, task.gold)
     return {
         "instance_id": task.instance_id,
+        "model": model,
         "sample": sample,
         "seed": seed,
         "temperature": temperature,
@@ -215,6 +229,8 @@ def collect(
     samples: int,
     temperature: float,
     seed_base: int,
+    *,
+    model: str,
     limits: Limits = AGENT_LIMITS,
     checkout_fn: CheckoutFn = checkout,
 ) -> dict[str, int]:
@@ -229,7 +245,7 @@ def collect(
         raise ValueError("--samples musi być >= 1")
     if samples > 1 and temperature <= 0:
         raise ValueError("przy --samples > 1 potrzebna jest temperatura > 0")
-    done = _existing_pairs(out)
+    done = _resume_pairs(out, model)
     new = skipped = 0
     for task in tasks:
         statement = statements.get(task.instance_id)
@@ -249,7 +265,7 @@ def collect(
             temp = _sample_temperature(sample, temperature)
             policy = policy_for(seed, temp)
             episode = run_episode(policy, tools, statement, D020)
-            record = sample_record(episode, task, sample, seed, temp)
+            record = sample_record(episode, task, sample, seed, temp, model)
             _append(out, record)
             new += 1
             log.info(
@@ -305,6 +321,9 @@ def main(argv: list[str] | None = None) -> int:
         help="zbiór z treścią zgłoszeń (klucz PINS); treningowy to `swegym` (D-005)",
     )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
+    parser.add_argument(
+        "--cache", type=Path, default=ROOT / "eval" / "cache", help="przypięte zbiory (Verified)"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.samples < 1:
@@ -314,13 +333,31 @@ def main(argv: list[str] | None = None) -> int:
 
     tasks = load_training_tasks(args.gold)
     # Przeciek sprawdzamy PRZED pobraniem wag i startem serwera.
-    check_no_leak(tasks)
+    check_no_leak(tasks, load_verified_index(args.cache))
     if args.max_tasks:
         tasks = tasks[: args.max_tasks]
     statements = problem_statements(args.problems_dataset)
 
     model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
     config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
+    meta = {
+        "model": asdict(MODELS[args.model]),
+        "gold": str(args.gold),
+        "problems_dataset": args.problems_dataset,
+        "samples": args.samples,
+        "temperature": args.temperature,
+        "seed_base": args.seed_base,
+        "max_tasks": args.max_tasks,
+        "anna_grep_commit": git_commit(),
+        "llama_server_version": server_version(args.llama_server),
+        "server": asdict(config),
+        "policy": POLICY_PARAMS,
+        "budget": asdict(D020),
+        "tool_limits": asdict(AGENT_LIMITS),
+    }
+    meta_path = args.out.with_name(args.out.name + ".meta.json")
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", "utf-8")
     log_path = args.out.with_name(args.out.name + ".server.log")
     with llama_server(args.llama_server, model, config, log_path) as base_url:
         collect(
@@ -332,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
             args.samples,
             args.temperature,
             args.seed_base,
+            model=args.model,
         )
     return 0
 

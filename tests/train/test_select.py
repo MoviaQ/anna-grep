@@ -314,3 +314,19 @@ def test_cli_zly_json_konczy_sie_wyjatkiem(tmp_path: Path) -> None:
     inp.write_text("{nie json\n", encoding="utf-8")
     with pytest.raises(SelectError, match="zły JSON"):
         load_samples(inp)
+
+
+def test_wywolanie_bez_wymaganych_argumentow_jest_odrzucane() -> None:
+    """Pętla zamienia ucięty JSON na `{}` (D-035); takie wywołanie nie jest wzorem do nauki."""
+    messages = json.loads(json.dumps(MESSAGES))
+    messages[2]["tool_calls"][0]["function"]["arguments"] = "{}"
+    selection = select([_record(messages=messages)])
+    assert selection.kept == []
+    assert selection.counts["tool_arguments"] == 1
+
+
+def test_limit_tur_bierze_budzet_d020(monkeypatch: pytest.MonkeyPatch) -> None:
+    from anna_grep.agent.loop import D020
+    from anna_grep.train import select as select_module
+
+    assert select_module.MAX_TOOL_TURNS == D020.max_tool_turns
