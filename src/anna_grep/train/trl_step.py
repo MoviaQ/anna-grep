@@ -88,7 +88,6 @@ class MiniRepoEnv:
         self._tools: RepoTools | None = None
         self._gold: GoldTask | None = None
         self._answer: list[dict[str, Any]] | None = None
-        self.calls = 0
 
     def reset(self, *, repo_path: str, gold: dict[str, Any], **_: Any) -> None:
         """Ustawia repozytorium i wzorzec dla przebiegu; prompt idzie z kolumny `prompt`.
@@ -99,7 +98,6 @@ class MiniRepoEnv:
         self._tools = RepoTools(Path(repo_path), STEP_LIMITS)
         self._gold = gold_task_from_record(gold)
         self._answer = None
-        self.calls = 0
 
     # --- narzędzia (te same nazwy, co w pętli llama.cpp) -----------------------------
 
@@ -169,7 +167,6 @@ class MiniRepoEnv:
     def _guard(self, call: Any) -> str:
         if self._tools is None:
             return "Błąd: środowisko nie zostało zainicjowane."
-        self.calls += 1
         try:
             result = call(self._tools)
         except ToolError as exc:
