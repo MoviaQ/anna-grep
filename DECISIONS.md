@@ -495,3 +495,45 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Zasada 2:** wyniki z Maca (Metal) i z Linuksa (CPU) przy tych samych wagach i `temperature 0` nie są identyczne, bo obliczenia na GPU zaokrąglają inaczej. Na pierwszych 10 zadaniach dev-select odpowiedzi zgadzały się w 7 z 10. Liczby porównujemy więc tylko w obrębie jednej platformy, a `.meta.json` (pole `host`) mówi, z której pochodzą.
 - **Pomiar czasu (M2 Pro, Metal, 10 zadań dev-select):** mediana 6,3 s na zadanie, maks. 25,6 s; te same zadania na Linuksie x86 z 4 wątkami CPU: 56,3 s i 294,8 s. `llama-bench`: prefill 908 tok/s przy 3200 tokenach, dekodowanie 96 tok/s. To zamyka ryzyko czasu z D-043 dla M2 Pro, ale tylko na próbie 10 zadań.
 - **Nie sprawdzone:** czy rozbieżność 3 z 10 odpowiedzi zmienia F1; czy wynik kwantyzacji jest ten sam na Linuksie z `-ffp-contract=off`.
+
+## D-045: Bramka TRL: MiniCPM5-2B da się trenować, ale model bez SFT nie kończy odpowiedzi
+
+- **Data:** 2026-12-14
+- **Status:** Przyjęte (wykonanie bramki z D-043; liczby to pomiar, nie nowa decyzja)
+- **Kod:** `anna_grep/train/trl_check.py` (bramki), `anna_grep/train/trl_step.py` (jeden krok GRPO), grupa zależności `train` w `pyproject.toml`.
+- **Środowisko:** TRL 1.20.0, transformers 5.27.1, torch 2.15.0, peft 0.22.0; M2 Pro (Metal); model `openbmb/MiniCPM5-2B`.
+
+**Bramki statyczne (5/5 OK):**
+
+| bramka | wynik |
+|---|---|
+| `trl-api` | `environment_factory` w `GRPOTrainer`; `max_tool_calling_iterations`, `num_generations`, `max_completion_length` w `GRPOConfig` |
+| `template` | prompt z narzędziami 3 341 znaków, bez narzędzi 844; wszystkie 4 narzędzia w środku |
+| `template-schema` | nazwy pól argumentów (`start_line`) są w prompcie |
+| `template-history` | historia z wynikiem narzędzia renderuje się (3 511 znaków) |
+| `arch` | `model_type=llama`, klasa `LlamaForCausalLM`: bez `trust_remote_code` |
+
+Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
+
+**Czego bramki nie obejmowały, a wyszło przy kroku treningu:**
+
+- **Szablon odpowiedzi:** TRL nie zna szablonu MiniCPM5 i `add_response_schema` rzuca „Unrecognized chat template”. Potrzebny własny opis (`MINICPM5_RESPONSE_TEMPLATE`): format modelu to `<function name="…"><param name="…">…</param></function>` (ta sama rodzina co Qwen3.5, ale inne znaczniki). Sprawdzone na dwóch wywołaniach, w tym `finish` z listą obiektów.
+- **Argumenty historii:** szablon przyjmuje argumenty jako słownik; JSON w postaci napisu kończy się `UndefinedError: 'str object' has no attribute 'items'`. Nasza pętla llama.cpp trzyma surowy JSON, więc format treningowy i produkcyjny nie są tym samym napisem (ryzyko z raportu 2026-12-10, §1.1).
+- **Schemat narzędzi z typów:** transformers 5.27 nie zna dataclass ani TypedDict w typach narzędzi. Schemat `finish` w treningu nie ma więc nazw pól ani `maxItems: 10` z D-041; nazwy pól są tylko w opisie argumentu. To różnica wobec `prompts.TOOL_SPECS` do rozstrzygnięcia przed SFT.
+- **Szablon czatu:** `is_chat_template_prefix_preserving` = True, więc TRL nie podmienia szablonu modelu na swoją wersję treningową.
+
+**Jeden krok GRPO (LoRA r=8, jeden syntetyczny task, MPS):**
+
+| generacji | limit tokenów | czas kroku | nagroda | rozrzut nagród | ucięte | wywołania narzędzi |
+|---|---|---|---|---|---|---|
+| 2 | 96 | 103 s | 0,0 | 0,0 | 100% | 1,5 na przebieg |
+| 4 | 256 | 233 s | 0,0 | 0,0 | 100% | 2,75 na przebieg |
+
+- `loss` i `grad_norm` = 0: grupa bez rozrzutu nagród nie daje przewagi (GRPO), więc krok nie zmienia wag.
+- Parser działa na prawdziwym wyjściu modelu: 0 błędów narzędzi, model wywołuje `glob` i `read`, czyta `src/app.py`. Nie wywołuje `finish` — dobija do limitu tokenów w trakcie rozumowania, tak jak w D-038 i D-041.
+
+**Wniosek:** technicznie trening jest wykonalny lokalnie (5 GB wag, LoRA, 40–220 s na krok), ale **model bazowy nie daje sygnału do GRPO**, bo nie kończy odpowiedzi `finish`. Kolejność: (1) SFT z przebiegów, które kończą `finish`; (2) GRPO z większą liczbą generacji (≥8) i dłuższym limitem tokenów; (3) decyzja, czy schemat `finish` w treningu zostaje w opisie argumentu, czy dostaje własny opis zgodny z `TOOL_SPECS`.
+
+**Nie sprawdzone:** jakość i czas pełnego treningu; zachowanie parsera, gdy wartość `<param>` jest w CDATA (nasze wartości jej nie wywołują); czy różnica formatu historii (słownik vs napis JSON) zmienia wyniki po treningu; czy `-ffp-contract=off` daje te same wagi po treningu na Linuksie.
+
+**Znalezione po drodze, poza zakresem:** 7 testów `tests/agent/test_llama.py` nie przechodzi, bo repozytorium leży w ścieżce ze spacją („Wind-Up Systems”), a testy tworzą skrypty z `#!{sys.executable}`; jądro bierze z niej tylko pierwszy człon. To nie zmiana z tej sesji: te same testy padają bez nowych plików.

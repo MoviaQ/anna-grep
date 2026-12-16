@@ -20,6 +20,16 @@ eval = [
     "pyarrow>=26.0.1",
     "unidiff>=1.0.1",
 ]
+train = [
+    # Sonda TRL i przyszłe środowisko treningowe (D-043). Poza grupami domyślnymi:
+    # CI i testy jednostkowe nie pobierają PyTorcha. Instalacja: `uv sync --group train`.
+    "accelerate>=1.0",
+    "datasets>=3.0",
+    "peft>=0.14",
+    "torch>=2.6",
+    "transformers>=5.2.0",
+    "trl>=0.27",
+]
 
 [build-system]
 requires = ["hatchling"]
