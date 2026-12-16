@@ -97,3 +97,26 @@ def test_wszystkie_narzedzia_maja_schemat_dla_trl() -> None:
     assert finish["required"] == ["locations"]
     # Nazwy pól żyją w opisie, bo typ wielopoziomowego obiektu ich nie uniesie.
     assert "start_line" in finish["properties"]["locations"]["description"]
+
+
+def test_nagroda_przycina_odpowiedz_po_plikach_jak_ewaluacja(tmp_path: Path) -> None:
+    """D-029: limit dotyczy plików, nie pozycji; kilka zakresów w jednym pliku to jeden plik."""
+    env, _ = _env(tmp_path)
+    readme = [{"path": "README.md", "start_line": n, "end_line": n} for n in (1, 2, 3, 1, 2)]
+    env.finish([*readme, {"path": "src/app.py", "start_line": 3, "end_line": 3}])
+    # README i src/app.py to 2 pliki (limit 5), więc trafienie zostaje: P=1/2, R=1, F1=2/3.
+    assert env.get_reward() == pytest.approx(2 / 3)
+
+
+def test_reset_bez_repozytorium_albo_wzorca_to_blad(tmp_path: Path) -> None:
+    record, _ = make_synthetic_task(tmp_path / "repo")
+    env = MiniRepoEnv()
+    with pytest.raises(TypeError):
+        env.reset(gold=record, prompt=[])
+    with pytest.raises(TypeError):
+        env.reset(repo_path=str(tmp_path / "repo"), prompt=[])
+
+
+def test_nagroda_bez_resetu_to_blad_a_nie_zero() -> None:
+    with pytest.raises(RuntimeError, match="reset"):
+        MiniRepoEnv().get_reward()

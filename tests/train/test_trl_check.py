@@ -68,8 +68,12 @@ def test_template_z_wszystkimi_narzedziami_to_sukces() -> None:
 
 
 def test_schema_argumentow_w_promptcie() -> None:
-    assert evaluate_template_schema(rendered_with_tools="start_line: integer").ok
-    gate = evaluate_template_schema(rendered_with_tools="grep glob read finish")
+    assert evaluate_template_schema(
+        rendered_with_tools="system\nstart_line: integer", rendered_plain="system"
+    ).ok
+    gate = evaluate_template_schema(
+        rendered_with_tools="grep glob read finish", rendered_plain="bez narzędzi"
+    )
     assert not gate.ok
     assert "start_line" in gate.detail
 
@@ -106,3 +110,12 @@ def test_arch_bez_architektur_w_configu() -> None:
 def test_gate_jest_niemutowalny() -> None:
     gate = Gate("x", True, "y")
     assert gate == Gate("x", True, "y")
+
+
+def test_schemat_nie_liczy_nazw_pol_z_promptu_systemowego() -> None:
+    """`start_line` jest w SYSTEM_PROMPT; liczą się tylko wystąpienia dodane przez narzędzia."""
+    plain = "system: zakresy start_line..end_line"
+    gate = evaluate_template_schema(
+        rendered_with_tools=plain + "\n<tools>grep glob read finish</tools>", rendered_plain=plain
+    )
+    assert not gate.ok

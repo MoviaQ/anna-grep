@@ -95,9 +95,15 @@ def evaluate_chat_template(
     )
 
 
-def evaluate_template_schema(*, rendered_with_tools: str, field: str = SCHEMA_FIELD) -> Gate:
-    """Szablon musi pokazać choć nazwy pól argumentów, inaczej model ich nie zna."""
-    if field in rendered_with_tools:
+def evaluate_template_schema(
+    *, rendered_with_tools: str, rendered_plain: str, field: str = SCHEMA_FIELD
+) -> Gate:
+    """Szablon musi pokazać choć nazwy pól argumentów, inaczej model ich nie zna.
+
+    Liczą się tylko wystąpienia dodane przez narzędzia: `SYSTEM_PROMPT` sam wymienia
+    `start_line`, więc samo „jest w prompcie” przechodziłoby zawsze.
+    """
+    if rendered_with_tools.count(field) > rendered_plain.count(field):
         return Gate("template-schema", True, f"nazwy pól argumentów w prompcie (np. `{field}`)")
     return Gate(
         "template-schema",
@@ -182,7 +188,9 @@ def probe_template(repo: str, trust_remote_code: bool) -> tuple[list[Gate], dict
             rendered_with_tools=rendered_with_tools,
             rendered_plain=rendered_plain,
         ),
-        evaluate_template_schema(rendered_with_tools=rendered_with_tools),
+        evaluate_template_schema(
+            rendered_with_tools=rendered_with_tools, rendered_plain=rendered_plain
+        ),
     ]
     return gates, {"prompt_with_tools": rendered_with_tools}
 

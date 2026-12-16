@@ -30,7 +30,7 @@ from typing import Any
 
 from anna_grep.agent.loop import D020
 from anna_grep.agent.prompts import SYSTEM_PROMPT, user_prompt
-from anna_grep.answer import validate_answer
+from anna_grep.answer import truncate, validate_answer
 from anna_grep.harness.scoring import MAX_FILES, GoldTask, gold_task_from_record, score_task
 from anna_grep.tools import Limits, RepoTools, ToolError
 
@@ -90,10 +90,14 @@ class MiniRepoEnv:
         self._answer: list[dict[str, Any]] | None = None
         self.calls = 0
 
-    def reset(self, *, repo_path: str = "", gold: dict[str, Any] | None = None, **_: Any) -> None:
-        """Ustawia repozytorium i wzorzec dla przebiegu; prompt idzie z kolumny `prompt`."""
+    def reset(self, *, repo_path: str, gold: dict[str, Any], **_: Any) -> None:
+        """Ustawia repozytorium i wzorzec dla przebiegu; prompt idzie z kolumny `prompt`.
+
+        Obie kolumny są wymagane: bez repozytorium narzędzia działałyby w bieżącym
+        katalogu, a bez wzorca nagroda byłaby zerem nie do odróżnienia od braku `finish`.
+        """
         self._tools = RepoTools(Path(repo_path), STEP_LIMITS)
-        self._gold = gold_task_from_record(gold) if gold else None
+        self._gold = gold_task_from_record(gold)
         self._answer = None
         self.calls = 0
 
@@ -175,11 +179,17 @@ class MiniRepoEnv:
     # --- nagroda --------------------------------------------------------------------
 
     def get_reward(self) -> float:
-        """F1 plików z `score_task` (D-006); brak odpowiedzi to 0,0, nie wyjątek."""
-        if self._tools is None or self._gold is None or self._answer is None:
+        """F1 plików z `score_task` (D-006); brak `finish` to 0,0, brak `reset` to błąd.
+
+        Odpowiedź jest ucinana jak w ewaluacji (D-029, `truncate`): limit liczy pliki,
+        nie pozycje, więc nagroda i metryka są tą samą liczbą.
+        """
+        if self._tools is None or self._gold is None:
+            raise RuntimeError("get_reward przed reset: środowisko nie ma repozytorium ani wzorca")
+        if self._answer is None:
             return 0.0
         validated = validate_answer(self._answer, self._tools)
-        kept = validated.locations[:MAX_FILES]
+        kept = truncate(validated.locations, max_files=MAX_FILES, max_lines=None).locations
         return score_task(kept, self._gold).files.f1
 
 
@@ -259,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _, _, (GRPOTrainer, GRPOConfig) = load_trl()
 
-    work = Path("eval/work/trl-step").resolve()
+    work = args.out.resolve()
     work.mkdir(parents=True, exist_ok=True)
     repo_path = work / "synthetic"
     record, statement = make_synthetic_task(repo_path)
@@ -276,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     model = AutoModelForCausalLM.from_pretrained(args.repo, dtype=dtype)
 
     config = GRPOConfig(
-        output_dir=str(args.out),
+        output_dir=str(work),
         max_steps=1,
         per_device_train_batch_size=args.num_generations,
         num_generations=args.num_generations,
