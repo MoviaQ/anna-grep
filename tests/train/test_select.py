@@ -330,3 +330,11 @@ def test_limit_tur_bierze_budzet_d020(monkeypatch: pytest.MonkeyPatch) -> None:
     from anna_grep.train import select as select_module
 
     assert select_module.MAX_TOOL_TURNS == D020.max_tool_turns
+
+
+def test_powod_line_f1_wygrywa_z_tool_arguments() -> None:
+    """Kolejność z REASONS: niski F1 linii liczy się jako `line_f1`, nawet przy `{}`."""
+    messages = json.loads(json.dumps(MESSAGES))
+    messages[2]["tool_calls"][0]["function"]["arguments"] = "{}"
+    selection = select([_record(messages=messages, line_f1=0.5)])
+    assert dict(selection.counts) == {"line_f1": 1}

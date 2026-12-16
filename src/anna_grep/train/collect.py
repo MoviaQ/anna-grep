@@ -141,39 +141,77 @@ def _resume_pairs(path: Path, model: str) -> set[tuple[str, int]]:
     """Pary (instance_id, sample) już zapisane w pliku wyników (wznawianie).
 
     Przerwany zapis zostawia na końcu linię bez znaku nowej linii: odcinamy ją z
-    ostrzeżeniem, bo inaczej następny rekord dokleiłby się do niej. Zły JSON w środku
-    pliku to błąd danych. Rekordy innego modelu to błąd: plik ma jedno źródło próbek.
+    ostrzeżeniem, bo inaczej następny rekord dokleiłby się do niej. Odcinamy dopiero,
+    gdy reszta pliku jest poprawna; zły JSON w środku to błąd danych i plik zostaje.
+    Rekordy innego modelu albo bez `model` to błąd: plik ma jedno źródło próbek.
     """
     if not path.exists():
         return set()
     data = path.read_bytes()
-    if data and not data.endswith(b"\n"):
-        keep = data.rfind(b"\n") + 1
-        log.warning("%s: ucięta ostatnia linia (%d B), odcinam", path, len(data) - keep)
-        with path.open("r+b") as fh:
-            fh.truncate(keep)
-        data = data[:keep]
+    complete = len(data) if data.endswith(b"\n") else data.rfind(b"\n") + 1
     pairs: set[tuple[str, int]] = set()
-    for line_number, line in enumerate(data.decode("utf-8").splitlines(), start=1):
+    for line_number, line in enumerate(data[:complete].decode("utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
             record = json.loads(line)
         except json.JSONDecodeError as exc:
             raise TrainingDataError(f"{path}:{line_number}: zły JSON: {exc.msg}") from None
+        if "model" not in record:
+            raise TrainingDataError(
+                f"{path}:{line_number}: rekord bez pola `model` (format sprzed D-045); "
+                "dokończ zbieranie w nowym --out"
+            )
+        if record["model"] != model:
+            raise TrainingDataError(
+                f"{path}:{line_number}: próbki modelu {record['model']!r}, a przebieg to "
+                f"{model!r}; użyj innego --out"
+            )
         try:
             pairs.add((str(record["instance_id"]), int(record["sample"])))
-            record_model = record["model"]
         except (KeyError, TypeError, ValueError) as exc:
             raise TrainingDataError(
-                f"{path}:{line_number}: brak instance_id, sample albo model ({exc})"
+                f"{path}:{line_number}: brak instance_id albo sample ({exc})"
             ) from None
-        if record_model != model:
+    if complete < len(data):
+        log.warning("%s: ucięta ostatnia linia (%d B), odcinam", path, len(data) - complete)
+        with path.open("r+b") as fh:
+            fh.truncate(complete)
+    return pairs
+
+
+# Ustawienia, które decydują o tym, co jest w pliku próbek. Wznowienie musi je mieć
+# takie same; liczba prób, limit zadań i commit mogą się zmienić (dopisanie prób).
+META_IDENTITY = (
+    "model",
+    "gold",
+    "problems_dataset",
+    "temperature",
+    "seed_base",
+    "server",
+    "policy",
+    "budget",
+    "tool_limits",
+)
+
+
+def write_or_check_meta(path: Path, meta: Mapping[str, Any]) -> None:
+    """Zapisuje `.meta.json` przy pierwszym przebiegu; przy wznowieniu sprawdza zgodność.
+
+    Istniejący plik nie jest nadpisywany: opisuje przebieg, który wyprodukował
+    pierwsze rekordy. Inne ustawienia z `META_IDENTITY` to błąd przed startem modelu.
+    """
+    if path.exists():
+        previous = json.loads(path.read_text("utf-8"))
+        changed = [key for key in META_IDENTITY if previous.get(key) != meta.get(key)]
+        if changed:
             raise TrainingDataError(
-                f"{path}:{line_number}: próbki modelu {record_model!r}, a przebieg to {model!r}; "
+                f"{path}: wznowienie z innymi ustawieniami ({', '.join(changed)}); "
                 "użyj innego --out"
             )
-    return pairs
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", "utf-8")
 
 
 def _sample_temperature(sample: int, temperature: float) -> float:
@@ -338,7 +376,6 @@ def main(argv: list[str] | None = None) -> int:
         tasks = tasks[: args.max_tasks]
     statements = problem_statements(args.problems_dataset)
 
-    model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
     config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
     meta = {
         "model": asdict(MODELS[args.model]),
@@ -355,9 +392,9 @@ def main(argv: list[str] | None = None) -> int:
         "budget": asdict(D020),
         "tool_limits": asdict(AGENT_LIMITS),
     }
-    meta_path = args.out.with_name(args.out.name + ".meta.json")
-    meta_path.parent.mkdir(parents=True, exist_ok=True)
-    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    # Zgodność wznowienia sprawdzamy przed pobraniem wag i startem serwera.
+    write_or_check_meta(args.out.with_name(args.out.name + ".meta.json"), meta)
+    model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
     log_path = args.out.with_name(args.out.name + ".server.log")
     with llama_server(args.llama_server, model, config, log_path) as base_url:
         collect(

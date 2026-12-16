@@ -22,6 +22,7 @@ from anna_grep.train.collect import (
     collect,
     load_training_tasks,
     main,
+    write_or_check_meta,
 )
 from anna_grep.train.tasks import OverlapError, VerifiedIndex
 
@@ -397,13 +398,56 @@ def test_wznowienie_po_ucietej_ostatniej_linii(tmp_path: Path) -> None:
     ]
 
 
-def test_zly_json_w_srodku_pliku_to_blad(tmp_path: Path) -> None:
+def test_zly_json_w_srodku_pliku_to_blad_i_plik_zostaje(tmp_path: Path) -> None:
     tasks, repo, out = _tasks(), _repo(tmp_path), tmp_path / "samples.jsonl"
     _run_collect(tasks, repo, out, samples=1)
     lines = out.read_text("utf-8").splitlines(keepends=True)
-    out.write_text("{zepsute\n" + "".join(lines), "utf-8")
+    broken = "{zepsute\n" + lines[0] + lines[1][:10]
+    out.write_text(broken, "utf-8")
     with pytest.raises(TrainingDataError, match=":1: zły JSON"):
         _run_collect(tasks, repo, out, samples=1)
+    assert out.read_text("utf-8") == broken  # nic nie ucięte, skoro plik jest odrzucony
+
+
+def test_plik_bez_pola_model_ma_jasny_komunikat(tmp_path: Path) -> None:
+    out = tmp_path / "samples.jsonl"
+    out.write_text(json.dumps({"instance_id": "train__a-1", "sample": 0}) + "\n", "utf-8")
+    with pytest.raises(TrainingDataError, match="bez pola `model`"):
+        _run_collect(_tasks(), _repo(tmp_path), out, samples=1)
+
+
+def _meta(**overrides: Any) -> dict[str, Any]:
+    meta = {"model": {"key": "m"}, "gold": "g.jsonl", "temperature": 0.8, "seed_base": 0}
+    return {**meta, "samples": 1, "anna_grep_commit": "abc", **overrides}
+
+
+def test_meta_powstaje_przy_pierwszym_przebiegu(tmp_path: Path) -> None:
+    path = tmp_path / "s.jsonl.meta.json"
+    write_or_check_meta(path, _meta())
+    assert json.loads(path.read_text("utf-8"))["gold"] == "g.jsonl"
+
+
+def test_meta_wznowienie_z_wieksza_liczba_prob_i_nowym_commitem_jest_dozwolone(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "s.jsonl.meta.json"
+    write_or_check_meta(path, _meta())
+    write_or_check_meta(path, _meta(samples=4, anna_grep_commit="def"))
+    assert json.loads(path.read_text("utf-8"))["samples"] == 1  # pierwszy zapis zostaje
+
+
+@pytest.mark.parametrize(
+    "change", [{"model": {"key": "inny"}}, {"temperature": 0.5}, {"seed_base": 3}, {"gold": "x"}]
+)
+def test_meta_wznowienie_z_innymi_ustawieniami_to_blad(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    path = tmp_path / "s.jsonl.meta.json"
+    write_or_check_meta(path, _meta())
+    before = path.read_text("utf-8")
+    with pytest.raises(TrainingDataError, match=next(iter(change))):
+        write_or_check_meta(path, _meta(**change))
+    assert path.read_text("utf-8") == before
 
 
 # --- dane treningowe ----------------------------------------------------------------------

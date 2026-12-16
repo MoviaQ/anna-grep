@@ -39,8 +39,8 @@ REASONS = (
     "rejected_locations",
     "file_f1",
     "line_f1",
-    "tool_arguments",
     "tool_turns",
+    "tool_arguments",
     "duplicate",
     "limit",
 )
@@ -190,8 +190,6 @@ def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
         # Brak metryki linii to zadanie bez jednostek linii; nie da się go porównać z progiem.
         return Rejection(instance_id, sample, "line_f1")
     messages = sft_messages(record["messages"], f"{instance_id} sample={sample}")
-    if _has_incomplete_call(messages):
-        return Rejection(instance_id, sample, "tool_arguments")
     return Candidate(
         instance_id=instance_id,
         sample=sample,
@@ -234,6 +232,10 @@ def select(
         if candidate.tool_turns > MAX_TOOL_TURNS:
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "tool_turns"))
             counts["tool_turns"] += 1
+            continue
+        if _has_incomplete_call(candidate.messages):
+            rejections.append(Rejection(candidate.instance_id, candidate.sample, "tool_arguments"))
+            counts["tool_arguments"] += 1
             continue
         passed.append(candidate)
 
