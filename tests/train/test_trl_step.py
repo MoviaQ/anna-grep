@@ -55,6 +55,7 @@ def test_reset_czysci_odpowiedz_z_poprzedniego_przebiegu(tmp_path: Path) -> None
 
 
 def test_prompt_zbioru_jest_promptem_z_ewaluacji(tmp_path: Path) -> None:
+    pytest.importorskip("datasets")  # grupa `train`; CI jej nie instaluje
     record, statement = make_synthetic_task(tmp_path / "repo")
     dataset = build_dataset(tmp_path / "repo", record, statement)
     prompt = dataset[0]["prompt"]
