@@ -1,5 +1,9 @@
 """Środowisko treningowe: narzędzia i nagroda bez PyTorcha (testy biegną w CI)."""
 
+# pyright: reportMissingImports=false
+# Zależności grupy `train` (torch, trl, transformers, peft, datasets) nie są instalowane
+# w CI (kilka GB); lokalnie `uv sync --group train && uv run pyright` sprawdza je w pełni.
+
 from pathlib import Path
 
 import pytest
@@ -111,10 +115,13 @@ def test_nagroda_przycina_odpowiedz_po_plikach_jak_ewaluacja(tmp_path: Path) -> 
 def test_reset_bez_repozytorium_albo_wzorca_to_blad(tmp_path: Path) -> None:
     record, _ = make_synthetic_task(tmp_path / "repo")
     env = MiniRepoEnv()
+    # Wiersz zbioru bez kolumny: TRL woła `reset(**wiersz)`, więc słownik jak w treningu.
+    without_repo: dict = {"gold": record, "prompt": []}
+    without_gold: dict = {"repo_path": str(tmp_path / "repo"), "prompt": []}
     with pytest.raises(TypeError):
-        env.reset(gold=record, prompt=[])
+        env.reset(**without_repo)
     with pytest.raises(TypeError):
-        env.reset(repo_path=str(tmp_path / "repo"), prompt=[])
+        env.reset(**without_gold)
 
 
 def test_nagroda_bez_resetu_to_blad_a_nie_zero() -> None:

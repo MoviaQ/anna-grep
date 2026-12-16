@@ -21,6 +21,10 @@ Uruchomienie (pobiera tokenizer i konfigurację, nie wagi):
     uv run --group train python -m anna_grep.train.trl_check
 """
 
+# pyright: reportMissingImports=false
+# Zależności grupy `train` (torch, trl, transformers, peft, datasets) nie są instalowane
+# w CI (kilka GB); lokalnie `uv sync --group train && uv run pyright` sprawdza je w pełni.
+
 from __future__ import annotations
 
 import argparse
