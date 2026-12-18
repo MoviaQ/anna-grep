@@ -537,3 +537,24 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 **Nie sprawdzone:** jakość i czas pełnego treningu; zachowanie parsera, gdy wartość `<param>` jest w CDATA (nasze wartości jej nie wywołują); czy różnica formatu historii (słownik vs napis JSON) zmienia wyniki po treningu; czy `-ffp-contract=off` daje te same wagi po treningu na Linuksie.
 
 **Znalezione po drodze, poza zakresem:** 7 testów `tests/agent/test_llama.py` nie przechodzi, bo repozytorium leży w ścieżce ze spacją („Wind-Up Systems”), a testy tworzą skrypty z `#!{sys.executable}`; jądro bierze z niej tylko pierwszy człon. To nie zmiana z tej sesji: te same testy padają bez nowych plików.
+
+## D-046: SFT (LoRA) na Colabie, pomiar z adapterem na przypiętym GGUF
+
+- **Data:** 2026-12-18
+- **Status:** Przyjęte (sposób treningu i pomiaru; wyniku treningu jeszcze nie ma)
+- **Kod:** `anna_grep/train/sft.py`, `notebooks/sft_colab.ipynb`, flaga `--lora` w `run_baseline`.
+
+**Decyzja:**
+- Trening SFT na GPU w Colabie (Mac zbiera dane i mierzy). LoRA r=16 na wszystkich warstwach liniowych, wagi `openbmb/MiniCPM5-2B@42433e9`.
+- Cała rozmowa to jedna sekwencja; strata tylko na turach `assistant` (do `<|im_end|>` włącznie). Za długie przykłady odpadają w całości, nie są ucinane.
+- Model po treningu nie jest konwertowany od nowa: adapter idzie do GGUF (`convert_lora_to_gguf.py` z llama.cpp `6e782a1`) i llama-server nakłada go flagą `--lora` na przypięty Q4_K_S. Plik wyników dostaje `-lora-<sha256[:8]>`, `.meta.json` pole `lora`.
+- Pomiar przed/po: dev-tune, ten sam commit, ten sam Mac, bazowy przebieg powtórzony (nie stare `path-*` z D-042).
+
+**Sprawdzone (2026-12-18):**
+- Szablon czatu z HF `42433e9` i szablon w GGUF `8ad02b7` różnią się kodem (HF usunął gałąź `<tool_sep>`), ale dla danych z `select` dają ten sam tekst.
+- Dla każdej tury `assistant` prompt z `apply_chat_template` (bez `<s>`) jest równy `/apply-template` llama-servera; tokeny prefiksu ostatniej tury równe `/tokenize` serwera w 10/10 przykładów.
+- Model sam pisze `locations` w `finish` jako listę w stylu Pythona (`[{'path': ...}]`), tak jak renderuje ją szablon; dane treningowe mają ten sam format.
+- Adapter z zerowym `lora_B` daje na 3 zadaniach dev-tune identyczne odpowiedzi jak model bez adaptera; adapter z losowym `lora_B` je zmienia (3/3 `failed`), więc llama-server go nakłada.
+- Pętla treningu na małym losowym modelu tej architektury (CPU): strata > 0 i spada (11,71 → 11,59), adapter się zapisuje.
+
+**Nie sprawdzone:** trening na prawdziwych wagach i pamięć GPU (przykłady do ~8 tys. tokenów, słownik 130 560: same logity to ~4 GB w fp32). Schemat `finish` z D-045 (typy w TRL) tu nie dotyczy: SFT bierze `tools` z rekordów, czyli `TOOL_SPECS`.

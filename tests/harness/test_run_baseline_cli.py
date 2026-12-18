@@ -95,3 +95,36 @@ def test_repo_variant_without_root_py_is_skipped_not_run(tmp_path: Path) -> None
 def test_agent_record_refuses_unknown_mode(tmp_path: Path) -> None:
     with pytest.raises(UnknownPathExampleMode):
         agent_record(_never_called, _tools(tmp_path, ["a.py"]), "bug", "inny")
+
+
+# --- adapter LoRA z treningu SFT -----------------------------------------------------------
+
+
+def test_lora_results_name_contains_adapter_hash() -> None:
+    name = results_name("agent", "minicpm5-2b-q4_k_s", "dev-tune", None, "none", lora="abcdef0123")
+    assert name == "agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-abcdef01"
+
+
+def test_lora_only_for_agent(tmp_path: Path, capsys) -> None:
+    adapter = tmp_path / "a.gguf"
+    adapter.write_bytes(b"x")
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--lora", str(adapter)])
+    assert "--lora" in capsys.readouterr().err
+
+
+def test_missing_lora_file_is_refused(tmp_path: Path, capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--system",
+                "agent",
+                "--model",
+                "minicpm5-2b-q4_k_s",
+                "--split",
+                "dev-tune",
+                "--lora",
+                str(tmp_path / "brak.gguf"),
+            ]
+        )
+    assert "brak.gguf" in capsys.readouterr().err

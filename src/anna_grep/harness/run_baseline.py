@@ -18,6 +18,7 @@ diagnostyczne systemu. Punktuje `anna_grep.harness.score`.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -197,13 +198,22 @@ def system_name(system: str, model: str | None) -> str:
 
 
 def results_name(
-    system: str, model: str | None, split: str, max_tasks: int | None, example_mode: str
+    system: str,
+    model: str | None,
+    split: str,
+    max_tasks: int | None,
+    example_mode: str,
+    lora: str | None = None,
 ) -> str:
-    """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały."""
+    """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
+
+    `lora` to sha256 adaptera: każdy wytrenowany adapter ma własne pliki wyników.
+    """
     name = system_name(system, model)
     variant = f"-path-{example_mode}" if system == "agent" else ""
+    adapter = f"-lora-{lora[:8]}" if lora else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
-    return f"{name}-{split}{variant}{suffix}"
+    return f"{name}-{split}{variant}{adapter}{suffix}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -225,6 +235,12 @@ def main(argv: list[str] | None = None) -> int:
         help="przykład ścieżki w prompcie agenta (D-042): brak, `src/app.py` albo pierwszy "
         "plik .py z katalogu głównego repozytorium",
     )
+    parser.add_argument(
+        "--lora",
+        type=Path,
+        help="adapter LoRA w GGUF (z treningu SFT) nakładany na przypięty model; "
+        "sha256 trafia do nazwy wyników i do .meta.json",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -234,10 +250,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--model jest wymagane dla --system agent i tylko dla niego")
     if args.system != "agent" and args.path_example != "none":
         parser.error("--path-example dotyczy tylko --system agent")
+    if args.lora is not None and args.system != "agent":
+        parser.error("--lora dotyczy tylko --system agent")
+    if args.lora is not None and not args.lora.is_file():
+        parser.error(f"--lora: nie ma pliku {args.lora}")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     name = system_name(args.system, args.model)
-    stem = results_name(args.system, args.model, args.split, args.max_tasks, args.path_example)
+    lora_sha = hashlib.sha256(args.lora.read_bytes()).hexdigest() if args.lora else None
+    stem = results_name(
+        args.system, args.model, args.split, args.max_tasks, args.path_example, lora_sha
+    )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
         "system": name,
@@ -272,6 +295,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
         config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
+        if args.lora is not None:
+            config = replace(config, extra_args=(*config.extra_args, "--lora", str(args.lora)))
+            meta["lora"] = {
+                "file": args.lora.name,
+                "sha256": lora_sha,
+                "size": args.lora.stat().st_size,
+            }
         meta.update(
             model=asdict(MODELS[args.model]),
             llama_server_version=server_version(args.llama_server),
