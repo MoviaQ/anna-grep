@@ -181,7 +181,7 @@ _ARGS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "glob": {"pattern": str},
     "read": {"path": str, "start_line": int, "end_line": int},
 }
-_REQUIRED = {"grep": {"pattern"}, "glob": {"pattern"}, "read": {"path"}}
+REQUIRED_ARGS = {"grep": {"pattern"}, "glob": {"pattern"}, "read": {"path"}}
 
 
 def _parse_args(name: str, raw: str) -> dict[str, Any]:
@@ -193,7 +193,7 @@ def _parse_args(name: str, raw: str) -> dict[str, Any]:
         raise ToolError("argumenty muszą być obiektem JSON")
     spec = _ARGS[name]
     unknown = sorted(set(args) - set(spec))
-    missing = sorted(_REQUIRED[name] - set(args))
+    missing = sorted(REQUIRED_ARGS[name] - set(args))
     if unknown or missing:
         raise ToolError(f"złe argumenty {name}: brak {missing}, nieznane {unknown}")
     for key, value in args.items():

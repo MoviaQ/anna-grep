@@ -50,6 +50,14 @@ PINS = {
         file="data/test-00000-of-00001.parquet",
         sha256="438e281d80587aa7be470896ce410557002fde02d2ceee3e099331d308f62dd3",
     ),
+    # Zbiór treningowy (D-005): 2438 zadań z 11 repozytoriów, licencja MIT (karta zbioru).
+    # Rewizja z API Hub 2026-12-14; sha256 policzony z pobranego pliku (43 644 473 B).
+    "swegym": DatasetPin(
+        name="SWE-Gym/SWE-Gym",
+        revision="bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb",
+        file="data/train-00000-of-00001.parquet",
+        sha256="60569cea74bb281f7a5579467436a2bc1932c6e0c5f2f7fa0d084392abd9ad97",
+    ),
 }
 
 

@@ -155,7 +155,7 @@ def run(body: Body, system: str, split: str, work_dir: Path, out: Path, max_task
     log.info("zapisano %s: %d zadań, %d awarii", out, len(tasks), failed)
 
 
-def _git_commit() -> str:
+def git_commit() -> str:
     proc = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
     )
@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         "system": name,
         "split": args.split,
         "max_tasks": args.max_tasks,
-        "anna_grep_commit": _git_commit(),
+        "anna_grep_commit": git_commit(),
         "host": {
             "platform": platform.platform(),
             "machine": platform.machine(),
