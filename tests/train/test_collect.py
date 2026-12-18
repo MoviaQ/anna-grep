@@ -436,6 +436,14 @@ def test_meta_wznowienie_z_wieksza_liczba_prob_i_nowym_commitem_jest_dozwolone(
     assert json.loads(path.read_text("utf-8"))["samples"] == 1  # pierwszy zapis zostaje
 
 
+def test_meta_wznowienie_z_krotka_w_ustawieniach_jest_dozwolone(tmp_path: Path) -> None:
+    # `asdict(D033_SERVER)` ma krotkę `extra_args`; JSON zapisuje ją jako listę.
+    path = tmp_path / "s.jsonl.meta.json"
+    server = {"context": 32768, "threads": 12, "extra_args": ()}
+    write_or_check_meta(path, _meta(server=server))
+    write_or_check_meta(path, _meta(server=server))
+
+
 @pytest.mark.parametrize(
     "change", [{"model": {"key": "inny"}}, {"temperature": 0.5}, {"seed_base": 3}, {"gold": "x"}]
 )
