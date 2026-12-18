@@ -65,10 +65,10 @@ def load_records(paths: Sequence[Path]) -> list[dict[str, Any]]:
                 for key in REQUIRED:
                     if key not in record:
                         raise SFTDataError(f"{path}:{number}: brak pola {key!r}")
-                key = json.dumps(record, sort_keys=True)
-                if key in seen:
+                identity = json.dumps(record, sort_keys=True)
+                if identity in seen:
                     continue
-                seen.add(key)
+                seen.add(identity)
                 records.append(record)
     return records
 
