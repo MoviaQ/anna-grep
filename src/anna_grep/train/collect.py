@@ -203,7 +203,8 @@ def write_or_check_meta(path: Path, meta: Mapping[str, Any]) -> None:
     """
     if path.exists():
         previous = json.loads(path.read_text("utf-8"))
-        changed = [key for key in META_IDENTITY if previous.get(key) != meta.get(key)]
+        current = json.loads(json.dumps(meta))  # krotki jak w pliku: jako listy
+        changed = [key for key in META_IDENTITY if previous.get(key) != current.get(key)]
         if changed:
             raise TrainingDataError(
                 f"{path}: wznowienie z innymi ustawieniami ({', '.join(changed)}); "
