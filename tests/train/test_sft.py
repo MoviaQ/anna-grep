@@ -104,3 +104,24 @@ def test_rekord_bez_pola_to_blad_z_miejscem(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.jsonl", [{"instance_id": "a-1", "messages": _messages()}])
     with pytest.raises(SFTDataError, match=r"a\.jsonl:1: brak pola 'tools'"):
         load_records([path])
+
+
+def test_zly_json_w_danych_to_blad_z_miejscem(tmp_path: Path) -> None:
+    path = tmp_path / "a.jsonl"
+    path.write_text('{"instance_id": "a-1",\n', "utf-8")
+    with pytest.raises(SFTDataError, match=r"a\.jsonl:1: zły JSON"):
+        load_records([path])
+
+
+def test_rekord_nie_obiekt_to_blad_z_miejscem(tmp_path: Path) -> None:
+    path = tmp_path / "a.jsonl"
+    path.write_text("null\n", "utf-8")
+    with pytest.raises(SFTDataError, match=r"a\.jsonl:1: rekord nie jest obiektem"):
+        load_records([path])
+
+
+def test_puste_linie_w_danych_sa_pomijane(tmp_path: Path) -> None:
+    row = {"instance_id": "a-1", "messages": _messages(), "tools": []}
+    path = tmp_path / "a.jsonl"
+    path.write_text("\n" + json.dumps(row) + "\n\n", "utf-8")
+    assert [r["instance_id"] for r in load_records([path])] == ["a-1"]

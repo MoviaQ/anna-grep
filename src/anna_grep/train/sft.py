@@ -29,6 +29,7 @@ import argparse
 import hashlib
 import json
 import logging
+import statistics
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -61,7 +62,14 @@ def load_records(paths: Sequence[Path]) -> list[dict[str, Any]]:
     for path in paths:
         with path.open(encoding="utf-8") as fh:
             for number, line in enumerate(fh, 1):
-                record = json.loads(line)
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise SFTDataError(f"{path}:{number}: zły JSON: {exc.msg}") from None
+                if not isinstance(record, dict):
+                    raise SFTDataError(f"{path}:{number}: rekord nie jest obiektem")
                 for key in REQUIRED:
                     if key not in record:
                         raise SFTDataError(f"{path}:{number}: brak pola {key!r}")
@@ -192,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         "kept": len(kept),
         "dropped_too_long": dropped,
         "max_tokens": args.max_tokens,
-        "length_median": lengths[len(lengths) // 2] if lengths else 0,
+        "length_median": statistics.median(lengths) if lengths else 0,
         "length_max": lengths[-1] if lengths else 0,
         "target_tokens": target_tokens,
     }
