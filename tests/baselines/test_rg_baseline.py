@@ -58,30 +58,3 @@ def test_too_common_name_is_dropped_explicitly(repo: Path) -> None:
     result = run_rg_baseline(tools, "`separability_matrix`")
     assert result.dropped_terms == ["separability_matrix"]
     assert result.locations == []
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "pkg/mod.py",
-        "mod.py",
-        "README.md",
-        "pkg/data.json",
-        "docs/conf.py",
-        "doc/example.py",
-        "pkg/docs/helper.py",
-        "tests/mod.py",
-        "pkg/test/mod.py",
-        "pkg/testing/mod.py",
-        "pkg/test_mod.py",
-        "pkg/mod_test.py",
-        "pkg/conftest.py",
-    ],
-)
-def test_exclusions_match_gold_module(path: str) -> None:
-    from anna_grep import exclusions
-    from anna_grep.harness import gold
-
-    assert exclusions.TEST_DIRS == gold.TEST_DIRS
-    assert exclusions.DOC_DIRS == gold.DOC_DIRS
-    assert exclusions.exclusion_reason(path) == gold.exclusion_reason(path)

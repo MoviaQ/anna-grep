@@ -150,7 +150,10 @@ def validate_loopback_url(url: str) -> str:
         raise ValueError(f"llama_url nie może zawierać poświadczeń, query ani fragmentu: {url!r}")
     if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
         raise ValueError(f"llama_url musi wskazywać 127.0.0.1 lub localhost, otrzymano: {url!r}")
-    port = parsed.port if parsed.port is not None else 80
+    try:
+        port = parsed.port if parsed.port is not None else 80
+    except ValueError:
+        raise ValueError(f"nieprawidłowy port w llama_url: {url!r}") from None
     if not 1 <= port <= 65535:
         raise ValueError(f"nieprawidłowy port w llama_url: {url!r}")
     base_path = parsed.path.rstrip("/")

@@ -1,8 +1,14 @@
 """Reguły wykluczeń plików bez zależności od `pyarrow` / `unidiff`.
 
-Odzwierciedla `anna_grep.harness.gold.exclusion_reason` (nie zmieniamy `gold.py`, bo jego surowe
-bajty są objęte odciskiem D-030 w `gold.meta.json` i `eval/cache/train-gold-*.meta.json`).
-Zgodność obu definicji pilnuje test w `tests/baselines/test_rg_baseline.py`.
+Tymczasowa kopia `anna_grep.harness.gold.exclusion_reason`: w tym środowisku nie ma pełnych
+klonów SWE-bench Verified (`eval/repos/` zawiera tylko repozytoria SWE-Gym, a `eval/work/` ma
+klony płytkie i bez `mwaskom/seaborn` oraz `pallets/flask`), więc nie da się tu przebudować
+`eval/tasks/gold.jsonl` i uczciwie zaktualizować odcisku D-030.
+
+Zaplanowane usunięcie długu (follow-up): przenieść do `anna_grep/harness/exclusions.py`,
+dodać plik do `FINGERPRINT_FILES`, zaimportować w `gold.py` i przebudować wzorzec przez
+`build_gold --dataset verified` (`gold_sha256` bez zmian). Do tego czasu zgodność obu kopii
+sprawdza `tests/harness/test_gold.py`.
 """
 
 from __future__ import annotations
