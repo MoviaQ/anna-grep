@@ -17,7 +17,9 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Brak.
+| ID | Zadanie | Właściciel | Stan |
+|---|---|---|---|
+| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | Gałąź `feat/ag-001-shebang`. |
 
 ## Gotowe do wzięcia
 
@@ -27,7 +29,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | 🟢 Łatwe | Brak blokad. Zastąpić `#!{sys.executable}` w `_fake_quantize` i `test_server_that_dies_is_reported` wrapperem `#!/bin/sh`, żeby lokalny `pytest` przechodził w katalogach ze spacją w ścieżce (`Wind-Up Systems`, znane z D-045). |
 | AG-002 | Aktualizacja dokumentacji i porządki w repo | 🟢 Łatwe | Brak blokad. Odświeżyć nieaktualną sekcję „Status” w [README.md](README.md) (nadal pisze „Modelu jeszcze nie ma”), podbić wersję w [pyproject.toml](pyproject.toml) z `0.0.0`, posprzątać stare zmergowane gałęzie i 2 martwe worktree. |
 
 ### 🟡 Średnie
