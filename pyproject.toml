@@ -64,16 +64,40 @@ src = ["src", "tests"]
 # E/W: styl PEP 8, F: błędy (nieużywane importy, niezdefiniowane nazwy),
 # I: kolejność importów, B: typowe pułapki (np. mutowalne argumenty domyślne),
 # UP: nowsza składnia Pythona, BLE: zakaz łapania gołego Exception,
-# S110: zakaz `except: pass` (zasada „żadnych cichych skrótów”).
-select = ["E", "W", "F", "I", "B", "UP", "BLE", "S110"]
+# S110: zakaz `except: pass` (zasada „żadnych cichych skrótów”),
+# SIM/C4/PIE/RET/PERF: uproszczenia i zbędne konstrukcje,
+# PLW: ostrzeżenia (np. nadpisana zmienna pętli), RUF: błędy swoiste dla Ruffa
+# (np. mutowalne atrybuty klasy, nieużywane `noqa`, nieregeksowe `match=`),
+# PT011: `pytest.raises(...)` z `match=` albo konkretniejszym wyjątkiem.
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "B",
+    "UP",
+    "BLE",
+    "S110",
+    "SIM",
+    "C4",
+    "PIE",
+    "RET",
+    "PLW",
+    "PERF",
+    "RUF",
+    "PT011",
+]
+# Polskie komentarze i komunikaty używają półpauzy `–` oraz minusa `−`.
+ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pyright]
 include = ["src", "tests"]
-typeCheckingMode = "basic"
+typeCheckingMode = "standard"
 pythonVersion = "3.12"
 
 [tool.coverage.run]
 source = ["anna_grep"]
+branch = true
 
 [tool.coverage.report]
 fail_under = 80

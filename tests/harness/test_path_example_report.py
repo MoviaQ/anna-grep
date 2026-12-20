@@ -1,6 +1,7 @@
 """Raport D-042: ścieżki spoza repozytorium, kopie przykładu i różnice F1 parami."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -191,7 +192,7 @@ def test_report_refuses_runs_without_d042_meta_or_with_wrong_example(
     with pytest.raises(ScoringError, match="brak pola path_example"):
         report([old], GOLD, lambda task: tree)
     wrong = _write_run(tmp_path, "fixed", _run_records(tasks, "setup.py", "setup.py"))
-    with pytest.raises(ScoringError, match="oczekiwano 'src/app.py'"):
+    with pytest.raises(ScoringError, match=re.escape("oczekiwano 'src/app.py'")):
         report([wrong], GOLD, lambda task: tree)
 
 

@@ -93,25 +93,25 @@ def test_validate_loopback_url_accepts_local_http(raw: str, expected: str) -> No
 
 
 @pytest.mark.parametrize(
-    "raw",
+    ("raw", "expected"),
     [
-        "",
-        "   ",
-        "https://127.0.0.1:8080",
-        "http://example.com:8080",
-        "http://192.168.1.10:8080",
-        "http://user:pass@127.0.0.1:8080",
-        "http://@127.0.0.1:8080",
-        "http://127.0.0.1:8080?",
-        "http://127.0.0.1:8080#",
-        "http://127.0.0.1:8080?x=1",
-        "http://127.0.0.1:8080#frag",
-        "http://127.0.0.1:99999",
-        "http://127.0.0.1:0",
+        ("", "llama_url"),
+        ("   ", "llama_url"),
+        ("https://127.0.0.1:8080", "llama_url"),
+        ("http://example.com:8080", "llama_url"),
+        ("http://192.168.1.10:8080", "llama_url"),
+        ("http://user:pass@127.0.0.1:8080", "llama_url"),
+        ("http://@127.0.0.1:8080", "llama_url"),
+        ("http://127.0.0.1:8080?", "llama_url"),
+        ("http://127.0.0.1:8080#", "llama_url"),
+        ("http://127.0.0.1:8080?x=1", "llama_url"),
+        ("http://127.0.0.1:8080#frag", "llama_url"),
+        ("http://127.0.0.1:99999", "Port out of range"),
+        ("http://127.0.0.1:0", "llama_url"),
     ],
 )
-def test_validate_loopback_url_rejects_unsafe_or_invalid(raw: str) -> None:
-    with pytest.raises(ValueError):
+def test_validate_loopback_url_rejects_unsafe_or_invalid(raw: str, expected: str) -> None:
+    with pytest.raises(ValueError, match=expected):
         validate_loopback_url(raw)
 
 
@@ -365,7 +365,7 @@ def test_locate_agent_against_loopback_http_server(tmp_path: Path) -> None:
     seen_bodies: list[dict] = []
 
     class _Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             length = int(self.headers["Content-Length"])
             seen_bodies.append(json.loads(self.rfile.read(length)))
             payload = {
@@ -405,7 +405,7 @@ def test_locate_agent_against_loopback_http_server(tmp_path: Path) -> None:
             self.end_headers()
             self.wfile.write(data)
 
-        def log_message(self, *args: object) -> None:
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     httpd = HTTPServer(("127.0.0.1", 0), _Handler)

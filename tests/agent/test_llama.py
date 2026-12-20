@@ -4,6 +4,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -26,9 +27,9 @@ TOOLS = [{"type": "function", "function": {"name": "grep", "parameters": {}}}]
 
 class _Handler(BaseHTTPRequestHandler):
     reply: tuple[int, dict]
-    seen: list[dict] = []
+    seen: ClassVar[list[dict]] = []
 
-    def do_POST(self) -> None:  # noqa: N802 (nazwa z BaseHTTPRequestHandler)
+    def do_POST(self) -> None:
         length = int(self.headers["Content-Length"])
         type(self).seen.append(json.loads(self.rfile.read(length)))
         status, body = type(self).reply
@@ -39,7 +40,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def log_message(self, *args: object) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         return
 
 
@@ -101,7 +102,7 @@ def test_request_and_response(server) -> None:
 
 def test_http_error_is_policy_error(server) -> None:
     _Handler.reply = (400, {"error": "context size exceeded"})
-    with pytest.raises(PolicyError, match="HTTP 400.*context size"):
+    with pytest.raises(PolicyError, match=r"HTTP 400.*context size"):
         _policy(server)([], TOOLS, "auto")
 
 
@@ -284,9 +285,11 @@ def test_server_that_dies_is_reported(tmp_path: Path) -> None:
     fake = tmp_path / "fake-server"
     fake.write_text(f"#!{sys.executable}\nimport sys\nprint('boom')\nsys.exit(3)\n")
     fake.chmod(0o755)
-    with pytest.raises(ModelError, match="kodem 3"):
-        with llama_server(str(fake), tmp_path / "m.gguf", ServerConfig(1024, 1), tmp_path / "l"):
-            pass
+    with (
+        pytest.raises(ModelError, match="kodem 3"),
+        llama_server(str(fake), tmp_path / "m.gguf", ServerConfig(1024, 1), tmp_path / "l"),
+    ):
+        pass
     assert "boom" in (tmp_path / "l").read_text()
 
 

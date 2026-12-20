@@ -82,7 +82,7 @@ def test_konwersja_nie_modyfikuje_wejscia() -> None:
     original = json.loads(json.dumps(MESSAGES))
     converted = sft_messages(MESSAGES)
     assert converted[2]["tool_calls"][0]["function"]["arguments"] == {"pattern": "def bar"}
-    assert MESSAGES == original  # napis JSON zostaje w przebiegu wejściowym
+    assert original == MESSAGES  # napis JSON zostaje w przebiegu wejściowym
     assert isinstance(MESSAGES[2]["tool_calls"][0]["function"]["arguments"], str)
 
 
@@ -329,7 +329,7 @@ def test_limit_tur_bierze_budzet_d020(monkeypatch: pytest.MonkeyPatch) -> None:
     from anna_grep.agent.loop import D020
     from anna_grep.train import select as select_module
 
-    assert select_module.MAX_TOOL_TURNS == D020.max_tool_turns
+    assert D020.max_tool_turns == select_module.MAX_TOOL_TURNS
 
 
 def test_powod_line_f1_wygrywa_z_tool_arguments() -> None:

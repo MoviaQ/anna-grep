@@ -8,7 +8,7 @@ from anna_grep.train.trl_step import MiniRepoEnv, build_dataset, make_synthetic_
 
 
 def _env(tmp_path: Path) -> tuple[MiniRepoEnv, dict]:
-    record, statement = make_synthetic_task(tmp_path / "repo")
+    record, _statement = make_synthetic_task(tmp_path / "repo")
     env = MiniRepoEnv()
     env.reset(repo_path=str(tmp_path / "repo"), gold=record, prompt=[])
     return env, record
