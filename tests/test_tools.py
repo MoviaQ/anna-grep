@@ -214,6 +214,46 @@ def test_glob_symlinks_respect_ignore_and_are_found_in_symlink_only_dir(
     assert only.text.splitlines()[-1].startswith("[pominięto 1 ")
 
 
+def test_glob_handles_huge_depth_without_recursion_error(tools: RepoTools) -> None:
+    result = tools.glob("**/" * 1100 + "*.py")
+    assert "pkg/mod.py" in result.text.splitlines()
+
+
+def test_glob_caps_ignore_file_size(
+    tools: RepoTools, layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("anna_grep.tools._MAX_IGNORE_BYTES", 10)
+    (layout[0] / ".gitignore").write_text("x" * 20 + "\n", encoding="utf-8")
+    with pytest.raises(ToolError, match="za duży"):
+        tools.glob("**/*")
+
+
+def test_glob_prunes_directories_outside_pattern(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    other = layout[0] / "other"
+    other.mkdir()
+    (other / ".gitignore").write_bytes(b"\xff\xfe\n")
+    assert "README.md" in tools.glob("README.md").text.splitlines()
+    assert "pkg/mod.py" in tools.glob("pkg/*.py").text.splitlines()
+
+
+def test_glob_respects_ignore_rgignore_and_skips_fifo(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo = layout[0]
+    (repo / ".ignore").write_text("from_dot_ignore.py\n", encoding="utf-8")
+    (repo / ".rgignore").write_text("from_rgignore.py\n", encoding="utf-8")
+    (repo / "from_dot_ignore.py").write_text("x\n", encoding="utf-8")
+    (repo / "from_rgignore.py").write_text("x\n", encoding="utf-8")
+    os.mkfifo(repo / "pipe.py")
+    listed = tools.glob("*.py").text.splitlines()
+    assert "from_dot_ignore.py" not in listed
+    assert "from_rgignore.py" not in listed
+    assert "pipe.py" not in listed
+    assert "empty.py" in listed
+
+
 def test_glob_and_read_skip_git_dir_case_insensitively(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (repo / ".GIT").mkdir(parents=True)
