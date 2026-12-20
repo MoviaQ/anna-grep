@@ -17,9 +17,7 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-| ID | Zadanie | Właściciel | Stan |
-|---|---|---|---|
-| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | Gałąź `feat/ag-001-shebang`. |
+Brak.
 
 ## Gotowe do wzięcia
 
@@ -57,7 +55,9 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 ## Przegląd
 
-Brak.
+| ID | Zadanie | Autor | Dowód |
+|---|---|---|---|
+| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 
 ## Gotowe
 
