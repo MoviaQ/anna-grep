@@ -14,7 +14,7 @@ from anna_grep.harness.path_example import (
 )
 from anna_grep.tools import Limits, RepoTools
 
-LIMITS = Limits(200, 50, 100, 300, 10.0)
+LIMITS = Limits(200, 50, 100, 300, 10.0, 10.0)
 
 
 def _repo(tmp_path: Path, files: list[str], dirs: tuple[str, ...] = ()) -> RepoTools:

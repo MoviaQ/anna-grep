@@ -19,7 +19,7 @@ from anna_grep.agent.loop import (
 from anna_grep.answer import Location
 from anna_grep.tools import Limits, RepoTools
 
-LIMITS = Limits(200, 50, 100, 300, 10.0)
+LIMITS = Limits(200, 50, 100, 300, 10.0, 10.0)
 
 
 class Scripted:
@@ -188,7 +188,7 @@ def test_policy_error_is_explicit_failure(tools: RepoTools) -> None:
 
 
 def test_truncation_is_visible_to_model(tools: RepoTools, tmp_path: Path) -> None:
-    small = RepoTools(tools.root, Limits(1, 50, 100, 300, 10.0))
+    small = RepoTools(tools.root, Limits(1, 50, 100, 300, 10.0, 10.0))
     policy = Scripted([turn(call("read", 0, path="pkg/mod.py")), finish(("pkg/mod.py", 1, 1))])
     ep = run_episode(policy, small, "x", D020)
     content = next(m for m in policy.seen_messages[1] if m["role"] == "tool")["content"]

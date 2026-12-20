@@ -25,6 +25,10 @@ class ToolError(Exception):
     """Odmowa wykonania narzędzia z czytelnym powodem, który trafia do modelu i do logu."""
 
 
+_GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
+_IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
+
+
 @dataclass(frozen=True)
 class Limits:
     max_read_lines: int
@@ -32,6 +36,7 @@ class Limits:
     max_glob_results: int
     max_line_chars: int
     grep_timeout_s: float
+    glob_timeout_s: float
 
     def __post_init__(self) -> None:
         for name in ("max_read_lines", "max_grep_matches", "max_glob_results", "max_line_chars"):
@@ -40,15 +45,25 @@ class Limits:
                 raise ValueError(f"{name} musi być liczbą całkowitą")
             if value < 1:
                 raise ValueError(f"{name} musi być >= 1")
-        timeout = self.grep_timeout_s
-        valid_timeout = not isinstance(timeout, bool) and isinstance(timeout, (int, float))
-        if valid_timeout:
-            try:
-                valid_timeout = math.isfinite(timeout) and timeout > 0
-            except OverflowError:
-                valid_timeout = False
-        if not valid_timeout:
-            raise ValueError("grep_timeout_s musi być skończoną liczbą > 0")
+        for name in ("grep_timeout_s", "glob_timeout_s"):
+            timeout = getattr(self, name)
+            valid_timeout = not isinstance(timeout, bool) and isinstance(timeout, (int, float))
+            if valid_timeout:
+                try:
+                    valid_timeout = math.isfinite(timeout) and timeout > 0
+                except OverflowError:
+                    valid_timeout = False
+            if not valid_timeout:
+                raise ValueError(f"{name} musi być skończoną liczbą > 0")
+
+
+@dataclass(frozen=True)
+class _IgnoreRule:
+    base: tuple[str, ...]
+    pattern: str
+    negated: bool
+    dir_only: bool
+    anchored: bool
 
 
 @dataclass(frozen=True)
@@ -199,7 +214,8 @@ class RepoTools:
     def glob(self, pattern: str) -> ToolResult:
         """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane.
 
-        Pomija wpisy z `.gitignore` oraz katalogi `.git`, `.venv` i `node_modules` (D-016).
+        Respektuje repo-lokalne pliki ignorowania (`.gitignore`, `.ignore`, `.rgignore`) i pomija
+        katalogi `.git`, `.venv` i `node_modules` (D-016).
         """
         if not isinstance(pattern, str) or pattern == "":
             raise ToolError("wzorzec musi być niepustym napisem")
@@ -216,31 +232,31 @@ class RepoTools:
             raise ToolError(f"wzorzec {pattern!r} nie wybiera plików; podaj np. `*` albo `**/*.py`")
         if any("**" in part and part != "**" for part in pure.parts):
             raise ToolError(f"wzorzec: `**` musi być całym członem ścieżki: {pattern}")
+        # W pathlib 3.12 wzorzec z ukośnikiem na końcu albo `**` na końcu pasuje tylko katalogi.
+        if pattern.endswith("/") or pure.parts[-1] == "**":
+            return ToolResult(text="", truncated=False, omitted=0)
         found: set[str] = set()
         rejected = 0
-        # Katalogi z widocznymi plikami (i korzeń): tylko tam szukamy dowiązań, bo `rg --files`
-        # samych dowiązań nie wypisuje, a katalogi ignorowane są pomijane.
-        scan_dirs: set[PurePosixPath] = {PurePosixPath()}
-        for rel in self._rg_files():
-            rel_path = PurePosixPath(rel)
-            parent = rel_path.parent
-            while parent != PurePosixPath():
-                scan_dirs.add(parent)
-                parent = parent.parent
-            if _glob_matches(rel_path.parts, pure.parts) and self._accept_glob_path(rel, found):
-                rejected += 1
-        for rel_dir in sorted(scan_dirs):
+        for rel in self._list_symlinks():
+            rel_parts = PurePosixPath(rel).parts
             try:
-                with os.scandir(self.root / rel_dir) as entries:
-                    symlinks = [entry.name for entry in entries if entry.is_symlink()]
-            except OSError as exc:
-                raise ToolError(f"nie można odczytać katalogu {rel_dir}: {exc}") from None
-            for name in symlinks:
-                rel = (rel_dir / name).as_posix()
-                if _glob_matches(PurePosixPath(rel).parts, pure.parts) and self._accept_glob_path(
-                    rel, found
-                ):
+                real = self.resolve(rel)
+            except ToolError:
+                if _glob_matches(rel_parts, pure.parts):
                     rejected += 1
+                continue
+            if real.is_file() and _glob_matches(rel_parts, pure.parts):
+                found.add(rel)
+        for rel in self._rg_files():
+            if not _glob_matches(PurePosixPath(rel).parts, pure.parts):
+                continue
+            try:
+                real = self.resolve(rel)
+            except ToolError:
+                rejected += 1
+                continue
+            if real.is_file():
+                found.add(rel)
         ordered = sorted(found)
         shown = ordered[: self.limits.max_glob_results]
         omitted = len(ordered) - len(shown)
@@ -250,8 +266,65 @@ class RepoTools:
             text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
         return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
 
+    def _list_symlinks(self) -> list[str]:
+        """Dowiązania w nieignorowanych katalogach (bez podążania i bez ciężkich katalogów).
+
+        `rg --files` bez `--follow` nie wypisuje dowiązań, a `--follow` wywraca się na zepsutych
+        dowiązaniach, więc dowiązania skanujemy sami i stosujemy repo-lokalne pliki ignorowania.
+        """
+        symlinks: list[str] = []
+        stack: list[tuple[PurePosixPath, tuple[_IgnoreRule, ...]]] = [(PurePosixPath(), ())]
+        while stack:
+            rel_dir, parent_rules = stack.pop()
+            rules = parent_rules + tuple(self._read_ignore_rules(rel_dir))
+            try:
+                with os.scandir(self.root / rel_dir) as entries:
+                    for entry in entries:
+                        if entry.name in _GLOB_SKIP_DIRS:
+                            continue
+                        rel = (rel_dir / entry.name).as_posix()
+                        if entry.is_symlink():
+                            if not _is_ignored(PurePosixPath(rel).parts, False, rules):
+                                symlinks.append(rel)
+                        elif entry.is_dir(follow_symlinks=False) and not _is_ignored(
+                            PurePosixPath(rel).parts, True, rules
+                        ):
+                            stack.append((PurePosixPath(rel), rules))
+            except OSError as exc:
+                raise ToolError(f"nie można odczytać katalogu {rel_dir}: {exc}") from None
+        return sorted(symlinks)
+
+    def _read_ignore_rules(self, rel_dir: PurePosixPath) -> list[_IgnoreRule]:
+        base = rel_dir.parts if rel_dir != PurePosixPath() else ()
+        rules: list[_IgnoreRule] = []
+        directory = self.root / rel_dir
+        for name in _IGNORE_FILES:
+            path = directory / name
+            try:
+                text = path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise ToolError(f"nie można odczytać {name}: {exc}") from None
+            for raw_line in text.splitlines():
+                line = raw_line.rstrip()
+                if not line or line.startswith("#"):
+                    continue
+                negated = line.startswith("!")
+                if negated:
+                    line = line[1:]
+                dir_only = line.endswith("/")
+                if dir_only:
+                    line = line[:-1]
+                if not line:
+                    continue
+                anchored = line.startswith("/") or "/" in line
+                pattern = line.lstrip("/")
+                rules.append(_IgnoreRule(base, pattern, negated, dir_only, anchored))
+        return rules
+
     def _rg_files(self) -> list[str]:
-        """Ścieżki plików z ripgrepa: z `.gitignore`, z ukrytymi, bez ciężkich katalogów."""
+        """Pliki z ripgrepa: repo-lokalne ignorowanie, ukryte, bez ciężkich katalogów."""
         rg = _find_rg("glob")
         args = [
             rg,
@@ -261,47 +334,53 @@ class RepoTools:
             "--no-follow",
             "--hidden",
             "--no-require-git",
-            "--glob=!.git",
-            "--glob=!.venv",
-            "--glob=!node_modules",
+            "--no-ignore-parent",
+            "--no-ignore-global",
         ]
-        try:
-            proc = subprocess.run(
-                args,
-                cwd=self.root,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=self.limits.grep_timeout_s,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise ToolError(
-                f"glob przekroczył limit czasu {self.limits.grep_timeout_s} s"
-            ) from None
-        except OSError as exc:
-            raise ToolError(f"nie można uruchomić glob: {exc}") from None
+        args.extend(f"--glob=!{name}" for name in _GLOB_SKIP_DIRS)
+        proc = self._run_rg(args, tool="glob", timeout_s=self.limits.glob_timeout_s)
         if proc.returncode == 1:
             return []
-        if proc.returncode != 0:
-            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
-            raise ToolError(f"glob zakończył się błędem: {stderr}")
         raw = proc.stdout.split(b"\x00")
         if raw and raw[-1] == b"":
             raw.pop()
         return [os.fsdecode(item) for item in raw if item]
 
-    def _accept_glob_path(self, rel: str, found: set[str]) -> bool:
-        """Dodaje plik do wyniku; True, gdy ścieżka jest poza repozytorium, w `.git` lub zepsuta."""
+    def _run_rg(
+        self,
+        args: list[str],
+        *,
+        tool: str,
+        timeout_s: float,
+        input_data: bytes | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
         try:
-            real = (self.root / rel).resolve(strict=True)
-        except (OSError, RuntimeError):
-            return True
-        rel_parts = PurePosixPath(rel).parts
-        if ".git" in rel_parts or not real.is_relative_to(self.root) or self._is_in_git_dir(real):
-            return True
-        if real.is_file():
-            found.add(rel)
-        return False
+            if input_data is None:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            else:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    input=input_data,
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"{tool} przekroczył limit czasu {timeout_s} s") from None
+        except OSError as exc:
+            raise ToolError(f"nie można uruchomić {tool}: {exc}") from None
+        if proc.returncode not in (0, 1):
+            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
+            raise ToolError(f"{tool} zakończył się błędem: {stderr}")
+        return proc
 
     # --- katalog główny -------------------------------------------------------------------
 
@@ -392,37 +471,11 @@ class RepoTools:
             input_data = data
         else:
             args += ["-e", pattern, "--", target]
-        try:
-            timeout = self.limits.grep_timeout_s
-            if input_data is None:
-                proc = subprocess.run(
-                    args,
-                    cwd=self.root,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    timeout=timeout,
-                    check=False,
-                )
-            else:
-                proc = subprocess.run(
-                    args,
-                    cwd=self.root,
-                    input=input_data,
-                    capture_output=True,
-                    timeout=timeout,
-                    check=False,
-                )
-        except subprocess.TimeoutExpired:
-            raise ToolError(
-                f"grep przekroczył limit czasu {self.limits.grep_timeout_s} s"
-            ) from None
-        except OSError as exc:
-            raise ToolError(f"nie można uruchomić grep: {exc}") from None
+        proc = self._run_rg(
+            args, tool="grep", timeout_s=self.limits.grep_timeout_s, input_data=input_data
+        )
         if proc.returncode == 1:
             return ToolResult(text="", truncated=False, omitted=0)
-        if proc.returncode != 0:
-            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
-            raise ToolError(f"grep zakończył się błędem: {stderr}")
         if not target_is_file:
             try:
                 after_target = self._rel(self.resolve(rel_path)) or "."
@@ -465,6 +518,26 @@ def _find_rg(tool: str) -> str:
             "albo `sudo apt-get install ripgrep` (Linux)"
         )
     return rg
+
+
+def _is_ignored(
+    rel_parts: tuple[str, ...], is_dir: bool, rules: tuple[_IgnoreRule, ...] | list[_IgnoreRule]
+) -> bool:
+    ignored = False
+    for rule in rules:
+        if rule.dir_only and not is_dir:
+            continue
+        if len(rel_parts) < len(rule.base) or rel_parts[: len(rule.base)] != rule.base:
+            continue
+        sub_parts = rel_parts[len(rule.base) :]
+        if not sub_parts:
+            continue
+        if rule.anchored:
+            if _glob_matches(sub_parts, PurePosixPath(rule.pattern).parts):
+                ignored = not rule.negated
+        elif fnmatchcase(sub_parts[-1], rule.pattern):
+            ignored = not rule.negated
+    return ignored
 
 
 def _glob_matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
