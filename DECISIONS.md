@@ -577,3 +577,50 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Co jest w repozytorium:** gotowe pliki SFT (`eval/results/sft-strat300.jsonl`, 2,3 MB; `eval/results/sft-strat600b.jsonl`, 4,9 MB) oraz oba pliki `.meta.json` (`eval/results/rs-strat300x4.jsonl.meta.json`, `eval/results/rs-strat600bx4.jsonl.meta.json`). Surowe pliki przebiegów (`rs-strat300x4.jsonl` 31 MB, `rs-strat600bx4.jsonl` 60 MB) zostają w lokalnym `eval/cache/` (poza git).
 - **Nie sprawdzone:** czy 326 przykładów SFT wystarcza do poprawy `finish` i F1 na zbiorze dev; nie uruchomiono jeszcze treningu SFT z D-046 na tych danych ani ewaluacji po nim.
 
+## D-048: Pierwszy trening SFT (`sft-v1`: LoRA `lr=1e-4`, 2 epoki) i pomiar na `dev-tune`
+
+- **Data:** 2026-12-20
+- **Status:** Wynik pomiaru (odrzucone — regresja względem baseline)
+- **Trening (Colab, `NVIDIA A100-SXM4-40GB`, `anna_grep_commit: c22695d`):**
+  - Dane: `sft-strat300.jsonl` + `sft-strat600b.jsonl` (D-047): 326 rekordów / 232 zadania; do treningu weszło **324** (2 odrzucone > `16384` tokenów; mediana `5648,5`, max `16973`, `104016` tokenów celu).
+  - Hiperparametry: `epochs=2.0`, `lr=1e-4`, `lora_r=16`, `lora_alpha=32`, `grad_accum=8`, `seed=0`, `max_tokens=16384`.
+  - Parametry trenowalne: `25 116 672` z `2 541 873 152` (`0,9881%`).
+  - Czas: `757,7 s` (`82/82` kroków, `12:37`); `train_loss=0,169` (`0,2430` w kroku 5 → `0,1323` w kroku 80).
+  - Artefakt: `adapter.gguf` (`50 274 016` B, 588 tensorów, `adapter.lora.alpha=32.0`, `sha256: 43fedb2bcfe8fdc53b54028bbee4d8d36134845b1e1bf0a97b71d7f91e072f55`) zapisany na Dysku Google w `anna-grep/sft-runs/sft-v1/` (oraz kopia lokalna w `eval/cache/sft-v1/`).
+- **Pomiar na `dev-tune` (50 zadań, M2 Pro Metal, `llama-server` 6e782a1e6, `Q4_K_S`, `temperature=0.0`, `eval/results/agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-43fedb2b.{predictions.jsonl,meta.json,md}`):**
+
+  | wariant | F1 plików [95% CI] | F1 linii [95% CI] | ciasność | awarie | powt. linie | powt. wywołania | puste tury | `glob` | błędy narzędzi | mediana czasu |
+  |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+  | baseline (`path-none`) | 0,701 [0,646; 0,847] | 0,397 [0,346; 0,491] | 0,795 | 1 | 42 | 8 | 0 | 36 | 11 | 10,67 s |
+  | `sft-v1` (LoRA) | 0,657 [0,565; 0,880] | 0,395 [0,297; 0,595] | 0,713 | 5 | 6 | 37 | 5 | 10 | 6 | 15,02 s |
+
+  Uwaga: w trakcie pomiaru `sft-v1` katalog roboczy miał `anna_grep_commit: 38a8b758ea4ba171dfb7eca89b485feed1a93c98-dirty`.
+- **Diagnoza regresji:**
+  - Wszystkie 5 awarii to nieistniejące ścieżki lub katalog w `finish` (`django/template/backends.py`, `src/axes.py`, `doc/sphinx/directives.py`, `sphinx/ext/autodoc`, `sympy/tensor/array.py`); w baseline wszystkie 5 było `ok`.
+  - Objawy przeuczenia przy `temperature=0`: puste tury `0 → 5`, powtórzone identyczne wywołania `8 → 37` (mimo że w danych SFT duplikaty to tylko `0,9%`: 16 / 1715), spadek `glob` `36 → 10` (w SFT `glob` to `5,7%`: 97 / 1715).
+  - Kontrola `fidelity.json` (`bf16` PyTorch vs `Q4_K_S` `llama-server`, 3 prompty): nagłówek GGUF poprawny (`architecture=llama`, `alpha=32.0`, 588 tensorów), `llama-server` aktywnie nakłada adapter (zmienił odpowiedź w `[1] MONAI-2344` z `37..49, 89..109` na `24..125`, wydłużył `prompt eval` w `[0]` z `1,45` na `2,52 ms/tok`), choć `Q4_K_S` różni się od `bf16` już bez adaptera w `[0]`.
+- **Nie sprawdzone:** numeryczna różnica logitów PyTorch vs `llama-server` (sprawdzono tylko tekst dla 3 promptów); czy mniejszy `lr` i 1 epoka (`sft-v2`) usuną zapętlanie i regresję awarii.
+- **Następny krok:** drugi krótki przebieg `sft-v2` (`epochs=1`, `lr=2e-5`, te same dane `c22695d`) na A100 i porównanie na `dev-tune`.
+
+## D-049: Drugi trening SFT (`sft-v2`: LoRA `lr=2e-5`, 1 epoka) i porównanie z `sft-v1`
+
+- **Data:** 2026-12-20
+- **Status:** Wynik pomiaru (odrzucone — mniejszy `lr` i 1 epoka nie usunęły regresji)
+- **Trening (Colab, `NVIDIA A100-SXM4-80GB`, `anna_grep_commit: c22695d`):**
+  - Dane: dokładnie te same 324 przykłady co w D-048 (`--max-tokens 16384`, 2 odrzucone; mediana `5648,5`, max `16973`, `104016` tokenów celu).
+  - Hiperparametry: `epochs=1.0`, `lr=2e-5`, `lora_r=16`, `lora_alpha=32`, `grad_accum=8`, `seed=0`.
+  - Próba na L4 (`23034 MiB`) zakończyła się `CUDA out of memory` w kroku 5 nawet z `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` (zapotrzebowanie ~24,4 GiB przy `--max-tokens 16384`).
+  - Czas na A100-80GB: `358,5 s` (`41/41` kroków, `5:58`); `train_loss=0,207` (`0,2448` w kroku 5 → `0,2222` w kroku 40).
+  - Artefakt: `adapter.gguf` (`50 274 016` B, 588 tensorów, `sha256: f98cc8b025175a26bc3523e07eb59531eef9383f77f56d1e14b0ce4853be7d51`) w `anna-grep/sft-runs/sft-v2/` i lokalnie w `eval/cache/sft-v2/`.
+- **Pomiar na `dev-tune` (50 zadań, M2 Pro Metal, `llama-server` 6e782a1e6, `Q4_K_S`, `temperature=0.0`, `eval/results/agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-f98cc8b0.{predictions.jsonl,meta.json,md}`):**
+
+  | wariant | F1 plików (≤100 / bez progu) | F1 linii (≤100 / bez progu) | ciasność (≤100) | awarie | powt. linie | powt. wywołania | puste tury | `glob` | mediana czasu |
+  |---|---|---|---|---:|---:|---:|---:|---:|---:|
+  | baseline (`path-none`) | **0,701** / **0,701** | 0,397 / 0,397 | **0,797** | **1** | 42 | **8** | **0** | **36** | **10,67 s** |
+  | `sft-v1` (2 ep, `lr=1e-4`) | 0,657 / 0,657 | 0,395 / 0,395 | 0,719 | 5 | **6** | 37 | 5 | 10 | 15,02 s |
+  | `sft-v2` (1 ep, `lr=2e-5`) | 0,643 / 0,639 | **0,422** / **0,413** | 0,736 | 3 | 3650 | 54 | 8 | 1 | 16,83 s |
+
+- **Ustalenia:**
+  - Obniżenie `lr` (`1e-4 → 2e-5`) i skrócenie do 1 epoki poprawiło **F1 linii** (`0,397 → 0,422` przy `≤100`) i zmniejszyło awarie (`5 → 3`: `django-13794` z `django/template/filters.py`, `django-13821` z `django`, `sphinx-8265` z `.`), **ale nie usunęło problemu**: `F1 plików` nadal poniżej baseline (`0,643`), `powt. wywołania` wzrosły (`8 → 37 → 54`), `puste tury` (`0 → 5 → 8`), `glob` spadł do **`1`** (z `36` w baseline), a `django__django-16263` zapętliło się w `finish` (`[1, 50], [1, 100], [1, 200], [1, 300]...`, razem `3650` powtórzonych linii).
+  - Ponieważ nawet łagodny trening (`train_loss: 0,245 → 0,207`) wywołuje zanik `glob`, puste tury i duplikaty, hipoteza „samo przeuczenie przez zbyt duży `lr`” nie wystarcza. Kolejny krok powinien najpierw sprawdzić numerycznie **`lora_scale` / zgodność logitów PyTorch vs `llama-server`** (albo złączenie `merge_and_unload`) oraz **sam rozkład danych SFT** (brak `django`, tylko `5,7%` `glob`, brak sygnału negatywnego na powtórzenia i wymyślone ścieżki).
+- **Nie sprawdzone:** porównanie `fidelity.json` z `sft-v2` na `llama-server`; złączenie wag (`merge_and_unload`) i porównanie logitów; warianty danych (więcej `glob`, dodanie przykładów z `django`, DPO/GRPO z karą za duplikaty i nieistniejące ścieżki).
