@@ -558,3 +558,22 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - Pętla treningu na małym losowym modelu tej architektury (CPU): strata > 0 i spada (11,71 → 11,59), adapter się zapisuje.
 
 **Nie sprawdzone:** trening na prawdziwych wagach i pamięć GPU (przykłady do ~8 tys. tokenów, słownik 130 560: same logity to ~4 GB w fp32). Schemat `finish` z D-045 (typy w TRL) tu nie dotyczy: SFT bierze `tools` z rekordów, czyli `TOOL_SPECS`.
+
+## D-047: Zebrane przebiegi i selekcja SFT (904 zadania, 326 przykładów)
+
+- **Data:** 2026-12-20
+- **Status:** Wynik pomiaru / zebrania danych
+- **Model zbierający:** `minicpm5-2b-q4_k_s` (`openbmb/MiniCPM5-2B-GGUF`, Q4_K_S, `sha256: bf4493ab…41ad`), `llama-server` 6e782a1e6 (M2 Pro, Metal), `temperature=0.8`, `samples=4`, budżet D-020 (`max_tool_turns=4`, `max_calls_per_turn=8`).
+- **Zbiór zadań:** SWE-Gym (`--problems-dataset swegym`, bez nakładania ze SWE-bench Verified). Oba przebiegi są rozłączne (0 wspólnych zadań).
+
+| plik przebiegów | zadania | przebiegi | `ok` / `failed` | `file_f1 > 0` | `file_f1 = 1.0` | śr. `file_f1` | plik SFT (w `eval/results/`) | zadania SFT | przykłady SFT |
+|---|---:|---:|---|---:|---:|---:|---|---:|---:|
+| `rs-strat300x4.jsonl` | 304 | 1216 | 1196 / 20 | 939 | 460 | 0,611 | `sft-strat300.jsonl` | 77 | 109 |
+| `rs-strat600bx4.jsonl` | 600 | 2400 | 2354 / 46 | 1889 | 886 | 0,616 | `sft-strat600b.jsonl` | 155 | 217 |
+| **razem (rozłączne)** | **904** | **3616** | **3550 / 66** | **2828** | **1346** | **—** | **—** | **232** | **326** |
+
+- **Przebieg `rs-strat600bx4.jsonl`:** commit `0b79cc0` (`fix/collect-meta-resume`). Przerwany po 39 próbach (2026-12-19 16:59), wznowiony (17:04) z pominięciem gotowych 39 prób, zakończony czysto 2026-12-20 03:55 (`2361 nowych przebiegów, 39 pominięto`).
+- **Odrzucenia w selekcji `rs-strat600bx4.jsonl` (`anna_grep.train.select`):** `status 46`, `budget 1`, `rejected_locations 40`, `file_f1 1435`, `line_f1 527`, `tool_turns 0`, `tool_arguments 0`, `duplicate 118`, `limit 16`.
+- **Co jest w repozytorium:** gotowe pliki SFT (`eval/results/sft-strat300.jsonl`, 2,3 MB; `eval/results/sft-strat600b.jsonl`, 4,9 MB) oraz oba pliki `.meta.json` (`eval/results/rs-strat300x4.jsonl.meta.json`, `eval/results/rs-strat600bx4.jsonl.meta.json`). Surowe pliki przebiegów (`rs-strat300x4.jsonl` 31 MB, `rs-strat600bx4.jsonl` 60 MB) zostają w lokalnym `eval/cache/` (poza git).
+- **Nie sprawdzone:** czy 326 przykładów SFT wystarcza do poprawy `finish` i F1 na zbiorze dev; nie uruchomiono jeszcze treningu SFT z D-046 na tych danych ani ewaluacji po nim.
+
