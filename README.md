@@ -2,7 +2,7 @@
 
 Mały, lokalny pomocnik dla agentów programistycznych: po opisie zadania znajduje w repozytorium pliki i zakresy linii, które trzeba przeczytać. Ma działać jako serwer MCP (Claude Code, Codex, OpenCode).
 
-**Status:** w budowie. Harness ewaluacji ma wzorzec (gold), metryki i pierwszy baseline bez modelu ([wynik na `dev-tune`](eval/results/rg-dev-tune.md)). Modelu jeszcze nie ma.
+**Status:** w budowie. Harness ewaluacji ma wzorzec (gold), metryki i baseline'y: `rg` ([wynik na `dev-tune`](eval/results/rg-dev-tune.md)) oraz pętlę agenta z MiniCPM5-2B (D-023, D-043; [wynik na `dev-select`](eval/results/agent-minicpm5-2b-q4_k_s-dev-select.md)). Działa komenda [`anna-grep locate`](#wyszukiwanie-pojedynczego-zapytania-cli-i-integracja-z-windup-gate) w trybach `agent` i `rg`. Potok SFT jest gotowy, ale pierwsze dwa adaptery (`sft-v1`, `sft-v2`) dały regresję względem modelu bazowego na `dev-tune` (D-048, D-049) — wersji z douczonymi wagami jeszcze nie ma.
 
 Cel i przyjęte decyzje: [DECISIONS.md](DECISIONS.md).
 
