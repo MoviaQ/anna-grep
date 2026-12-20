@@ -624,3 +624,29 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - Obniżenie `lr` (`1e-4 → 2e-5`) i skrócenie do 1 epoki poprawiło **F1 linii** (`0,397 → 0,422` przy `≤100`) i zmniejszyło awarie (`5 → 3`: `django-13794` z `django/template/filters.py`, `django-13821` z `django`, `sphinx-8265` z `.`), **ale nie usunęło problemu**: `F1 plików` nadal poniżej baseline (`0,643`), `powt. wywołania` wzrosły (`8 → 37 → 54`), `puste tury` (`0 → 5 → 8`), `glob` spadł do **`1`** (z `36` w baseline), a `django__django-16263` zapętliło się w `finish` (`[1, 50], [1, 100], [1, 200], [1, 300]...`, razem `3650` powtórzonych linii).
   - Ponieważ nawet łagodny trening (`train_loss: 0,245 → 0,207`) wywołuje zanik `glob`, puste tury i duplikaty, hipoteza „samo przeuczenie przez zbyt duży `lr`” nie wystarcza. Kolejny krok powinien najpierw sprawdzić numerycznie **`lora_scale` / zgodność logitów PyTorch vs `llama-server`** (albo złączenie `merge_and_unload`) oraz **sam rozkład danych SFT** (brak `django`, tylko `5,7%` `glob`, brak sygnału negatywnego na powtórzenia i wymyślone ścieżki).
 - **Nie sprawdzone:** porównanie `fidelity.json` z `sft-v2` na `llama-server`; złączenie wag (`merge_and_unload`) i porównanie logitów; warianty danych (więcej `glob`, dodanie przykładów z `django`, DPO/GRPO z karą za duplikaty i nieistniejące ścieżki).
+
+## D-050: Kontrola pomiaru i zgodność adaptera PyTorch vs `llama-server` (`sft-v2`)
+
+- **Data:** 2026-12-20
+- **Status:** Wynik pomiaru
+- **Pytanie:** czy regresja `sft-v1`/`sft-v2` (D-048, D-049) to efekt wag adaptera, czy pomiaru (zmiany kodu między baseline a przebiegami z adapterem, wczytanie adaptera, błąd `llama-server` przy nakładaniu LoRA).
+- **Krok 1 — kontrola pomiaru (`dev-tune`, 50 zadań, M2 Pro Metal, `llama-server` 6e782a1e6, `Q4_K_S`, `temperature=0.0`):**
+  - Baseline powtórzony na `c681a48` (czysty commit): na **50/50** zadaniach identyczne wywołania narzędzi (nazwa i argumenty), identyczne `locations` i `status` jak w zapisanym baseline z `d0fb760`. Plików nie zapisano osobno (są bajt w bajt tym samym wynikiem modelu).
+  - Adapter `sft-v2` wczytany ze skalą `0` (`--lora-scale 0` → `--lora-scaled adapter.gguf:0.0`): także **50/50** identyczne z baseline (`eval/results/agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-f98cc8b0-x0.*`; `-dirty` w meta to wyłącznie chwilowo usunięte pliki wyników baseline, nie kod).
+  - Wniosek: pomiar jest deterministyczny, zmiany kodu między `d0fb760` a `c681a48` nie zmieniają zachowania agenta, a samo wczytanie adaptera nic nie zmienia. Różnice `sft-v1`/`sft-v2` pochodzą wyłącznie z wag adaptera.
+- **Krok 2 — zgodność PyTorch vs `llama-server` (`eval/fidelity/lora_fidelity.py`, wyniki `eval/fidelity/sft-v2-*.json`):**
+  - Metoda: 9 punktów decyzyjnych z danych SFT (2 rekordy, `seed=0`), te same identyfikatory tokenów w obu silnikach; rozkład wyboru narzędzia po `<function name="` (`grep` = `g`+`rep`, pozostałe to jeden token). PyTorch bf16 (MPS), adapter z `adapter.gguf` (odwrócona permutacja q/k sprawdzona na warstwie 0: `unpermute(GGUF F16) == HF` z błędem `3e-8`). `llama-server` F16 i `Q4_K_S` z `--lora`, skala `0`/`1` w żądaniu (`/lora-adapters` potwierdza wczytanie).
+  - Wyniki (średnio na 9 punktach; zmiana log-prawdopodobieństwa narzędzia z danych, całkowite przesunięcie rozkładu narzędzi, TV):
+
+    | silnik | Δ logp celu | TV | punkt 0: `glob` base → lora |
+    |---|---:|---:|---|
+    | PyTorch bf16, adapter scalony z wagami (`sft-v2-fid-torch-merged-bf16.json`, wcześniejsza wersja skryptu: `W += 2·B·A` w bf16) | 0,157 | 0,065 | 0,285 → 0,050 |
+    | PyTorch bf16, adapter doliczany w fp32 (`sft-v2-fid-torch-fp32.json`) | 0,274 | 0,097 | 0,285 → 0,011 |
+    | `llama-server` F16 | 0,388 | 0,118 | 0,271 → 0,004 |
+    | `llama-server` `Q4_K_S` | 0,251 | 0,074 | 0,017 → 0,002 |
+
+  - PyTorch (fp32, bez scalania) i `llama-server` F16 zgadzają się: największa różnica prawdopodobieństwa narzędzia z adapterem `0,088`, bez adaptera `0,073` (szum bf16 vs f16). Kierunek zmian ten sam we wszystkich 9 punktach. **`llama-server` nakłada adapter poprawnie**; zanik `glob` i przesunięcie w stronę `grep`/`read` to zachowanie wyuczone przez adapter, nie błąd inferencji.
+  - Scalenie adaptera z wagami w bf16 gubi około połowy efektu (Δ logp `0,157` zamiast `0,274`): poprawki LoRA są mniejsze niż precyzja bf16. Pomysł `merge_and_unload` z D-049 trzeba robić w fp32/f16, nie w bf16.
+  - `Q4_K_S` bez adaptera różni się od bf16 bardziej niż adapter zmienia model (punkt 0: `glob` `0,27` w F16 vs `0,02` w `Q4_K_S`; punkt 7: `grep` `0,51` vs `0,73`). Trening widzi model bf16, a pomiar używa `Q4_K_S`.
+- **Nie sprawdzone:** konwersja PEFT → GGUF (`convert_lora_to_gguf.py`): oryginalny `adapter_model.safetensors` jest na Dysku, nie lokalnie, więc PyTorch używa wag odczytanych z GGUF; tylko 9 punktów decyzyjnych i tylko z danych treningowych (pełne 74 punkty przerwane: brak pamięci na M2 Pro 16 GB, intensywne użycie swapu); `sft-v1` nie badany tym narzędziem.
+- **Następny krok (do decyzji):** krok 3 z oceny — dane lub metoda treningu. Pomiar i inferencja są wykluczone jako przyczyna regresji.
