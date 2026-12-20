@@ -100,20 +100,24 @@ def test_validate_loopback_url_accepts_local_http(raw: str, expected: str) -> No
         ("https://127.0.0.1:8080", "http://"),
         ("http://example.com:8080", "127.0.0.1 lub localhost"),
         ("http://192.168.1.10:8080", "127.0.0.1 lub localhost"),
-        ("http://user:pass@127.0.0.1:8080", "poświadczeń"),
+        ("http://user:secret@127.0.0.1:8080?api_key=SECRET", "poświadczeń"),
         ("http://@127.0.0.1:8080", "poświadczeń"),
         ("http://127.0.0.1:8080?", "poświadczeń"),
         ("http://127.0.0.1:8080#", "poświadczeń"),
         ("http://127.0.0.1:8080?x=1", "poświadczeń"),
         ("http://127.0.0.1:8080#frag", "poświadczeń"),
+        ("http://127.0.0.1:8080/a b", "białych znaków"),
+        ("http://127.0.0.1:8080/a\nb", "białych znaków"),
         ("http://127.0.0.1:99999", "nieprawidłowy port w llama_url"),
         ("http://127.0.0.1:0", "nieprawidłowy port w llama_url"),
         ("http://127.0.0.1:abc", "nieprawidłowy port w llama_url"),
     ],
 )
 def test_validate_loopback_url_rejects_unsafe_or_invalid(raw: str, expected: str) -> None:
-    with pytest.raises(ValueError, match=expected):
+    with pytest.raises(ValueError, match=expected) as exc_info:
         validate_loopback_url(raw)
+    msg = str(exc_info.value)
+    assert "SECRET" not in msg and "secret" not in msg and "example.com" not in msg
 
 
 def test_resolve_model_config() -> None:
@@ -525,3 +529,9 @@ def test_locate_input_validation(tmp_path: Path) -> None:
         LocateOptions(max_files=0)
     with pytest.raises(ValueError, match="timeout_s"):
         LocateOptions(timeout_s=0)
+    with pytest.raises(ValueError, match="timeout_s"):
+        LocateOptions(timeout_s="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="budget"):
+        LocateOptions(budget="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="limits"):
+        LocateOptions(limits="bad")  # type: ignore[arg-type]

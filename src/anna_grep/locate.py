@@ -57,6 +57,12 @@ class LocateOptions:
         _validate_positive_int("max_snippet_chars", self.max_snippet_chars)
         _validate_positive_int("max_tokens", self.max_tokens)
         _validate_positive_float("timeout_s", self.timeout_s)
+        if not isinstance(self.budget, Budget):
+            raise ValueError("budget musi być instancją Budget")
+        if self.limits is not None and not isinstance(self.limits, Limits):
+            raise ValueError("limits musi być instancją Limits albo None")
+        if self.path_example is not None and not isinstance(self.path_example, str):
+            raise ValueError("path_example musi być napisem albo None")
 
 
 @dataclass(frozen=True)
@@ -137,25 +143,31 @@ class LocateResult:
 
 
 def validate_loopback_url(url: str) -> str:
-    """Weryfikuje, że adres `llama-server` to lokalny HTTP na loopback (127.0.0.1/localhost)."""
+    """Weryfikuje, że adres `llama-server` to lokalny HTTP na loopback (127.0.0.1/localhost).
+
+    Komunikaty błędów celowo nie zawierają wartości `url`, żeby nie wyciekały poświadczenia
+    ani parametry query.
+    """
     if not isinstance(url, str) or not url.strip():
         raise ValueError("llama_url musi być niepustym adresem URL")
     stripped = url.strip()
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
+        raise ValueError("llama_url nie może zawierać białych znaków ani znaków sterujących")
     if "?" in stripped or "#" in stripped:
-        raise ValueError(f"llama_url nie może zawierać poświadczeń, query ani fragmentu: {url!r}")
-    parsed = urlparse(stripped)
-    if parsed.scheme != "http":
-        raise ValueError(f"llama_url musi używać http:// na loopback, otrzymano: {url!r}")
-    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
-        raise ValueError(f"llama_url nie może zawierać poświadczeń, query ani fragmentu: {url!r}")
-    if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
-        raise ValueError(f"llama_url musi wskazywać 127.0.0.1 lub localhost, otrzymano: {url!r}")
+        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
     try:
+        parsed = urlparse(stripped)
         port = parsed.port if parsed.port is not None else 80
     except ValueError:
-        raise ValueError(f"nieprawidłowy port w llama_url: {url!r}") from None
+        raise ValueError("nieprawidłowy port w llama_url") from None
+    if parsed.scheme != "http":
+        raise ValueError("llama_url musi używać http:// na loopback")
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
+    if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
+        raise ValueError("llama_url musi wskazywać 127.0.0.1 lub localhost")
     if not 1 <= port <= 65535:
-        raise ValueError(f"nieprawidłowy port w llama_url: {url!r}")
+        raise ValueError("nieprawidłowy port w llama_url")
     base_path = parsed.path.rstrip("/")
     return f"http://127.0.0.1:{port}{base_path}"
 
@@ -190,7 +202,12 @@ def _validate_positive_int(name: str, value: int) -> None:
 
 
 def _validate_positive_float(name: str, value: float) -> None:
-    if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
         raise ValueError(f"{name} musi być skończoną liczbą > 0")
 
 

@@ -303,3 +303,34 @@ def test_finish_over_location_limit_is_refused(tools: RepoTools) -> None:
     ep = run_episode(policy, tools, "bug", D020)
     assert ep.status == "failed" and "limit 10" in (ep.reason or "")
     assert ep.locations == []
+
+
+def test_budget_rejects_bool_and_nan() -> None:
+    with pytest.raises(ValueError, match="całkowitą"):
+        Budget(True, 1)
+    with pytest.raises(ValueError, match="całkowitą"):
+        Budget(float("nan"), 1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="całkowitą"):
+        Budget(1, False)
+
+
+def test_seen_record_uses_resolved_path_without_re_resolving(
+    tools: RepoTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from anna_grep.agent.loop import _Seen
+    from anna_grep.tools import ToolError, ToolResult
+
+    def _boom(self: RepoTools, rel_path: str) -> Path:
+        raise AssertionError("tools.resolve nie powinno być wołane drugi raz")
+
+    monkeypatch.setattr(RepoTools, "resolve", _boom)
+    seen = _Seen()
+    files = seen.record(
+        "read",
+        ToolResult(text="1: x\n2: y", truncated=False, omitted=0, resolved_path="pkg/mod.py"),
+    )
+    assert files == {"pkg/mod.py"}
+    assert seen.lines == {"pkg/mod.py": {1, 2}}
+
+    with pytest.raises(ToolError, match="brak rozwiązanej ścieżki"):
+        seen.record("read", ToolResult(text="1: x", truncated=False, omitted=0))

@@ -44,8 +44,10 @@ class Budget:
     max_calls_per_turn: int
 
     def __post_init__(self) -> None:
-        if self.max_tool_turns < 1 or self.max_calls_per_turn < 1:
-            raise ValueError("budżet musi być >= 1")
+        for name in ("max_tool_turns", "max_calls_per_turn"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError("budżet musi być liczbą całkowitą >= 1")
 
 
 D020 = Budget(max_tool_turns=4, max_calls_per_turn=8)
@@ -154,12 +156,12 @@ class _Seen:
     def __init__(self) -> None:
         self.lines: dict[str, set[int]] = {}
 
-    def record(
-        self, name: str, args: dict[str, Any], result: ToolResult, tools: RepoTools
-    ) -> set[str]:
+    def record(self, name: str, result: ToolResult) -> set[str]:
         files: set[str] = set()
         if name == "read":
-            path = tools.resolve(args["path"]).relative_to(tools.root).as_posix()
+            if result.resolved_path is None:
+                raise ToolError("brak rozwiązanej ścieżki dla wyniku read")
+            path = result.resolved_path
             numbers = {int(m.group(1)) for m in _READ_ROW.finditer(result.text)}
             self.lines.setdefault(path, set()).update(numbers)
             files.add(path)
@@ -378,7 +380,7 @@ def run_episode(
                     content = f"Błąd: {exc}"
                 else:
                     done_calls[key] = log.index
-                    files |= seen.record(call.name, args, result, tools)
+                    files |= seen.record(call.name, result)
                     content = _render(result)
                     log.calls.append(
                         CallLog(

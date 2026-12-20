@@ -10,7 +10,10 @@ Wartości limitów nie mają wartości domyślnych, bo D-015 każe je wyznaczyć
 
 from __future__ import annotations
 
+import math
+import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -30,10 +33,19 @@ class Limits:
 
     def __post_init__(self) -> None:
         for name in ("max_read_lines", "max_grep_matches", "max_glob_results", "max_line_chars"):
-            if getattr(self, name) < 1:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} musi być liczbą całkowitą")
+            if value < 1:
                 raise ValueError(f"{name} musi być >= 1")
-        if self.grep_timeout_s <= 0:
-            raise ValueError("grep_timeout_s musi być > 0")
+        timeout = self.grep_timeout_s
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ValueError("grep_timeout_s musi być skończoną liczbą > 0")
 
 
 @dataclass(frozen=True)
@@ -41,6 +53,7 @@ class ToolResult:
     text: str
     truncated: bool
     omitted: int  # ile pozycji (linii, trafień, ścieżek) pominięto przez limit
+    resolved_path: str | None = None  # kanoniczna ścieżka względna dla `read` (bez wyścigu w logu)
 
 
 class RepoTools:
@@ -86,12 +99,42 @@ class RepoTools:
 
     # --- read ----------------------------------------------------------------------------
 
-    def read_lines(self, rel_path: str) -> list[str]:
-        """Linie pliku tekstowego UTF-8 (bez `\\n` i końcowego `\\r`), numerowane jak w gicie."""
+    def _read_lines_with_path(self, rel_path: str) -> tuple[str, list[str]]:
+        """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU)."""
         real = self.resolve(rel_path)
-        if not real.is_file():
-            raise ToolError(f"to nie jest plik: {rel_path}")
-        data = real.read_bytes()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        try:
+            before = os.lstat(real)
+            if not stat.S_ISREG(before.st_mode):
+                raise ToolError(f"to nie jest plik: {rel_path}")
+            fd = os.open(real, flags)
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ToolError(f"to nie jest plik: {rel_path}")
+            if (st.st_dev, st.st_ino) != (before.st_dev, before.st_ino):
+                raise ToolError(f"plik zmienił się w trakcie otwierania: {rel_path}")
+            after = real.resolve(strict=True)
+            if not after.is_relative_to(self.root) or self._is_in_git_dir(after):
+                raise ToolError(f"ścieżka wyszła poza repozytorium podczas odczytu: {rel_path}")
+            after_st = os.lstat(after)
+            if (after_st.st_dev, after_st.st_ino) != (st.st_dev, st.st_ino):
+                raise ToolError(f"plik zmienił się w trakcie otwierania: {rel_path}")
+        except (OSError, RuntimeError) as exc:
+            os.close(fd)
+            raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+        except ToolError:
+            os.close(fd)
+            raise
+
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                data = stream.read()
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
         if b"\x00" in data:
             raise ToolError(f"plik binarny: {rel_path}")
         try:
@@ -104,21 +147,25 @@ class RepoTools:
         lines = text.split("\n")
         if lines[-1] == "":
             lines.pop()
-        return [line.removesuffix("\r") for line in lines]
+        return self._rel(after), [line.removesuffix("\r") for line in lines]
+
+    def read_lines(self, rel_path: str) -> list[str]:
+        """Linie pliku tekstowego UTF-8 (bez `\\n` i końcowego `\\r`), numerowane jak w gicie."""
+        return self._read_lines_with_path(rel_path)[1]
 
     def read(self, rel_path: str, start_line: int = 1, end_line: int | None = None) -> ToolResult:
         """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1."""
         _require_int("start_line", start_line)
         if end_line is not None:
             _require_int("end_line", end_line)
-        lines = self.read_lines(rel_path)
+        canonical, lines = self._read_lines_with_path(rel_path)
         n = len(lines)
         if start_line < 1:
             raise ToolError("start_line musi być >= 1")
         if n == 0:
             if start_line != 1 or end_line not in (None, 0):
                 raise ToolError(f"plik jest pusty: {rel_path}")
-            return ToolResult(text="", truncated=False, omitted=0)
+            return ToolResult(text="", truncated=False, omitted=0, resolved_path=canonical)
         if start_line > n:
             raise ToolError(f"start_line {start_line} poza plikiem ({n} linii): {rel_path}")
         last = n if end_line is None else end_line
@@ -129,7 +176,12 @@ class RepoTools:
         stop = min(last, start_line + self.limits.max_read_lines - 1)
         body = [self.format_line(i, lines[i - 1]) for i in range(start_line, stop + 1)]
         omitted = last - stop
-        return ToolResult(text="\n".join(body), truncated=omitted > 0, omitted=omitted)
+        return ToolResult(
+            text="\n".join(body),
+            truncated=omitted > 0,
+            omitted=omitted,
+            resolved_path=canonical,
+        )
 
     # --- glob ----------------------------------------------------------------------------
 

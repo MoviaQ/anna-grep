@@ -246,3 +246,52 @@ def test_top_level_lists_entries_safely(tools: RepoTools) -> None:
     assert "pkg/" in listing and "README.md" in listing and "inner_link.py" in listing
     assert not any(e.startswith((".git", "link_file", "link_dir", "loop_")) for e in listing)
     assert listing[-1] == "[pominięto 4 dowiązań poza repozytorium lub zepsutych]"
+
+
+def test_limits_reject_bool_float_and_nan() -> None:
+    with pytest.raises(ValueError, match="max_read_lines"):
+        Limits(True, 10, 10, 10, 1.0)
+    with pytest.raises(ValueError, match="max_grep_matches"):
+        Limits(10, 1.5, 10, 10, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="grep_timeout_s"):
+        Limits(10, 10, 10, 10, float("nan"))
+    with pytest.raises(ValueError, match="grep_timeout_s"):
+        Limits(10, 10, 10, 10, True)
+
+
+def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET\n", encoding="utf-8")
+    target = repo / "app.py"
+    target.write_text("hello\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS)
+
+    assert t.read("app.py").resolved_path == "app.py"
+
+    # Brak uprawnień (OSError) musi zamienić się w ToolError, nie uciec jako PermissionError.
+    real_open = os.open
+
+    def _deny_open(path: os.PathLike[str] | str, flags: int, *args: object, **kwargs: object):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "open", _deny_open)
+    with pytest.raises(ToolError, match="nie można odczytać pliku"):
+        t.read_lines("app.py")
+    monkeypatch.setattr(os, "open", real_open)
+
+    # Podmiana pliku na symlink tuż po `resolve()` musi zostać zablokowana przez O_NOFOLLOW.
+    orig_resolve = RepoTools.resolve
+
+    def _swap_after_resolve(self: RepoTools, rel_path: str) -> Path:
+        resolved = orig_resolve(self, rel_path)
+        resolved.unlink()
+        resolved.symlink_to(secret)
+        return resolved
+
+    monkeypatch.setattr(RepoTools, "resolve", _swap_after_resolve)
+    with pytest.raises(ToolError, match=r"to nie jest plik|nie można odczytać pliku"):
+        t.read_lines("app.py")

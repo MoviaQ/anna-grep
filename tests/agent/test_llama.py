@@ -297,3 +297,88 @@ def test_server_config_args() -> None:
     args = ServerConfig(context=32768, threads=4).args()
     assert args[:4] == ["--ctx-size", "32768", "--threads", "4"]
     assert "--jinja" in args and args[args.index("--parallel") + 1] == "1"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {"choices": []},
+        {"choices": [{"message": None}]},
+        {"choices": [{"message": {"tool_calls": "bad"}}]},
+        {"choices": [{"message": {"tool_calls": [None]}}]},
+        {"choices": [{"message": {"tool_calls": [{"function": None}]}}]},
+        {"choices": [{"message": {"tool_calls": [{"function": {"name": ""}}]}}]},
+        {
+            "choices": [
+                {"message": {"tool_calls": [{"function": {"name": "grep", "arguments": 123}}]}}
+            ]
+        },
+        {"choices": [{"message": {"content": 123}}]},
+        {"choices": [{"message": {"content": "ok"}, "finish_reason": 9}]},
+        {"choices": [{"message": {"content": "ok"}}], "usage": []},
+        {"choices": [{"message": {"content": "ok"}}], "timings": []},
+    ],
+)
+def test_parse_response_rejects_malformed_shapes(payload: object) -> None:
+    with pytest.raises(PolicyError):
+        parse_response(payload)
+
+
+def test_policy_ignores_proxy_and_refuses_redirects(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Proxy na martwy port nie może przechwycić żądania loopback.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    _Handler.reply = (200, OK)
+    turn = _policy(server)([{"role": "user", "content": "hi"}], TOOLS, "auto")
+    assert turn.tool_calls[0].name == "grep"
+
+    # Przekierowanie 302 musi zakończyć się PolicyError bez podążania za Location.
+    class _RedirectHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:9/evil")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    redir = HTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    thread = threading.Thread(target=redir.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(PolicyError, match="HTTP 302"):
+            _policy(redir)([{"role": "user", "content": "hi"}], TOOLS, "auto")
+    finally:
+        redir.shutdown()
+        redir.server_close()
+
+
+def test_policy_turns_invalid_json_and_utf8_into_policy_error() -> None:
+    class _RawHandler(BaseHTTPRequestHandler):
+        raw: bytes = b""
+
+        def do_POST(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(type(self).raw)))
+            self.end_headers()
+            self.wfile.write(type(self).raw)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    httpd = HTTPServer(("127.0.0.1", 0), _RawHandler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for bad in (b"", b"{broken", b"\xff\xfe"):
+            _RawHandler.raw = bad
+            with pytest.raises(PolicyError, match="niepoprawny JSON"):
+                _policy(httpd)([{"role": "user", "content": "hi"}], TOOLS, "auto")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
