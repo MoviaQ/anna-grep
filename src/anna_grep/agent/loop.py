@@ -30,6 +30,7 @@ from anna_grep.answer import Location, validate_answer
 from anna_grep.tools import RepoTools, ToolError, ToolResult
 
 FINISH = "finish"
+NO_VALID_LOCATIONS = "no_valid_locations"
 # Krok tylko-odpowiedź (D-034, D-035): gramatyka serwera dopuszcza wyłącznie `finish`,
 # a lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada.
 FINISH_CHOICE: dict[str, Any] = {"type": "function", "function": {"name": FINISH}}
@@ -129,6 +130,7 @@ class Episode:
     answer_lines_seen: int  # linie odpowiedzi, które model widział w wynikach narzędzi (D-015)
     answer_lines_total: int
     messages: list[dict[str, Any]]
+    reason_code: str | None = None
 
     @property
     def tool_turns(self) -> int:
@@ -261,8 +263,13 @@ def run_episode(
     def finish(status: str, reason: str | None, raw: list[Any] | None) -> Episode:
         checked = validate_answer(raw or [], tools)
         locations = checked.locations
+        reason_code: str | None = None
         if status == "ok" and not locations:
-            status, reason = "failed", "odpowiedź bez poprawnych pozycji"
+            status, reason, reason_code = (
+                "failed",
+                "odpowiedź bez poprawnych pozycji",
+                NO_VALID_LOCATIONS,
+            )
         return Episode(
             status=status,
             reason=reason,
@@ -272,6 +279,7 @@ def run_episode(
             answer_lines_seen=seen.count(locations),
             answer_lines_total=sum(loc.n_lines for loc in locations),
             messages=messages,
+            reason_code=reason_code,
         )
 
     while True:

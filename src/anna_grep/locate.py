@@ -16,42 +16,47 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from anna_grep.agent.llama import MODELS, LlamaServerPolicy
-from anna_grep.agent.loop import D020, Budget, Policy, run_episode
-from anna_grep.answer import Location, truncate, validate_answer
-from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
+from anna_grep.agent.loop import D020, NO_VALID_LOCATIONS, Budget, Policy, run_episode
+from anna_grep.answer import Location, truncate
+from anna_grep.baselines.rg_baseline import run_rg_baseline
+from anna_grep.limits import AGENT_LIMITS, DEFAULT_MAX_LINES, MAX_FILES, RG_LIMITS
 from anna_grep.tools import Limits, RepoTools, ToolError
 
 SCHEMA_VERSION = 1
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 SOURCE_NAME = "anna-grep"
 
-# Domyślne wartości zgodne z D-029 (5 plików, 200 linii) i domyślnym budżetem `windup-gate`
-# (`Policy.max_context_chars = 12_000`). Wszystkie można nadpisać argumentami.
-DEFAULT_MAX_FILES = 5
-DEFAULT_MAX_LINES = 200
+# Domyślny budżet znaków zgodny z `Policy.max_context_chars` w `windup-gate`.
 DEFAULT_MAX_SNIPPET_CHARS = 12_000
 DEFAULT_MAX_TOKENS = 1024  # D-033
 DEFAULT_REQUEST_TIMEOUT_S = 120.0
 
-# Limity narzędzi zgodne z D-032 (bez importu `harness.run_baseline`, żeby nie wciągać `pyarrow`).
-DEFAULT_AGENT_LIMITS = Limits(
-    max_read_lines=200,
-    max_grep_matches=50,
-    max_glob_results=100,
-    max_line_chars=300,
-    grep_timeout_s=10.0,
-)
-DEFAULT_RG_LIMITS = Limits(
-    max_read_lines=100_000,
-    max_grep_matches=MAX_MATCHES,
-    max_glob_results=1_000_000,
-    max_line_chars=500,
-    grep_timeout_s=60.0,
-)
-
 LocateMode = Literal["agent", "rg"]
 LocateStatus = Literal["ok", "abstained", "failed"]
 ItemKind = Literal["file_path", "file_slice"]
+
+
+@dataclass(frozen=True)
+class LocateOptions:
+    """Opcje wyszukiwania i limitowania odpowiedzi dla jednego zapytania."""
+
+    max_files: int = MAX_FILES
+    max_lines: int | None = DEFAULT_MAX_LINES
+    include_snippets: bool = False
+    max_snippet_chars: int = DEFAULT_MAX_SNIPPET_CHARS
+    budget: Budget = D020
+    limits: Limits | None = None
+    max_tokens: int = DEFAULT_MAX_TOKENS
+    timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S
+    path_example: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_positive_int("max_files", self.max_files)
+        if self.max_lines is not None:
+            _validate_positive_int("max_lines", self.max_lines)
+        _validate_positive_int("max_snippet_chars", self.max_snippet_chars)
+        _validate_positive_int("max_tokens", self.max_tokens)
+        _validate_positive_float("timeout_s", self.timeout_s)
 
 
 @dataclass(frozen=True)
@@ -135,13 +140,16 @@ def validate_loopback_url(url: str) -> str:
     """Weryfikuje, że adres `llama-server` to lokalny HTTP na loopback (127.0.0.1/localhost)."""
     if not isinstance(url, str) or not url.strip():
         raise ValueError("llama_url musi być niepustym adresem URL")
-    parsed = urlparse(url.strip())
+    stripped = url.strip()
+    if "?" in stripped or "#" in stripped:
+        raise ValueError(f"llama_url nie może zawierać poświadczeń, query ani fragmentu: {url!r}")
+    parsed = urlparse(stripped)
     if parsed.scheme != "http":
         raise ValueError(f"llama_url musi używać http:// na loopback, otrzymano: {url!r}")
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"llama_url nie może zawierać poświadczeń, query ani fragmentu: {url!r}")
     if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
         raise ValueError(f"llama_url musi wskazywać 127.0.0.1 lub localhost, otrzymano: {url!r}")
-    if parsed.query or parsed.fragment or parsed.username or parsed.password:
-        raise ValueError(f"llama_url nie może zawierać poświadczeń, query ani fragmentu: {url!r}")
     port = parsed.port if parsed.port is not None else 80
     if not 1 <= port <= 65535:
         raise ValueError(f"nieprawidłowy port w llama_url: {url!r}")
@@ -183,12 +191,6 @@ def _validate_positive_float(name: str, value: float) -> None:
         raise ValueError(f"{name} musi być skończoną liczbą > 0")
 
 
-def _clip_line(line: str, max_chars: int) -> str:
-    if len(line) <= max_chars:
-        return line
-    return f"{line[:max_chars]}… [+{len(line) - max_chars} znaków]"
-
-
 def _build_items(
     locations: list[Location],
     tools: RepoTools,
@@ -224,8 +226,13 @@ def _build_items(
         if loc.path not in cache:
             cache[loc.path] = tools.read_lines(loc.path)
         file_lines = cache[loc.path]
+        if loc.start_line < 1 or loc.end_line < loc.start_line or loc.end_line > len(file_lines):
+            raise ToolError(
+                f"zakres {loc.start_line}-{loc.end_line} poza plikiem "
+                f"{loc.path} ({len(file_lines)} linii)"
+            )
         formatted = [
-            f"{line_no}: {_clip_line(file_lines[line_no - 1], tools.limits.max_line_chars)}"
+            tools.format_line(line_no, file_lines[line_no - 1])
             for line_no in range(loc.start_line, loc.end_line + 1)
         ]
         if truncated:
@@ -241,8 +248,7 @@ def _build_items(
                 used += cost
             else:
                 truncated = True
-                rest = formatted[idx:]
-                omitted_chars += len("\n".join(rest))
+                omitted_chars += len("\n".join(formatted[idx:]))
                 break
 
         if kept:
@@ -268,20 +274,30 @@ def _finalize_result(
     locations: list[Location],
     rejected: list[dict[str, Any]],
     tools: RepoTools,
-    max_files: int,
-    max_lines: int | None,
-    include_snippets: bool,
-    max_snippet_chars: int,
+    options: LocateOptions,
     started: float,
     stats: LocateStats,
 ) -> LocateResult:
-    clipped = truncate(locations, max_files=max_files, max_lines=max_lines)
-    items, truncated_snippets, omitted_chars = _build_items(
-        clipped.locations,
-        tools,
-        include_snippets=include_snippets,
-        max_snippet_chars=max_snippet_chars,
-    )
+    clipped = truncate(locations, max_files=options.max_files, max_lines=options.max_lines)
+    try:
+        items, truncated_snippets, omitted_chars = _build_items(
+            clipped.locations,
+            tools,
+            include_snippets=options.include_snippets,
+            max_snippet_chars=options.max_snippet_chars,
+        )
+    except ToolError as exc:
+        return LocateResult(
+            status="failed",
+            reason=f"nie udało się odczytać fragmentu kodu: {exc}",
+            mode=mode,
+            model_version=model_version,
+            rejected=rejected,
+            truncated=clipped.truncated,
+            omitted_lines=clipped.omitted_lines,
+            latency_ms=(time.perf_counter() - started) * 1000,
+            stats=stats,
+        )
     latency_ms = (time.perf_counter() - started) * 1000
     if not items:
         reason = "snippet_budget_exceeded" if truncated_snippets else "no_matches"
@@ -314,95 +330,17 @@ def _finalize_result(
     )
 
 
-def locate(
-    workspace: Path,
+def _run_agent(
+    root: Path,
     query: str,
-    *,
-    mode: LocateMode = "agent",
-    llama_url: str | None = None,
-    model: str | None = None,
-    answer_prefill: str | None = None,
-    budget: Budget = D020,
-    limits: Limits | None = None,
-    max_files: int = DEFAULT_MAX_FILES,
-    max_lines: int | None = DEFAULT_MAX_LINES,
-    include_snippets: bool = False,
-    max_snippet_chars: int = DEFAULT_MAX_SNIPPET_CHARS,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
-    timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
-    path_example: str | None = None,
-    policy: Policy | None = None,
+    policy: Policy,
+    model_version: str,
+    options: LocateOptions,
+    started: float,
 ) -> LocateResult:
-    """Lokalizuje pliki i zakresy linii dla jednego zapytania w repozytorium `workspace`."""
-    if not isinstance(query, str) or not query.strip():
-        raise ValueError("query musi być niepustym napisem")
-    if mode not in ("agent", "rg"):
-        raise ValueError(f"nieznany tryb {mode!r}; dozwolone: 'agent', 'rg'")
-    _validate_positive_int("max_files", max_files)
-    if max_lines is not None:
-        _validate_positive_int("max_lines", max_lines)
-    _validate_positive_int("max_snippet_chars", max_snippet_chars)
-    _validate_positive_int("max_tokens", max_tokens)
-    _validate_positive_float("timeout_s", timeout_s)
-
-    root = Path(workspace)
-    if not root.is_dir():
-        raise ValueError(f"katalog repozytorium nie istnieje: {workspace}")
-
-    started = time.perf_counter()
-
-    if mode == "rg":
-        tools = RepoTools(root, limits or DEFAULT_RG_LIMITS)
-        try:
-            rg_result = run_rg_baseline(tools, query)
-        except ToolError as exc:
-            return LocateResult(
-                status="failed",
-                reason=str(exc),
-                mode="rg",
-                model_version="rg-baseline",
-                latency_ms=(time.perf_counter() - started) * 1000,
-            )
-        raw = [
-            {"path": loc.path, "start_line": loc.start_line, "end_line": loc.end_line}
-            for loc in rg_result.locations
-        ]
-        checked = validate_answer(raw, tools)
-        rejected = [{"index": r.index, "reason": r.reason} for r in checked.rejected]
-        return _finalize_result(
-            mode="rg",
-            model_version="rg-baseline",
-            locations=checked.locations,
-            rejected=rejected,
-            tools=tools,
-            max_files=max_files,
-            max_lines=max_lines,
-            include_snippets=include_snippets,
-            max_snippet_chars=max_snippet_chars,
-            started=started,
-            stats=LocateStats(answer_lines_total=sum(loc.n_lines for loc in checked.locations)),
-        )
-
-    if policy is None:
-        if llama_url is None:
-            raise ValueError("tryb 'agent' wymaga llama_url (adres lokalnego llama-server)")
-        safe_url = validate_loopback_url(llama_url)
-        model_version, resolved_prefill = resolve_model_config(model, answer_prefill)
-        active_policy: Policy = LlamaServerPolicy(
-            base_url=safe_url,
-            max_tokens=max_tokens,
-            temperature=0.0,
-            seed=0,
-            enable_thinking=False,
-            answer_prefill=resolved_prefill,
-            timeout=timeout_s,
-        )
-    else:
-        active_policy = policy
-        model_version = f"custom:{model}" if model else "custom:policy"
-
-    tools = RepoTools(root, limits or DEFAULT_AGENT_LIMITS)
-    episode = run_episode(active_policy, tools, query, budget, path_example=path_example)
+    """Wewnętrzna ścieżka agenta (używana też przez testy jednostkowe z własną `Policy`)."""
+    tools = RepoTools(root, options.limits or AGENT_LIMITS)
+    episode = run_episode(policy, tools, query, options.budget, path_example=options.path_example)
     stats = LocateStats(
         turns=len(episode.turns),
         tool_turns=episode.tool_turns,
@@ -411,7 +349,7 @@ def locate(
         answer_lines_total=episode.answer_lines_total,
     )
     if episode.status != "ok":
-        if episode.reason == "odpowiedź bez poprawnych pozycji":
+        if episode.reason_code == NO_VALID_LOCATIONS:
             return LocateResult(
                 status="abstained",
                 reason="no_matches",
@@ -430,17 +368,75 @@ def locate(
             latency_ms=(time.perf_counter() - started) * 1000,
             stats=stats,
         )
-
     return _finalize_result(
         mode="agent",
         model_version=model_version,
         locations=episode.locations,
         rejected=episode.rejected,
         tools=tools,
-        max_files=max_files,
-        max_lines=max_lines,
-        include_snippets=include_snippets,
-        max_snippet_chars=max_snippet_chars,
+        options=options,
         started=started,
         stats=stats,
     )
+
+
+def locate(
+    workspace: Path,
+    query: str,
+    *,
+    mode: LocateMode = "agent",
+    llama_url: str | None = None,
+    model: str | None = None,
+    answer_prefill: str | None = None,
+    options: LocateOptions | None = None,
+) -> LocateResult:
+    """Lokalizuje pliki i zakresy linii dla jednego zapytania w repozytorium `workspace`."""
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("query musi być niepustym napisem")
+    if mode not in ("agent", "rg"):
+        raise ValueError(f"nieznany tryb {mode!r}; dozwolone: 'agent', 'rg'")
+
+    root = Path(workspace)
+    if not root.is_dir():
+        raise ValueError(f"katalog repozytorium nie istnieje: {workspace}")
+
+    opts = options or LocateOptions()
+    started = time.perf_counter()
+
+    if mode == "rg":
+        tools = RepoTools(root, opts.limits or RG_LIMITS)
+        try:
+            rg_result = run_rg_baseline(tools, query)
+        except ToolError as exc:
+            return LocateResult(
+                status="failed",
+                reason=str(exc),
+                mode="rg",
+                model_version="rg-baseline",
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
+        return _finalize_result(
+            mode="rg",
+            model_version="rg-baseline",
+            locations=rg_result.locations,
+            rejected=[],
+            tools=tools,
+            options=opts,
+            started=started,
+            stats=LocateStats(answer_lines_total=sum(loc.n_lines for loc in rg_result.locations)),
+        )
+
+    if llama_url is None:
+        raise ValueError("tryb 'agent' wymaga llama_url (adres lokalnego llama-server)")
+    safe_url = validate_loopback_url(llama_url)
+    model_version, resolved_prefill = resolve_model_config(model, answer_prefill)
+    policy = LlamaServerPolicy(
+        base_url=safe_url,
+        max_tokens=opts.max_tokens,
+        temperature=0.0,
+        seed=0,
+        enable_thinking=False,
+        answer_prefill=resolved_prefill,
+        timeout=opts.timeout_s,
+    )
+    return _run_agent(root, query, policy, model_version, opts, started)

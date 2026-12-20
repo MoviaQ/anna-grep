@@ -15,12 +15,12 @@ from pathlib import Path
 
 from anna_grep.agent.llama import MODELS
 from anna_grep.agent.loop import D020, Budget
+from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.locate import (
-    DEFAULT_MAX_FILES,
-    DEFAULT_MAX_LINES,
     DEFAULT_MAX_SNIPPET_CHARS,
     DEFAULT_MAX_TOKENS,
     DEFAULT_REQUEST_TIMEOUT_S,
+    LocateOptions,
     locate,
 )
 from anna_grep.tools import ToolError
@@ -34,7 +34,17 @@ def _read_query(args: argparse.Namespace) -> str:
 
 def _cmd_locate(args: argparse.Namespace) -> int:
     query = _read_query(args)
-    budget = Budget(max_tool_turns=args.max_tool_turns, max_calls_per_turn=args.max_calls_per_turn)
+    options = LocateOptions(
+        max_files=args.max_files,
+        max_lines=None if args.no_line_limit else args.max_lines,
+        include_snippets=args.include_snippets,
+        max_snippet_chars=args.max_snippet_chars,
+        budget=Budget(
+            max_tool_turns=args.max_tool_turns, max_calls_per_turn=args.max_calls_per_turn
+        ),
+        max_tokens=args.max_tokens,
+        timeout_s=args.timeout,
+    )
     result = locate(
         args.workspace,
         query,
@@ -42,13 +52,7 @@ def _cmd_locate(args: argparse.Namespace) -> int:
         llama_url=args.llama_url,
         model=args.model,
         answer_prefill=args.answer_prefill,
-        budget=budget,
-        max_files=args.max_files,
-        max_lines=None if args.no_line_limit else args.max_lines,
-        include_snippets=args.include_snippets,
-        max_snippet_chars=args.max_snippet_chars,
-        max_tokens=args.max_tokens,
-        timeout_s=args.timeout,
+        options=options,
     )
     print(result.to_json(), flush=True)
     return 1 if result.status == "failed" else 0
@@ -79,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Prefill znacznika wywołania narzędzia dla własnego modelu (D-038)",
     )
-    loc.add_argument("--max-files", type=int, default=DEFAULT_MAX_FILES)
+    loc.add_argument("--max-files", type=int, default=MAX_FILES)
     loc.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
     loc.add_argument("--no-line-limit", action="store_true", help="Wyłącza limit linii (D-029)")
     loc.add_argument(
@@ -99,13 +103,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.command == "locate":
-            return _cmd_locate(args)
-        parser.error(f"Nieznana komenda: {args.command}")
+        return _cmd_locate(args)
     except (ValueError, ToolError) as exc:
         print(f"anna-grep error: {exc}", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":

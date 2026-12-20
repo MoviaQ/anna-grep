@@ -30,11 +30,10 @@ from dataclasses import dataclass, field
 from anna_grep.answer import Location
 from anna_grep.harness.gold import exclusion_reason
 from anna_grep.harness.regions import RegionError, find_spans
+from anna_grep.limits import MAX_FILES
 from anna_grep.tools import RepoTools, ToolError
 
 MAX_TERMS = 30
-MAX_MATCHES = 2000
-MAX_FILES = 5
 MAX_REGIONS_PER_FILE = 3
 CONTEXT = 3
 

@@ -2,19 +2,35 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from anna_grep.agent.loop import AssistantTurn, PolicyError, ToolCall, ToolChoice
+from anna_grep import locate as locate_mod
+from anna_grep.agent.loop import (
+    NO_VALID_LOCATIONS,
+    AssistantTurn,
+    Episode,
+    PolicyError,
+    ToolCall,
+    ToolChoice,
+)
+from anna_grep.answer import Location
 from anna_grep.cli import main
+from anna_grep.limits import RG_LIMITS
 from anna_grep.locate import (
     SCHEMA_VERSION,
+    LocateOptions,
+    LocateStats,
+    _finalize_result,
+    _run_agent,
     locate,
     resolve_model_config,
     validate_loopback_url,
 )
+from anna_grep.tools import RepoTools, ToolError
 
 
 def _make_repo(tmp_path: Path) -> Path:
@@ -85,6 +101,9 @@ def test_validate_loopback_url_accepts_local_http(raw: str, expected: str) -> No
         "http://example.com:8080",
         "http://192.168.1.10:8080",
         "http://user:pass@127.0.0.1:8080",
+        "http://@127.0.0.1:8080",
+        "http://127.0.0.1:8080?",
+        "http://127.0.0.1:8080#",
         "http://127.0.0.1:8080?x=1",
         "http://127.0.0.1:8080#frag",
         "http://127.0.0.1:99999",
@@ -117,7 +136,9 @@ def test_resolve_model_config() -> None:
 def test_locate_agent_file_paths_contract(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     policy = _FakePolicy(_finish_turn([{"path": "app.py", "start_line": 1, "end_line": 5}]))
-    result = locate(repo, "Bug in compute_invoice_total", mode="agent", policy=policy)
+    result = _run_agent(
+        repo, "Bug in compute_invoice_total", policy, "test:model", LocateOptions(), 0.0
+    )
 
     assert result.status == "ok"
     assert result.reason is None
@@ -158,12 +179,13 @@ def test_locate_agent_snippets_and_char_budget(tmp_path: Path) -> None:
             ]
         )
     )
-    full = locate(
+    full = _run_agent(
         repo,
         "Bug in compute_invoice_total",
-        mode="agent",
-        include_snippets=True,
-        policy=policy,
+        policy,
+        "test:model",
+        LocateOptions(include_snippets=True),
+        0.0,
     )
     assert full.status == "ok"
     assert [i.kind for i in full.items] == ["file_slice", "file_slice"]
@@ -171,13 +193,13 @@ def test_locate_agent_snippets_and_char_budget(tmp_path: Path) -> None:
     assert full.truncated_snippets is False
 
     # Budżet mieści tylko dwie pierwsze linie `app.py` (36 + 1 + 16 = 53 znaki).
-    tight = locate(
+    tight = _run_agent(
         repo,
         "Bug in compute_invoice_total",
-        mode="agent",
-        include_snippets=True,
-        max_snippet_chars=55,
-        policy=policy,
+        policy,
+        "test:model",
+        LocateOptions(include_snippets=True, max_snippet_chars=55),
+        0.0,
     )
     assert tight.status == "ok"
     assert tight.truncated_snippets is True
@@ -189,13 +211,13 @@ def test_locate_agent_snippets_and_char_budget(tmp_path: Path) -> None:
     assert len(tight.items[0].content) <= 55
 
     # Budżet za mały na choćby jedną linię daje jawną abstynencję.
-    tiny = locate(
+    tiny = _run_agent(
         repo,
         "Bug in compute_invoice_total",
-        mode="agent",
-        include_snippets=True,
-        max_snippet_chars=5,
-        policy=policy,
+        policy,
+        "test:model",
+        LocateOptions(include_snippets=True, max_snippet_chars=5),
+        0.0,
     )
     assert tiny.status == "abstained"
     assert tiny.reason == "snippet_budget_exceeded"
@@ -203,7 +225,9 @@ def test_locate_agent_snippets_and_char_budget(tmp_path: Path) -> None:
     assert tiny.truncated_snippets is True
 
 
-def test_locate_agent_truncation_abstain_and_failure(tmp_path: Path) -> None:
+def test_locate_agent_truncation_abstain_and_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = _make_repo(tmp_path)
     two_files = _FakePolicy(
         _finish_turn(
@@ -213,28 +237,127 @@ def test_locate_agent_truncation_abstain_and_failure(tmp_path: Path) -> None:
             ]
         )
     )
-    clipped = locate(repo, "Bug", mode="agent", max_files=1, max_lines=3, policy=two_files)
+    clipped = _run_agent(
+        repo, "Bug", two_files, "test:model", LocateOptions(max_files=1, max_lines=3), 0.0
+    )
     assert clipped.status == "ok"
     assert clipped.truncated is True
     assert clipped.omitted_lines == 4
     assert len(clipped.items) == 1
     assert clipped.items[0].end_line == 3
 
-    empty = locate(
+    empty = _run_agent(
         repo,
         "Bug",
-        mode="agent",
-        policy=_FakePolicy(_finish_turn([{"path": "missing.py", "start_line": 1, "end_line": 1}])),
+        _FakePolicy(_finish_turn([{"path": "missing.py", "start_line": 1, "end_line": 1}])),
+        "test:model",
+        LocateOptions(),
+        0.0,
     )
     assert empty.status == "abstained"
     assert empty.reason == "no_matches"
     assert empty.items == []
     assert len(empty.rejected) == 1
 
-    failed = locate(repo, "Bug", mode="agent", policy=_FakePolicy(PolicyError("serwer padł")))
+    # Klasyfikacja po `reason_code`, niezależnie od tekstu `episode.reason`.
+    def _fake_episode(*_args: object, **_kwargs: object) -> Episode:
+        return Episode(
+            status="failed",
+            reason="zmieniony komunikat",
+            reason_code=NO_VALID_LOCATIONS,
+            locations=[],
+            rejected=[],
+            turns=[],
+            answer_lines_seen=0,
+            answer_lines_total=0,
+            messages=[],
+        )
+
+    monkeypatch.setattr(locate_mod, "run_episode", _fake_episode)
+    abstained = _run_agent(
+        repo, "Bug", _FakePolicy(_finish_turn([])), "test:model", LocateOptions(), 0.0
+    )
+    assert abstained.status == "abstained"
+    assert abstained.reason == "no_matches"
+
+    monkeypatch.undo()
+    failed = _run_agent(
+        repo, "Bug", _FakePolicy(PolicyError("serwer padł")), "test:model", LocateOptions(), 0.0
+    )
     assert failed.status == "failed"
     assert failed.reason == "błąd modelu: serwer padł"
     assert failed.items == []
+
+
+def test_snippet_errors_return_failed_instead_of_escaping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _make_repo(tmp_path)
+    tools = RepoTools(repo, RG_LIMITS)
+
+    # Zakres poza plikiem (np. plik skrócił się po walidacji) → status="failed".
+    oob = _finalize_result(
+        mode="rg",
+        model_version="rg-baseline",
+        locations=[Location("app.py", 1, 999)],
+        rejected=[],
+        tools=tools,
+        options=LocateOptions(include_snippets=True),
+        started=time.perf_counter(),
+        stats=LocateStats(),
+    )
+    assert oob.status == "failed"
+    assert "poza plikiem" in (oob.reason or "")
+
+    # `ToolError` podczas odczytu snippetu przez CLI → exit 1 i JSON `failed`, nie exit 2.
+    def _boom(self: RepoTools, rel_path: str) -> list[str]:
+        raise ToolError("plik zniknął")
+
+    monkeypatch.setattr(
+        locate_mod,
+        "run_rg_baseline",
+        lambda _tools, _query: type("R", (), {"locations": [Location("app.py", 1, 2)]})(),
+    )
+    monkeypatch.setattr(RepoTools, "read_lines", _boom)
+    code = main(
+        [
+            "locate",
+            "--workspace",
+            str(repo),
+            "--query",
+            "Bug in `app`",
+            "--mode",
+            "rg",
+            "--include-snippets",
+        ]
+    )
+    assert code == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "failed"
+    assert "plik zniknął" in out["reason"]
+
+
+def test_rg_mode_does_not_reread_files_for_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    reads: dict[str, int] = {}
+    orig_read_lines = RepoTools.read_lines
+
+    def _counting_read(self: RepoTools, rel_path: str) -> list[str]:
+        reads[rel_path] = reads.get(rel_path, 0) + 1
+        return orig_read_lines(self, rel_path)
+
+    monkeypatch.setattr(RepoTools, "read_lines", _counting_read)
+    result = locate(
+        repo,
+        "Bug in `compute_invoice_total`",
+        mode="rg",
+        options=LocateOptions(include_snippets=True),
+    )
+    assert result.status == "ok"
+    # 1x w `rg_baseline._regions` + 1x w `_build_items` (bez nadmiarowego `validate_answer`).
+    assert reads == {"app.py": 2}
 
 
 def test_locate_agent_against_loopback_http_server(tmp_path: Path) -> None:
@@ -296,8 +419,7 @@ def test_locate_agent_against_loopback_http_server(tmp_path: Path) -> None:
             mode="agent",
             llama_url=f"http://localhost:{port}",
             model="qwen3-1.7b-q4_k_m",
-            include_snippets=True,
-            timeout_s=5.0,
+            options=LocateOptions(include_snippets=True, timeout_s=5.0),
         )
     finally:
         httpd.shutdown()
@@ -316,7 +438,12 @@ def test_locate_rg_mode_and_cli(
 ) -> None:
     repo = _make_repo(tmp_path)
 
-    hit = locate(repo, "Bug in `compute_invoice_total`", mode="rg", include_snippets=True)
+    hit = locate(
+        repo,
+        "Bug in `compute_invoice_total`",
+        mode="rg",
+        options=LocateOptions(include_snippets=True),
+    )
     assert hit.status == "ok"
     assert hit.model_version == "rg-baseline"
     assert hit.items[0].path == "app.py"
@@ -394,6 +521,6 @@ def test_locate_input_validation(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="llama_url"):
         locate(repo, "q", mode="agent")
     with pytest.raises(ValueError, match="max_files"):
-        locate(repo, "q", mode="rg", max_files=0)
+        LocateOptions(max_files=0)
     with pytest.raises(ValueError, match="timeout_s"):
-        locate(repo, "q", mode="rg", timeout_s=0)
+        LocateOptions(timeout_s=0)

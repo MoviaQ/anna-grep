@@ -127,7 +127,7 @@ class RepoTools:
         if last > n:
             raise ToolError(f"end_line {last} poza plikiem ({n} linii): {rel_path}")
         stop = min(last, start_line + self.limits.max_read_lines - 1)
-        body = [f"{i}: {self._clip(lines[i - 1])}" for i in range(start_line, stop + 1)]
+        body = [self.format_line(i, lines[i - 1]) for i in range(start_line, stop + 1)]
         omitted = last - stop
         return ToolResult(text="\n".join(body), truncated=omitted > 0, omitted=omitted)
 
@@ -284,6 +284,10 @@ class RepoTools:
         omitted = len(out) - len(shown)
         text = "\n".join(self._clip(line) for line in shown)
         return ToolResult(text=text, truncated=omitted > 0, omitted=omitted)
+
+    def format_line(self, line_no: int, line: str) -> str:
+        """Renderuje numerowaną linię z przycięciem do `limits.max_line_chars`."""
+        return f"{line_no}: {self._clip(line)}"
 
     def _clip(self, line: str) -> str:
         limit = self.limits.max_line_chars
