@@ -17,9 +17,7 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-| ID | Zadanie | Właściciel | Zakres i warunek startu |
-|---|---|---|---|
-| AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | Brak blokad. W [tools.py](src/anna_grep/tools.py) zastąpić surowe `self.root.glob(pattern)` (które schodzi w `.git/`, `.venv/`, `node_modules/`), żeby `glob()` pomijał `.git` w trakcie przechodzenia i respektował `.gitignore` (np. przez `rg --files`), zachowując wszystkie gwarancje bezpieczeństwa D-016. |
+Brak.
 
 ## Gotowe do wzięcia
 
@@ -58,6 +56,7 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
+| AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
 
 ## Gotowe
 
