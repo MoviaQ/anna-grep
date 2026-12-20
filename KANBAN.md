@@ -1,0 +1,80 @@
+# anna-grep — tablica zadań
+
+Aktualizacja: 2026-12-20. Źródło prawdy o statusie i właścicielu pracy.
+
+Cel, architektura i decyzje: [DECISIONS.md](DECISIONS.md).
+Uruchomienie i interfejs CLI: [README.md](README.md).
+Notatki z researchu: [docs/research/](docs/research/README.md).
+
+## Zasady przejmowania
+
+1. Przed edycją sprawdź `git status` i tę tablicę.
+2. Weź zadanie z „Gotowe do wzięcia”: ustaw właściciela (`Claude Code`, `OpenCode`, `Antigravity`, `Codex`, `Maciej`) i przenieś do „W toku”. Zapisz to przed zmianami w kodzie.
+3. Jedno zadanie ma jednego właściciela. Nie cofaj zmian innych osób/agentów.
+4. Szanuj zakres plików. Zmiana wspólnego interfejsu (`locate`, `RepoTools`, `gold` / odcisk D-030) wymaga uzgodnienia z właścicielem zależnego zadania.
+5. Przy ukończeniu wpisz dowód: komendę testową, wynik i numer PR / commit. „Przegląd” oznacza, że autor skończył, ale odbiór jeszcze trwa.
+6. Jeśli pracujemy w różnych checkoutach lub worktree, sam Markdown nie jest blokadą: synchronizujemy tablicę przez Git przed przejęciem.
+
+## W toku
+
+Brak.
+
+## Gotowe do wzięcia
+
+Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglądzie kodu na `origin/main` (`e299173`). Nie wymagają gotowego adaptera SFT/GRPO.
+
+### 🟢 Łatwe
+
+| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
+|---|---|---|---|
+| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | 🟢 Łatwe | Brak blokad. Zastąpić `#!{sys.executable}` w `_fake_quantize` i `test_server_that_dies_is_reported` wrapperem `#!/bin/sh`, żeby lokalny `pytest` przechodził w katalogach ze spacją w ścieżce (`Wind-Up Systems`, znane z D-045). |
+| AG-002 | Aktualizacja dokumentacji i porządki w repo | 🟢 Łatwe | Brak blokad. Odświeżyć nieaktualną sekcję „Status” w [README.md](README.md) (nadal pisze „Modelu jeszcze nie ma”), podbić wersję w [pyproject.toml](pyproject.toml) z `0.0.0`, posprzątać stare zmergowane gałęzie i 2 martwe worktree. |
+
+### 🟡 Średnie
+
+| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
+|---|---|---|---|
+| AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | 🟡 Średnie | Brak blokad. W [tools.py](src/anna_grep/tools.py) zastąpić surowe `self.root.glob(pattern)` (które schodzi w `.git/`, `.venv/`, `node_modules/`), żeby `glob()` pomijał `.git` w trakcie przechodzenia i respektował `.gitignore` (np. przez `rg --files`), zachowując wszystkie gwarancje bezpieczeństwa D-016. |
+| AG-004 | Opcjonalny fallback `agent → rg` w `locate` | 🟡 Średnie | Brak blokad. W [locate.py](src/anna_grep/locate.py) i [cli.py](src/anna_grep/cli.py) dodać jawną flagę (np. `--fallback rg`), która przy awarii `llama-server`, timeoucie albo `abstained` uruchamia tryb `rg` i jawnie raportuje użycie fallbacku w JSON (dla `windup-gate` i agentów). |
+| AG-005 | Zarządzanie `llama-server` z CLI (`anna-grep serve` + `--lora`) | 🟡 Średnie | Brak blokad. Wystawić w [cli.py](src/anna_grep/cli.py) komendę `anna-grep serve --model ... [--lora ...]` nad istniejącymi `fetch_model()` i `llama_server()` z [llama.py](src/anna_grep/agent/llama.py), żeby nie trzeba było ręcznie pobierać GGUF i ręcznie stawiać serwera przed `anna-grep locate --mode agent`. |
+| AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | 🟡 Średnie | Brak blokad. Dopisać testy jednostkowe ścieżek CLI i obsługi błędów w modułach z najniższym pokryciem: `trl_check.py` (36%), `run_baseline.py` (51%), `tasks.py` (53%), `sft.py` (59%). |
+
+### 🔴 Trudne
+
+| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
+|---|---|---|---|
+| AG-007 | Wsparcie innych języków niż Python w `--mode rg` | 🔴 Trudne | Brak blokad (nie ruszać zamrożonego benchmarku D-022 dla SWE-bench). Rozszerzyć `--mode rg` w [locate.py](src/anna_grep/locate.py) / [rg_baseline.py](src/anna_grep/baselines/rg_baseline.py) poza `*.py` (TS/JS, Go, Swift itd.) z oknami linii tam, gdzie nie ma Pythonowego `ast`. |
+| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | 🔴 Trudne | Decyzja Macieja, czy zostajemy przy serwerze MCP (jak w [README.md](README.md)), czy CLI `locate` + skill wystarczą. Jeśli tak: cienki serwer MCP po `stdio` wystawiający narzędzie `locate` nad `anna_grep.locate.locate` (najlepiej po AG-004 i AG-005). |
+
+## Backlog
+
+| ID | Zadanie | Trudność | Warunek startu / status |
+|---|---|---|---|
+| AG-ML-1 | Drugi trening SFT (`sft-v2`: `epochs=1`, `lr=2e-5`) i pomiar na `dev-tune` | 🟡 Średnie | Osobny tor ML (D-048). `sft-v1` (`lr=1e-4`, 2 epoki) dał regresję względem baseline; dane `c22695d` gotowe. |
+| AG-ML-2 | Trening GRPO po udanym SFT i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Czeka na dodatni wynik `sft-v2` (D-045, D-048). |
+| AG-INT-1 | Integracja `anna-grep locate` jako adapter `mode="enrich"` w `windup-gate` | 🟡 Średnie | Po stronie `windup-gate` (`WG-022`); kontrakt JSON `schema_version=1` gotowy w PR #14. |
+
+## Przegląd
+
+Brak.
+
+## Gotowe
+
+| ID | Zadanie | Właściciel | Dowód |
+|---|---|---|---|
+| PR #10 | Zbieranie i selekcja przebiegów do SFT (rejection sampling) | Maciej / agenci | Commit `d99df80`, `anna_grep.train.collect` i `select`, testy i CI OK. |
+| PR #11 | Naprawa wznawiania zbierania SFT (`meta` z krotką) | Maciej / agenci | Commit `35b8e70`, wznowienie `rs-strat600bx4.jsonl` po 39 próbach zadziałało czysto (D-047). |
+| PR #12 | Trening SFT (LoRA) na Colabie i pomiar z adapterem (D-046) | Maciej / agenci | Commit `b0981fb`, `anna_grep.train.sft`, `notebooks/sft_colab.ipynb`, flaga `--lora` w `run_baseline`. |
+| PR #13 | Zebrane dane SFT: 904 zadania, 326 przykładów (D-047) | Maciej / agenci | Commit `c22695d`, `eval/results/sft-strat300.jsonl` i `sft-strat600b.jsonl`. |
+| PR #14 | Interfejs `locate` (Python + CLI JSON) i skill pod `windup-gate` | Maciej / agenci | Commit `120d7bf`, `src/anna_grep/locate.py`, `cli.py`, `.claude/skills/anna-grep/SKILL.md`, 63+ testów i security round OK. |
+| PR #15 | Zaostrzenie CI: `ruff`, `pyright standard`, branch coverage, smoke test wheel | Maciej / agenci | Scalone przez PR #14 (`120d7bf`); `ubuntu-latest` i `macos-latest` zielone. |
+| PR #17 | Przeniesienie PR #16 na `main`: jedno źródło `exclusion_reason` i odcisk D-030 | Antigravity | Commit `e299173` (cherry-pick `fbbda71`), usunięty duplikat `src/anna_grep/exclusions.py`, CI na `ubuntu-latest` (51 s) i `macos-latest` (1 m 20 s) zielone. |
+
+## Blokady
+
+- Pierwszy trening SFT (`sft-v1`, D-048) dał regresję względem baseline na `dev-tune` (F1 plików `0,701 → 0,657`, awarie `1 → 5`, puste tury `0 → 5`); przed ewentualnym GRPO potrzebny jest ostrożniejszy przebieg `sft-v2`.
+- 7 testów w [test_llama.py](tests/agent/test_llama.py) pada lokalnie w katalogu ze spacją w ścieżce (`Wind-Up Systems`) — opisane w AG-001 i D-045 (na CI przechodzą).
+
+## Historia przekazania
+
+- 2026-12-20: Przeniesiono PR #16 na `main` jako PR #17 (`e299173`) oraz utworzono tablicę `KANBAN.md` w stylu `windup-gate/KANBAN.md` z 8 zadaniami rozwojowymi poza trenowaniem modelu (AG-001–AG-008) i backlogiem ML/integracji. Tylko dokumentacja; kod, dane i wagi bez zmian.
