@@ -9,11 +9,11 @@ Zasady (D-006, D-015, D-025, D-028):
 """
 
 from collections import Counter
-from pathlib import PurePosixPath
 from typing import Any
 
 from anna_grep.harness.dataset import Task
 from anna_grep.harness.diff import FileDiff, parse_patch
+from anna_grep.harness.exclusions import exclusion_reason
 from anna_grep.harness.git_repo import GitRepo
 from anna_grep.harness.regions import (
     RegionError,
@@ -26,29 +26,10 @@ from anna_grep.harness.regions import (
 )
 
 MAX_SCORED_FILES = 5  # D-015: egzamin obejmuje zadania z 1–5 plikami we wzorcu
-TEST_DIRS = {"test", "tests", "testing"}
-DOC_DIRS = {"doc", "docs"}
 
 
 class GoldError(Exception):
     """Patch nie zgadza się z plikiem w `base_commit` (np. linia poza plikiem)."""
-
-
-def exclusion_reason(path: str) -> str | None:
-    """Powód pominięcia pliku we wzorcu albo None, gdy plik się liczy."""
-    p = PurePosixPath(path)
-    if p.suffix != ".py":
-        return "non_python"
-    if p.parts[0] in DOC_DIRS:
-        return "docs"
-    if (
-        TEST_DIRS.intersection(p.parts[:-1])
-        or p.name.startswith("test_")
-        or p.name.endswith("_test.py")
-        or p.name == "conftest.py"
-    ):
-        return "test_file"
-    return None
 
 
 def _span_dict(span: Span) -> dict[str, Any]:

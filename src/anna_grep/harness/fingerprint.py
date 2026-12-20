@@ -19,6 +19,7 @@ FINGERPRINT_FILES = (
     "build_gold.py",
     "dataset.py",
     "diff.py",
+    "exclusions.py",
     "fingerprint.py",
     "git_repo.py",
     "gold.py",
