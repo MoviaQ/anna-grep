@@ -65,7 +65,7 @@ def test_truncate_exact_fit_is_not_truncated() -> None:
 
 
 def test_truncate_rejects_bad_limits() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="limity muszą być >= 1"):
         truncate([], max_files=0, max_lines=None)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="limity muszą być >= 1"):
         truncate([], max_files=1, max_lines=0)

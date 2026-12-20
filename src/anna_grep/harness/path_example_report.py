@@ -77,9 +77,12 @@ def mentions(record: dict[str, Any]) -> list[tuple[str, str]]:
                     out.append(("tool", args["path"]))
                 continue
             locations = args.get("locations")
-            for item in locations if isinstance(locations, list) else []:
-                if isinstance(item, dict) and isinstance(item.get("path"), str):
-                    out.append(("finish", item["path"]))
+            if isinstance(locations, list):
+                out.extend(
+                    ("finish", item["path"])
+                    for item in locations
+                    if isinstance(item, dict) and isinstance(item.get("path"), str)
+                )
     return out
 
 
@@ -192,10 +195,10 @@ def report(paths: list[Path], gold_path: Path, tree_of: TreeOf) -> str:
         raise ScoringError("przebiegi zawierają zadania spoza dev-tune")
     runs = []
     for path, (meta, records) in zip(paths, loaded, strict=True):
-        records = [r for r in records if r["instance_id"] in keep]
-        preds = predictions_from_records(records)
+        kept_records = [r for r in records if r["instance_id"] in keep]
+        preds = predictions_from_records(kept_records)
         runs.append(
-            Run(path, meta["system"], meta["path_example"], records, score_run(preds, tasks))
+            Run(path, meta["system"], meta["path_example"], kept_records, score_run(preds, tasks))
         )
     keys = [(r.model, r.variant) for r in runs]
     if len(set(keys)) != len(keys):

@@ -191,7 +191,7 @@ def test_truncation_is_visible_to_model(tools: RepoTools, tmp_path: Path) -> Non
     small = RepoTools(tools.root, Limits(1, 50, 100, 300, 10.0))
     policy = Scripted([turn(call("read", 0, path="pkg/mod.py")), finish(("pkg/mod.py", 1, 1))])
     ep = run_episode(policy, small, "x", D020)
-    content = [m for m in policy.seen_messages[1] if m["role"] == "tool"][0]["content"]
+    content = next(m for m in policy.seen_messages[1] if m["role"] == "tool")["content"]
     assert content.endswith("[ucięto: pominięto 5 pozycji; zawęź zapytanie]")
     assert ep.turns[0].calls[0].truncated
 
@@ -261,7 +261,7 @@ def test_history_never_carries_invalid_json_arguments(tools: RepoTools) -> None:
     listy = ToolCall("d", "grep", '["foo"]')
     policy = Scripted([turn(cut, listy), finish(("pkg/mod.py", 1, 1))])
     ep = run_episode(policy, tools, "x", D020)
-    assistant = [m for m in policy.seen_messages[1] if m["role"] == "assistant"][0]
+    assistant = next(m for m in policy.seen_messages[1] if m["role"] == "assistant")
     args = [c["function"]["arguments"] for c in assistant["tool_calls"]]
     assert args == ["{}", "{}"]
     assert [c.arguments for c in ep.turns[0].calls] == [cut.arguments, listy.arguments]

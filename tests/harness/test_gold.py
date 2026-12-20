@@ -6,9 +6,16 @@ from pathlib import Path
 
 import pytest
 
+from anna_grep import exclusions
 from anna_grep.harness.dataset import DatasetError, Task, verify_sha256
 from anna_grep.harness.git_repo import GitError, GitRepo
-from anna_grep.harness.gold import MAX_SCORED_FILES, build_record, exclusion_reason
+from anna_grep.harness.gold import (
+    DOC_DIRS,
+    MAX_SCORED_FILES,
+    TEST_DIRS,
+    build_record,
+    exclusion_reason,
+)
 
 MODULE = """\
 def f():
@@ -168,16 +175,25 @@ def test_deleted_file_is_scored_only_at_file_level(repo):
         ("django/db/models/query.py", None),
         ("tests/test_x.py", "test_file"),
         ("pkg/tests/helpers.py", "test_file"),
+        ("pkg/test/helpers.py", "test_file"),
+        ("pkg/testing/helpers.py", "test_file"),
         ("pkg/test_utils.py", "test_file"),
         ("pkg/utils_test.py", "test_file"),
         ("conftest.py", "test_file"),
         ("doc/conf.py", "docs"),
         ("docs/conf.py", "docs"),
+        ("pkg/docs/helper.py", None),
         ("setup.cfg", "non_python"),
     ],
 )
 def test_exclusion_reason(path, reason):
     assert exclusion_reason(path) == reason
+    assert exclusions.exclusion_reason(path) == exclusion_reason(path)
+
+
+def test_exclusion_sets_match_gold():
+    assert exclusions.TEST_DIRS == TEST_DIRS
+    assert exclusions.DOC_DIRS == DOC_DIRS
 
 
 def test_apply_check_without_checkout(repo):

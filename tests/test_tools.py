@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -70,7 +71,7 @@ def test_read_refuses_absolute_path(tools: RepoTools, layout: tuple[Path, Path])
 @pytest.mark.parametrize("path", ["/", "/pkg"])
 def test_absolute_path_error_points_to_root(tools: RepoTools, path: str) -> None:
     # D-038: "/" nie jest po cichu katalogiem głównym; komunikat podpowiada `.`.
-    with pytest.raises(ToolError, match="katalog główny to `.`"):
+    with pytest.raises(ToolError, match=re.escape("katalog główny to `.`")):
         tools.grep("x", path)
 
 
@@ -216,12 +217,12 @@ def test_glob_truncation(layout: tuple[Path, Path]) -> None:
 
 
 def test_limits_reject_non_positive() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="max_read_lines musi być >= 1"):
         Limits(0, 1, 1, 1, 1.0)
 
 
 def test_line_numbers_match_git_with_form_feed_and_crlf(layout: tuple[Path, Path]) -> None:
-    # Git, rg i gold liczą linie tylko po "\n". `str.splitlines()` dzieli też na \f i  ,
+    # Git, rg i gold liczą linie tylko po "\n". `str.splitlines()` dzieli też na \f i \u2028,
     # co przesuwa numerację względem wzorca.
     repo = layout[0]
     (repo / "ff.py").write_bytes(b"a = 1\n\x0c\ndef f():\r\n    s = '\xe2\x80\xa8'\n    return 2\n")
