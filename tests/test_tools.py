@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -70,7 +71,7 @@ def test_read_refuses_absolute_path(tools: RepoTools, layout: tuple[Path, Path])
 @pytest.mark.parametrize("path", ["/", "/pkg"])
 def test_absolute_path_error_points_to_root(tools: RepoTools, path: str) -> None:
     # D-038: "/" nie jest po cichu katalogiem głównym; komunikat podpowiada `.`.
-    with pytest.raises(ToolError, match="katalog główny to `.`"):
+    with pytest.raises(ToolError, match=re.escape("katalog główny to `.`")):
         tools.grep("x", path)
 
 
@@ -139,7 +140,7 @@ def test_glob_refuses_patterns_pathlib_cannot_take(tools: RepoTools, pattern: st
 
 
 def test_root_must_exist(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ToolError, match="nie można rozwiązać korzenia"):
         RepoTools(tmp_path / "missing", LIMITS)
 
 
@@ -216,12 +217,12 @@ def test_glob_truncation(layout: tuple[Path, Path]) -> None:
 
 
 def test_limits_reject_non_positive() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="max_read_lines musi być >= 1"):
         Limits(0, 1, 1, 1, 1.0)
 
 
 def test_line_numbers_match_git_with_form_feed_and_crlf(layout: tuple[Path, Path]) -> None:
-    # Git, rg i gold liczą linie tylko po "\n". `str.splitlines()` dzieli też na \f i  ,
+    # Git, rg i gold liczą linie tylko po "\n". `str.splitlines()` dzieli też na \f i \u2028,
     # co przesuwa numerację względem wzorca.
     repo = layout[0]
     (repo / "ff.py").write_bytes(b"a = 1\n\x0c\ndef f():\r\n    s = '\xe2\x80\xa8'\n    return 2\n")
@@ -245,3 +246,105 @@ def test_top_level_lists_entries_safely(tools: RepoTools) -> None:
     assert "pkg/" in listing and "README.md" in listing and "inner_link.py" in listing
     assert not any(e.startswith((".git", "link_file", "link_dir", "loop_")) for e in listing)
     assert listing[-1] == "[pominięto 4 dowiązań poza repozytorium lub zepsutych]"
+
+
+def test_limits_reject_bool_float_and_nan() -> None:
+    with pytest.raises(ValueError, match="max_read_lines"):
+        Limits(True, 10, 10, 10, 1.0)
+    with pytest.raises(ValueError, match="max_grep_matches"):
+        Limits(10, 1.5, 10, 10, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="grep_timeout_s"):
+        Limits(10, 10, 10, 10, float("nan"))
+    with pytest.raises(ValueError, match="grep_timeout_s"):
+        Limits(10, 10, 10, 10, True)
+    with pytest.raises(ValueError, match="grep_timeout_s"):
+        Limits(10, 10, 10, 10, 10**400)  # type: ignore[arg-type]
+
+
+def test_tools_wrap_oserror(
+    tools: RepoTools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ToolError, match="nie można rozwiązać korzenia"):
+        RepoTools(tmp_path / "missing", LIMITS)
+
+    def _deny_iterdir(self: Path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", _deny_iterdir)
+    with pytest.raises(ToolError, match="nie można odczytać katalogu"):
+        tools.top_level()
+    monkeypatch.undo()
+
+    def _deny_run(*args: object, **kwargs: object):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("anna_grep.tools.subprocess.run", _deny_run)
+    with pytest.raises(ToolError, match="nie można uruchomić grep"):
+        tools.grep("hello")
+
+
+def test_grep_on_file_uses_safe_read_and_does_not_follow_swapped_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET\n", encoding="utf-8")
+    target = repo / "app.py"
+    target.write_text("hello\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS)
+    assert t.grep("hello", "app.py").text == "app.py:1:hello"
+
+    orig_resolve = RepoTools.resolve
+    swapped = False
+
+    def _swap_once(self: RepoTools, rel_path: str) -> Path:
+        nonlocal swapped
+        resolved = orig_resolve(self, rel_path)
+        if not swapped and rel_path == "app.py":
+            swapped = True
+            resolved.unlink()
+            resolved.symlink_to(secret)
+        return resolved
+
+    monkeypatch.setattr(RepoTools, "resolve", _swap_once)
+    with pytest.raises(ToolError):
+        t.grep("TOP_SECRET", "app.py")
+
+
+def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET\n", encoding="utf-8")
+    target = repo / "app.py"
+    target.write_text("hello\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS)
+
+    assert t.read("app.py").resolved_path == "app.py"
+
+    # Brak uprawnień (OSError) musi zamienić się w ToolError, nie uciec jako PermissionError.
+    real_open = os.open
+
+    def _deny_open(path: os.PathLike[str] | str, flags: int, *args: object, **kwargs: object):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "open", _deny_open)
+    with pytest.raises(ToolError, match="nie można odczytać pliku"):
+        t.read_lines("app.py")
+    monkeypatch.setattr(os, "open", real_open)
+
+    # Podmiana pliku na symlink tuż po `resolve()` musi zostać zablokowana przez O_NOFOLLOW.
+    orig_resolve = RepoTools.resolve
+
+    def _swap_after_resolve(self: RepoTools, rel_path: str) -> Path:
+        resolved = orig_resolve(self, rel_path)
+        resolved.unlink()
+        resolved.symlink_to(secret)
+        return resolved
+
+    monkeypatch.setattr(RepoTools, "resolve", _swap_after_resolve)
+    with pytest.raises(ToolError, match=r"to nie jest plik|nie można odczytać pliku"):
+        t.read_lines("app.py")

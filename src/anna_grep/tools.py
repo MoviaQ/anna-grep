@@ -10,7 +10,10 @@ Wartości limitów nie mają wartości domyślnych, bo D-015 każe je wyznaczyć
 
 from __future__ import annotations
 
+import math
+import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -30,10 +33,20 @@ class Limits:
 
     def __post_init__(self) -> None:
         for name in ("max_read_lines", "max_grep_matches", "max_glob_results", "max_line_chars"):
-            if getattr(self, name) < 1:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} musi być liczbą całkowitą")
+            if value < 1:
                 raise ValueError(f"{name} musi być >= 1")
-        if self.grep_timeout_s <= 0:
-            raise ValueError("grep_timeout_s musi być > 0")
+        timeout = self.grep_timeout_s
+        valid_timeout = not isinstance(timeout, bool) and isinstance(timeout, (int, float))
+        if valid_timeout:
+            try:
+                valid_timeout = math.isfinite(timeout) and timeout > 0
+            except OverflowError:
+                valid_timeout = False
+        if not valid_timeout:
+            raise ValueError("grep_timeout_s musi być skończoną liczbą > 0")
 
 
 @dataclass(frozen=True)
@@ -41,14 +54,19 @@ class ToolResult:
     text: str
     truncated: bool
     omitted: int  # ile pozycji (linii, trafień, ścieżek) pominięto przez limit
+    resolved_path: str | None = None  # kanoniczna ścieżka względna dla `read` (bez wyścigu w logu)
 
 
 class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
     def __init__(self, root: Path, limits: Limits) -> None:
-        resolved = Path(root).resolve(strict=True)
-        if not resolved.is_dir():
+        try:
+            resolved = Path(root).resolve(strict=True)
+            is_dir = resolved.is_dir()
+        except (OSError, RuntimeError):
+            raise ToolError(f"nie można rozwiązać korzenia repozytorium: {root}") from None
+        if not is_dir:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
@@ -86,12 +104,46 @@ class RepoTools:
 
     # --- read ----------------------------------------------------------------------------
 
-    def read_lines(self, rel_path: str) -> list[str]:
-        """Linie pliku tekstowego UTF-8 (bez `\\n` i końcowego `\\r`), numerowane jak w gicie."""
+    def _read_file_with_path(self, rel_path: str) -> tuple[str, bytes]:
+        """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU)."""
         real = self.resolve(rel_path)
-        if not real.is_file():
-            raise ToolError(f"to nie jest plik: {rel_path}")
-        data = real.read_bytes()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        try:
+            before = os.lstat(real)
+            if not stat.S_ISREG(before.st_mode):
+                raise ToolError(f"to nie jest plik: {rel_path}")
+            fd = os.open(real, flags)
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ToolError(f"to nie jest plik: {rel_path}")
+            if (st.st_dev, st.st_ino) != (before.st_dev, before.st_ino):
+                raise ToolError(f"plik zmienił się w trakcie otwierania: {rel_path}")
+            after = real.resolve(strict=True)
+            if not after.is_relative_to(self.root) or self._is_in_git_dir(after):
+                raise ToolError(f"ścieżka wyszła poza repozytorium podczas odczytu: {rel_path}")
+            after_st = os.lstat(after)
+            if (after_st.st_dev, after_st.st_ino) != (st.st_dev, st.st_ino):
+                raise ToolError(f"plik zmienił się w trakcie otwierania: {rel_path}")
+        except (OSError, RuntimeError) as exc:
+            os.close(fd)
+            raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+        except ToolError:
+            os.close(fd)
+            raise
+
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                data = stream.read()
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+        return self._rel(after), data
+
+    def _read_lines_with_path(self, rel_path: str) -> tuple[str, list[str]]:
+        canonical, data = self._read_file_with_path(rel_path)
         if b"\x00" in data:
             raise ToolError(f"plik binarny: {rel_path}")
         try:
@@ -104,21 +156,25 @@ class RepoTools:
         lines = text.split("\n")
         if lines[-1] == "":
             lines.pop()
-        return [line.removesuffix("\r") for line in lines]
+        return canonical, [line.removesuffix("\r") for line in lines]
+
+    def read_lines(self, rel_path: str) -> list[str]:
+        """Linie pliku tekstowego UTF-8 (bez `\\n` i końcowego `\\r`), numerowane jak w gicie."""
+        return self._read_lines_with_path(rel_path)[1]
 
     def read(self, rel_path: str, start_line: int = 1, end_line: int | None = None) -> ToolResult:
         """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1."""
         _require_int("start_line", start_line)
         if end_line is not None:
             _require_int("end_line", end_line)
-        lines = self.read_lines(rel_path)
+        canonical, lines = self._read_lines_with_path(rel_path)
         n = len(lines)
         if start_line < 1:
             raise ToolError("start_line musi być >= 1")
         if n == 0:
             if start_line != 1 or end_line not in (None, 0):
                 raise ToolError(f"plik jest pusty: {rel_path}")
-            return ToolResult(text="", truncated=False, omitted=0)
+            return ToolResult(text="", truncated=False, omitted=0, resolved_path=canonical)
         if start_line > n:
             raise ToolError(f"start_line {start_line} poza plikiem ({n} linii): {rel_path}")
         last = n if end_line is None else end_line
@@ -127,9 +183,14 @@ class RepoTools:
         if last > n:
             raise ToolError(f"end_line {last} poza plikiem ({n} linii): {rel_path}")
         stop = min(last, start_line + self.limits.max_read_lines - 1)
-        body = [f"{i}: {self._clip(lines[i - 1])}" for i in range(start_line, stop + 1)]
+        body = [self.format_line(i, lines[i - 1]) for i in range(start_line, stop + 1)]
         omitted = last - stop
-        return ToolResult(text="\n".join(body), truncated=omitted > 0, omitted=omitted)
+        return ToolResult(
+            text="\n".join(body),
+            truncated=omitted > 0,
+            omitted=omitted,
+            resolved_path=canonical,
+        )
 
     # --- glob ----------------------------------------------------------------------------
 
@@ -197,9 +258,13 @@ class RepoTools:
         return self._top_level()[0]
 
     def _top_level(self) -> tuple[list[str], int, int]:
+        try:
+            entries_on_disk = sorted(self.root.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać katalogu repozytorium: {exc}") from None
         entries: list[str] = []
         skipped = 0
-        for entry in sorted(self.root.iterdir(), key=lambda p: p.name):
+        for entry in entries_on_disk:
             if entry.name == ".git":
                 continue
             try:
@@ -235,7 +300,12 @@ class RepoTools:
                 "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
                 "albo `sudo apt-get install ripgrep` (Linux)"
             )
-        target = self._rel(self.resolve(rel_path)) or "."
+        real = self.resolve(rel_path)
+        target = self._rel(real) or "."
+        try:
+            target_is_file = stat.S_ISREG(real.stat().st_mode)
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać ścieżki {rel_path}: {exc}") from None
         args = [
             rg,
             "--no-config",  # ignoruje RIPGREP_CONFIG_PATH użytkownika
@@ -254,36 +324,71 @@ class RepoTools:
             if not file_glob or "\x00" in file_glob or "/" in file_glob or file_glob[0] == "!":
                 raise ToolError(f"zły filtr plików: {file_glob!r} (oczekiwano np. '*.py')")
             args.append(f"--glob={file_glob}")
-        args += ["-e", pattern, "--", target]
+        input_data: bytes | None = None
+        if target_is_file:
+            # Plik czytamy przez bezpieczny fd i podajemy rg na stdin: jawne `rg -- ścieżka`
+            # podąża za podmienionym dowiązaniem mimo `--no-follow`.
+            canonical, data = self._read_file_with_path(rel_path)
+            target = canonical
+            args += ["-e", pattern, "-"]
+            input_data = data
+        else:
+            args += ["-e", pattern, "--", target]
         try:
-            proc = subprocess.run(
-                args,
-                cwd=self.root,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=self.limits.grep_timeout_s,
-                check=False,
-            )
+            timeout = self.limits.grep_timeout_s
+            if input_data is None:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=False,
+                )
+            else:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    input=input_data,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=False,
+                )
         except subprocess.TimeoutExpired:
             raise ToolError(
                 f"grep przekroczył limit czasu {self.limits.grep_timeout_s} s"
             ) from None
+        except OSError as exc:
+            raise ToolError(f"nie można uruchomić grep: {exc}") from None
         if proc.returncode == 1:
             return ToolResult(text="", truncated=False, omitted=0)
         if proc.returncode != 0:
             stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
             raise ToolError(f"grep zakończył się błędem: {stderr}")
+        if not target_is_file:
+            try:
+                after_target = self._rel(self.resolve(rel_path)) or "."
+            except ToolError as exc:
+                raise ToolError(f"ścieżka zmieniła się w trakcie wyszukiwania: {exc}") from None
+            if after_target != target:
+                raise ToolError(f"ścieżka zmieniła się w trakcie wyszukiwania: {rel_path}")
         # Jak w `read_lines`: tylko "\n" rozdziela trafienia (linia może zawierać \u2028).
         out = proc.stdout.decode("utf-8", errors="backslashreplace").split("\n")
         if out[-1] == "":
             out.pop()
-        if target == ".":
+        if target_is_file:
+            out = [f"{target}:{line.removeprefix('<stdin>:')}" for line in out]
+        elif target == ".":
             # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
             out = [line.removeprefix("./") for line in out]
         shown = out[: self.limits.max_grep_matches]
         omitted = len(out) - len(shown)
         text = "\n".join(self._clip(line) for line in shown)
         return ToolResult(text=text, truncated=omitted > 0, omitted=omitted)
+
+    def format_line(self, line_no: int, line: str) -> str:
+        """Renderuje numerowaną linię z przycięciem do `limits.max_line_chars`."""
+        return f"{line_no}: {self._clip(line)}"
 
     def _clip(self, line: str) -> str:
         limit = self.limits.max_line_chars

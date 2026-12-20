@@ -46,7 +46,7 @@ def _without_path_descriptions(specs: list[dict[str, Any]]) -> list[dict[str, An
 
 def test_none_variant_is_the_pinned_prompt() -> None:
     assert SYSTEM_PROMPT == system_prompt(None) == PINNED_SYSTEM_PROMPT
-    assert TOOL_SPECS == tool_specs(None)
+    assert tool_specs(None) == TOOL_SPECS
     assert _path_descriptions(TOOL_SPECS) == {
         "grep": "File or directory, relative to the repository root; `.` is the root. "
         "Default: `.`.",

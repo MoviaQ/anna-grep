@@ -114,7 +114,7 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         function_lines_per_task.append(function_total)
 
     units = sum(kinds.values())
-    lines = [
+    return [
         "## Gold",
         "",
         f"- rekordów: {len(records)}, eligible: {len(eligible)}; niekwalifikowane: "
@@ -149,7 +149,6 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         f"{_fits(function_lines_per_task)} zadań",
         "",
     ]
-    return lines
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -30,6 +30,7 @@ from anna_grep.answer import Location, validate_answer
 from anna_grep.tools import RepoTools, ToolError, ToolResult
 
 FINISH = "finish"
+NO_VALID_LOCATIONS = "no_valid_locations"
 # Krok tylko-odpowiedź (D-034, D-035): gramatyka serwera dopuszcza wyłącznie `finish`,
 # a lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada.
 FINISH_CHOICE: dict[str, Any] = {"type": "function", "function": {"name": FINISH}}
@@ -43,8 +44,10 @@ class Budget:
     max_calls_per_turn: int
 
     def __post_init__(self) -> None:
-        if self.max_tool_turns < 1 or self.max_calls_per_turn < 1:
-            raise ValueError("budżet musi być >= 1")
+        for name in ("max_tool_turns", "max_calls_per_turn"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError("budżet musi być liczbą całkowitą >= 1")
 
 
 D020 = Budget(max_tool_turns=4, max_calls_per_turn=8)
@@ -129,6 +132,7 @@ class Episode:
     answer_lines_seen: int  # linie odpowiedzi, które model widział w wynikach narzędzi (D-015)
     answer_lines_total: int
     messages: list[dict[str, Any]]
+    reason_code: str | None = None
 
     @property
     def tool_turns(self) -> int:
@@ -152,12 +156,12 @@ class _Seen:
     def __init__(self) -> None:
         self.lines: dict[str, set[int]] = {}
 
-    def record(
-        self, name: str, args: dict[str, Any], result: ToolResult, tools: RepoTools
-    ) -> set[str]:
+    def record(self, name: str, result: ToolResult) -> set[str]:
         files: set[str] = set()
         if name == "read":
-            path = tools.resolve(args["path"]).relative_to(tools.root).as_posix()
+            if result.resolved_path is None:
+                raise ToolError("brak rozwiązanej ścieżki dla wyniku read")
+            path = result.resolved_path
             numbers = {int(m.group(1)) for m in _READ_ROW.finditer(result.text)}
             self.lines.setdefault(path, set()).update(numbers)
             files.add(path)
@@ -261,8 +265,13 @@ def run_episode(
     def finish(status: str, reason: str | None, raw: list[Any] | None) -> Episode:
         checked = validate_answer(raw or [], tools)
         locations = checked.locations
+        reason_code: str | None = None
         if status == "ok" and not locations:
-            status, reason = "failed", "odpowiedź bez poprawnych pozycji"
+            status, reason, reason_code = (
+                "failed",
+                "odpowiedź bez poprawnych pozycji",
+                NO_VALID_LOCATIONS,
+            )
         return Episode(
             status=status,
             reason=reason,
@@ -272,6 +281,7 @@ def run_episode(
             answer_lines_seen=seen.count(locations),
             answer_lines_total=sum(loc.n_lines for loc in locations),
             messages=messages,
+            reason_code=reason_code,
         )
 
     while True:
@@ -370,7 +380,7 @@ def run_episode(
                     content = f"Błąd: {exc}"
                 else:
                     done_calls[key] = log.index
-                    files |= seen.record(call.name, args, result, tools)
+                    files |= seen.record(call.name, result)
                     content = _render(result)
                     log.calls.append(
                         CallLog(

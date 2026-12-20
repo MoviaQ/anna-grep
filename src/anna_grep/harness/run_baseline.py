@@ -44,7 +44,7 @@ from anna_grep.agent.llama import (
 from anna_grep.agent.loop import D020, Policy, episode_record, run_episode
 from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.answer import validate_answer
-from anna_grep.baselines.rg_baseline import MAX_MATCHES, run_rg_baseline
+from anna_grep.baselines.rg_baseline import run_rg_baseline
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS, fetch
 from anna_grep.harness.path_example import (
@@ -53,39 +53,19 @@ from anna_grep.harness.path_example import (
     path_example,
 )
 from anna_grep.harness.scoring import GoldTask, load_gold
-from anna_grep.tools import Limits, RepoTools, ToolError
+from anna_grep.limits import AGENT_LIMITS, RG_LIMITS
+from anna_grep.tools import RepoTools, ToolError
 
 log = logging.getLogger("run_baseline")
 # Systemy: rg (baseline bez modelu), agent (model przez llama.cpp) i oracle-agent
 # (sprawdzian harnessu: agent znający wzorzec, nie system do porównań).
 ROOT = Path(__file__).resolve().parents[3]
 
-# Limity narzędzi baseline'u. Baseline nie ma kontekstu modelu, więc limity są szerokie;
-# MAX_MATCHES to próg „nazwa zbyt ogólna” z algorytmu, a nie ochrona kontekstu.
-RG_LIMITS = Limits(
-    max_read_lines=100_000,
-    max_grep_matches=MAX_MATCHES,
-    max_glob_results=1_000_000,
-    max_line_chars=500,
-    grep_timeout_s=60.0,
-)
-
 
 def problem_statements(dataset_key: str) -> dict[str, str]:
     path = fetch(PINS[dataset_key], ROOT / "eval" / "cache")
     rows = pq.read_table(path, columns=["instance_id", "problem_statement"]).to_pylist()
     return {r["instance_id"]: r["problem_statement"] for r in rows}
-
-
-# Limity narzędzi agenta: chronią kontekst małego modelu. Wartości to propozycja D-032,
-# do sprawdzenia na dev-tune (raport podaje, ile wyników zostało uciętych).
-AGENT_LIMITS = Limits(
-    max_read_lines=200,
-    max_grep_matches=50,
-    max_glob_results=100,
-    max_line_chars=300,
-    grep_timeout_s=10.0,
-)
 
 
 # D-033: ustawienia modelu bez treningu w konkursie baz (D-023).

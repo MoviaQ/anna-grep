@@ -32,9 +32,9 @@ from statistics import fmean
 from typing import Any
 
 from anna_grep.answer import Location, truncate
+from anna_grep.limits import MAX_FILES
 
 LINE_THRESHOLDS = (100, 200, 300)  # D-029
-MAX_FILES = 5  # D-029, D-015
 
 
 class ScoringError(Exception):

@@ -8,12 +8,15 @@ Klient używa endpointu `/v1/chat/completions` w formacie OpenAI z narzędziami.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import math
 import re
 import socket
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,6 +25,50 @@ from pathlib import Path
 from typing import Any
 
 from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, ToolCall, ToolChoice
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Blokuje przekierowania HTTP, żeby żądanie na loopback nie uciekło na inny host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
+# Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
+
+def validate_loopback_url(url: str) -> str:
+    """Weryfikuje, że adres `llama-server` to lokalny HTTP na loopback (127.0.0.1/localhost).
+
+    Komunikaty błędów celowo nie zawierają wartości `url`, żeby nie wyciekały poświadczenia
+    ani parametry query.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("llama_url musi być niepustym adresem URL")
+    stripped = url.strip()
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
+        raise ValueError("llama_url nie może zawierać białych znaków ani znaków sterujących")
+    if "?" in stripped or "#" in stripped:
+        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
+    try:
+        parsed = urllib.parse.urlparse(stripped)
+        port = parsed.port if parsed.port is not None else 80
+    except ValueError:
+        raise ValueError("nieprawidłowy port w llama_url") from None
+    if parsed.scheme != "http":
+        raise ValueError("llama_url musi używać http:// na loopback")
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
+    if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
+        raise ValueError("llama_url musi wskazywać 127.0.0.1 lub localhost")
+    if not 1 <= port <= 65535:
+        raise ValueError("nieprawidłowy port w llama_url")
+    base_path = parsed.path.rstrip("/")
+    return f"http://127.0.0.1:{port}{base_path}"
+
 
 # Tekst błędu llama-server, gdy model wypisał wywołanie narzędzia, którego nie da się
 # sparsować. Jeśli serwer zmieni komunikat, błąd stanie się zwykłym PolicyError (widocznym).
@@ -304,10 +351,15 @@ def llama_server(
                         f"llama-server zakończył się kodem {proc.returncode}; {log_path}"
                     )
                 try:
-                    with urllib.request.urlopen(f"{base}/health", timeout=5) as r:
+                    with _LOCAL_OPENER.open(f"{base}/health", timeout=5) as r:
                         if r.status == 200:
                             break
-                except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
+                except (
+                    urllib.error.URLError,
+                    http.client.HTTPException,
+                    OSError,
+                    TimeoutError,
+                ) as exc:
                     last_error = str(exc)  # serwer jeszcze ładuje model (503) albo nie słucha
                 if time.monotonic() > deadline:
                     raise ModelError(
@@ -339,6 +391,7 @@ class LlamaServerPolicy:
     def __post_init__(self) -> None:
         if not self.answer_prefill:
             raise ValueError("answer_prefill nie może być pusty (D-038)")
+        self.base_url = validate_loopback_url(self.base_url)
 
     def request_body(
         self,
@@ -376,38 +429,106 @@ class LlamaServerPolicy:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as response:
-                payload = json.load(response)
+            with _LOCAL_OPENER.open(req, timeout=self.timeout) as response:
+                raw = response.read()
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="backslashreplace")[:500]
+            try:
+                body = exc.read().decode("utf-8", errors="backslashreplace")[:500]
+            except (http.client.HTTPException, OSError) as read_exc:
+                body = f"(nie udało się odczytać treści błędu: {read_exc})"
             if exc.code == 500 and _MALFORMED_MARKER in body:
                 raise MalformedReply(f"HTTP 500: {body}") from None
             raise PolicyError(f"HTTP {exc.code}: {body}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            OSError,
+            TimeoutError,
+        ) as exc:
             raise PolicyError(f"serwer nie odpowiada: {exc}") from None
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
+            raise PolicyError(f"niepoprawny JSON z serwera: {exc}") from None
         return parse_response(payload)
 
 
-def parse_response(payload: dict[str, Any]) -> AssistantTurn:
-    try:
-        choice = payload["choices"][0]
-        message = choice["message"]
-    except (KeyError, IndexError, TypeError):
-        raise PolicyError(f"nieoczekiwana odpowiedź serwera: {str(payload)[:300]}") from None
-    calls = [
-        ToolCall(
-            id=str(c.get("id") or f"call-{i}"),
-            name=c["function"]["name"],
-            arguments=c["function"].get("arguments") or "",
-        )
-        for i, c in enumerate(message.get("tool_calls") or [])
-    ]
-    usage = payload.get("usage") or {}
+def parse_response(payload: Any) -> AssistantTurn:
+    if not isinstance(payload, dict):
+        raise PolicyError(f"nieoczekiwana odpowiedź serwera: {str(payload)[:300]}")
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise PolicyError(f"nieoczekiwana odpowiedź serwera: {str(payload)[:300]}")
+    choice = choices[0]
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise PolicyError(f"nieoczekiwana odpowiedź serwera: {str(payload)[:300]}")
+    raw_calls = message.get("tool_calls")
+    if raw_calls is None:
+        raw_calls = []
+    if not isinstance(raw_calls, list):
+        raise PolicyError("niepoprawne pole tool_calls w odpowiedzi serwera")
+    calls: list[ToolCall] = []
+    for i, c in enumerate(raw_calls):
+        if not isinstance(c, dict):
+            raise PolicyError("niepoprawny element tool_calls w odpowiedzi serwera")
+        fn = c.get("function")
+        if not isinstance(fn, dict):
+            raise PolicyError("brak obiektu function w wywołaniu narzędzia")
+        name = fn.get("name")
+        if not isinstance(name, str) or not name:
+            raise PolicyError("brak nazwy narzędzia w odpowiedzi serwera")
+        raw_args = fn.get("arguments")
+        if raw_args is None:
+            arguments = ""
+        elif isinstance(raw_args, str):
+            arguments = raw_args
+        else:
+            raise PolicyError("pole arguments w wywołaniu narzędzia musi być napisem")
+        calls.append(ToolCall(id=str(c.get("id") or f"call-{i}"), name=name, arguments=arguments))
+    usage = payload.get("usage")
+    if usage is None:
+        usage = {}
+    if not isinstance(usage, dict):
+        raise PolicyError("niepoprawne pole usage w odpowiedzi serwera")
+    for key in ("prompt_tokens", "completion_tokens"):
+        value = usage.get(key)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+        ):
+            raise PolicyError(f"niepoprawne pole {key} w odpowiedzi serwera")
+    content = message.get("content")
+    if content is not None and not isinstance(content, str):
+        raise PolicyError("niepoprawne pole content w odpowiedzi serwera")
+    finish_reason = choice.get("finish_reason")
+    if finish_reason is not None and not isinstance(finish_reason, str):
+        raise PolicyError("niepoprawne pole finish_reason w odpowiedzi serwera")
+    timings = payload.get("timings")
+    if timings is not None:
+        if not isinstance(timings, dict):
+            raise PolicyError("niepoprawne pole timings w odpowiedzi serwera")
+        for key in ("prompt_n", "predicted_n", "cache_n"):
+            if key in timings:
+                value = timings[key]
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+        for key in ("prompt_ms", "predicted_ms"):
+            if key in timings:
+                value = timings[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+                if isinstance(value, float) and (not math.isfinite(value) or value < 0):
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+                if isinstance(value, int) and value < 0:
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+        for key in ("prompt_n", "prompt_ms", "predicted_ms"):
+            if key not in timings:
+                raise PolicyError(f"brak pola timings.{key} w odpowiedzi serwera")
     return AssistantTurn(
-        content=message.get("content"),
+        content=content,
         tool_calls=calls,
         prompt_tokens=usage.get("prompt_tokens"),
         completion_tokens=usage.get("completion_tokens"),
-        finish_reason=choice.get("finish_reason"),
-        timings=payload.get("timings"),
+        finish_reason=finish_reason,
+        timings=timings,
     )

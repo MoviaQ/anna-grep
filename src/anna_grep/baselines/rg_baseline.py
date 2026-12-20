@@ -9,8 +9,8 @@ Algorytm (stały, bez strojenia na wynikach):
    z tracebacków. Nazwy z kropkami dzielimy na części. Odrzucamy słowa kluczowe, nazwy
    wbudowane i nazwy krótsze niż 3 znaki. Najwyżej `MAX_TERMS` nazw, w kolejności wystąpienia.
 2. Każdą nazwę szukamy jako całe słowo w plikach `.py`, pomijając testy i dokumentację
-   (te same reguły co we wzorcu, `gold.exclusion_reason`). Nazwa, która trafia więcej niż
-   `MAX_MATCHES` razy, jest odrzucana jako zbyt ogólna i zapisywana w `dropped_terms`.
+   (te same reguły co we wzorcu, `exclusions.exclusion_reason`). Nazwa, która trafia więcej niż
+   `RG_MAX_MATCHES` razy, jest odrzucana jako zbyt ogólna i zapisywana w `dropped_terms`.
 3. Plik dostaje sumę wag trafionych nazw, waga = log(1 + N / df), gdzie N to liczba plików
    kandydujących, a df to liczba plików z daną nazwą (rzadkie nazwy ważą więcej).
 4. Dla `MAX_FILES` najlepszych plików regionem trafienia jest najmniejsza funkcja, w której
@@ -28,13 +28,12 @@ import re
 from dataclasses import dataclass, field
 
 from anna_grep.answer import Location
-from anna_grep.harness.gold import exclusion_reason
+from anna_grep.exclusions import exclusion_reason
 from anna_grep.harness.regions import RegionError, find_spans
+from anna_grep.limits import MAX_FILES
 from anna_grep.tools import RepoTools, ToolError
 
 MAX_TERMS = 30
-MAX_MATCHES = 2000
-MAX_FILES = 5
 MAX_REGIONS_PER_FILE = 3
 CONTEXT = 3
 

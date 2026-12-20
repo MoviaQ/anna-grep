@@ -390,7 +390,7 @@ def test_wznowienie_po_ucietej_ostatniej_linii(tmp_path: Path) -> None:
     _run_collect(tasks, repo, out, samples=1)
     lines = out.read_text("utf-8").splitlines(keepends=True)
     out.write_text(lines[0] + lines[1][: len(lines[1]) // 2], "utf-8")
-    calls, result = _run_collect(tasks, repo, out, samples=1)
+    _calls, result = _run_collect(tasks, repo, out, samples=1)
     assert result == {"new": 1, "skipped": 1}
     assert [(r["instance_id"], r["sample"]) for r in _read_lines(out)] == [
         ("train__a-1", 0),
