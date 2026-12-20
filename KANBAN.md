@@ -27,7 +27,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-002 | Aktualizacja dokumentacji i porządki w repo | 🟢 Łatwe | Brak blokad. Odświeżyć nieaktualną sekcję „Status” w [README.md](README.md) (nadal pisze „Modelu jeszcze nie ma”), podbić wersję w [pyproject.toml](pyproject.toml) z `0.0.0`, posprzątać stare zmergowane gałęzie i 2 martwe worktree. |
 
 ### 🟡 Średnie
 
@@ -70,6 +69,7 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 | PR #14 | Interfejs `locate` (Python + CLI JSON) i skill pod `windup-gate` | Maciej / agenci | Commit `120d7bf`, `src/anna_grep/locate.py`, `cli.py`, `.claude/skills/anna-grep/SKILL.md`, 63+ testów i security round OK. |
 | PR #15 | Zaostrzenie CI: `ruff`, `pyright standard`, branch coverage, smoke test wheel | Maciej / agenci | Scalone przez PR #14 (`120d7bf`); `ubuntu-latest` i `macos-latest` zielone. |
 | PR #17 | Przeniesienie PR #16 na `main`: jedno źródło `exclusion_reason` i odcisk D-030 | Antigravity | Commit `e299173` (cherry-pick `fbbda71`), usunięty duplikat `src/anna_grep/exclusions.py`, CI na `ubuntu-latest` (51 s) i `macos-latest` (1 m 20 s) zielone. |
+| PR #21 | AG-002: aktualizacja README, wersja `0.1.0` i porządki w repo | OpenCode | `uv run --offline pytest -q` — 426 passed, 3 skipped, 2 deselected; `ruff check` i `ruff format --check` OK; CI `ubuntu-latest` i `macos-latest` zielone. Usunięte 22 zmergowane gałęzie i 2 martwe worktree (`anna-grep-d030`, `anna-grep-sft`); `feat/ag-001-shebang` i `feat/lora-scale` nietknięte. |
 
 ## Blokady
 

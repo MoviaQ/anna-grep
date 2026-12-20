@@ -1,6 +1,6 @@
 [project]
 name = "anna-grep"
-version = "0.0.0"
+version = "0.1.0"
 description = "Mały, lokalny subagent, który znajduje w repozytorium pliki i zakresy linii potrzebne do zadania."
 readme = "README.md"
 license = "MIT"
