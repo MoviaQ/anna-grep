@@ -16,6 +16,8 @@ import shutil
 import stat
 import subprocess
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from functools import cache
 from pathlib import Path, PurePosixPath
 
 
@@ -195,7 +197,10 @@ class RepoTools:
     # --- glob ----------------------------------------------------------------------------
 
     def glob(self, pattern: str) -> ToolResult:
-        """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane."""
+        """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane.
+
+        Pomija wpisy z `.gitignore` oraz katalogi `.git`, `.venv` i `node_modules` (D-016).
+        """
         if not isinstance(pattern, str) or pattern == "":
             raise ToolError("wzorzec musi być niepustym napisem")
         if "\x00" in pattern:
@@ -213,22 +218,29 @@ class RepoTools:
             raise ToolError(f"wzorzec: `**` musi być całym członem ścieżki: {pattern}")
         found: set[str] = set()
         rejected = 0
-        for match in self.root.glob(pattern):
+        # Katalogi z widocznymi plikami (i korzeń): tylko tam szukamy dowiązań, bo `rg --files`
+        # samych dowiązań nie wypisuje, a katalogi ignorowane są pomijane.
+        scan_dirs: set[PurePosixPath] = {PurePosixPath()}
+        for rel in self._rg_files():
+            rel_path = PurePosixPath(rel)
+            parent = rel_path.parent
+            while parent != PurePosixPath():
+                scan_dirs.add(parent)
+                parent = parent.parent
+            if _glob_matches(rel_path.parts, pure.parts) and self._accept_glob_path(rel, found):
+                rejected += 1
+        for rel_dir in sorted(scan_dirs):
             try:
-                real = match.resolve(strict=True)
-            except (OSError, RuntimeError):
-                rejected += 1
-                continue
-            rel_parts = match.relative_to(self.root).parts
-            if (
-                ".git" in rel_parts
-                or not real.is_relative_to(self.root)
-                or self._is_in_git_dir(real)
-            ):
-                rejected += 1
-                continue
-            if real.is_file():
-                found.add(match.relative_to(self.root).as_posix())
+                with os.scandir(self.root / rel_dir) as entries:
+                    symlinks = [entry.name for entry in entries if entry.is_symlink()]
+            except OSError as exc:
+                raise ToolError(f"nie można odczytać katalogu {rel_dir}: {exc}") from None
+            for name in symlinks:
+                rel = (rel_dir / name).as_posix()
+                if _glob_matches(PurePosixPath(rel).parts, pure.parts) and self._accept_glob_path(
+                    rel, found
+                ):
+                    rejected += 1
         ordered = sorted(found)
         shown = ordered[: self.limits.max_glob_results]
         omitted = len(ordered) - len(shown)
@@ -237,6 +249,59 @@ class RepoTools:
             # Jawnie: model ma wiedzieć, że coś pominięto i dlaczego.
             text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
         return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
+
+    def _rg_files(self) -> list[str]:
+        """Ścieżki plików z ripgrepa: z `.gitignore`, z ukrytymi, bez ciężkich katalogów."""
+        rg = _find_rg("glob")
+        args = [
+            rg,
+            "--files",
+            "--null",
+            "--no-config",
+            "--no-follow",
+            "--hidden",
+            "--no-require-git",
+            "--glob=!.git",
+            "--glob=!.venv",
+            "--glob=!node_modules",
+        ]
+        try:
+            proc = subprocess.run(
+                args,
+                cwd=self.root,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.limits.grep_timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise ToolError(
+                f"glob przekroczył limit czasu {self.limits.grep_timeout_s} s"
+            ) from None
+        except OSError as exc:
+            raise ToolError(f"nie można uruchomić glob: {exc}") from None
+        if proc.returncode == 1:
+            return []
+        if proc.returncode != 0:
+            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
+            raise ToolError(f"glob zakończył się błędem: {stderr}")
+        raw = proc.stdout.split(b"\x00")
+        if raw and raw[-1] == b"":
+            raw.pop()
+        return [os.fsdecode(item) for item in raw if item]
+
+    def _accept_glob_path(self, rel: str, found: set[str]) -> bool:
+        """Dodaje plik do wyniku; True, gdy ścieżka jest poza repozytorium, w `.git` lub zepsuta."""
+        try:
+            real = (self.root / rel).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return True
+        rel_parts = PurePosixPath(rel).parts
+        if ".git" in rel_parts or not real.is_relative_to(self.root) or self._is_in_git_dir(real):
+            return True
+        if real.is_file():
+            found.add(rel)
+        return False
 
     # --- katalog główny -------------------------------------------------------------------
 
@@ -292,14 +357,7 @@ class RepoTools:
             raise ToolError("wzorzec musi być niepustym napisem")
         if "\x00" in pattern:
             raise ToolError("wzorzec zawiera bajt NUL")
-        rg = shutil.which("rg")
-        if rg is None:
-            # Bez tego użytkownik dostawał FileNotFoundError z subprocess, bez podpowiedzi.
-            raise ToolError(
-                "nie znaleziono `rg` (ripgrep) w PATH; grep go wymaga — "
-                "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
-                "albo `sudo apt-get install ripgrep` (Linux)"
-            )
+        rg = _find_rg("grep")
         real = self.resolve(rel_path)
         target = self._rel(real) or "."
         try:
@@ -395,6 +453,37 @@ class RepoTools:
         if len(line) <= limit:
             return line
         return f"{line[:limit]}… [+{len(line) - limit} znaków]"
+
+
+def _find_rg(tool: str) -> str:
+    rg = shutil.which("rg")
+    if rg is None:
+        # Bez tego użytkownik dostawał FileNotFoundError z subprocess, bez podpowiedzi.
+        raise ToolError(
+            f"nie znaleziono `rg` (ripgrep) w PATH; {tool} go wymaga — "
+            "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
+            "albo `sudo apt-get install ripgrep` (Linux)"
+        )
+    return rg
+
+
+def _glob_matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    """Dopasowanie ścieżki do wzorca `pathlib` (`**` to cały człon, zero lub więcej)."""
+
+    @cache
+    def match(path_index: int, pattern_index: int) -> bool:
+        if pattern_index == len(pattern):
+            return path_index == len(parts)
+        part = pattern[pattern_index]
+        if part == "**":
+            if match(path_index, pattern_index + 1):
+                return True
+            return path_index < len(parts) and match(path_index + 1, pattern_index)
+        if path_index == len(parts) or not fnmatchcase(parts[path_index], part):
+            return False
+        return match(path_index + 1, pattern_index + 1)
+
+    return match(0, 0)
 
 
 def _require_int(name: str, value: object) -> None:

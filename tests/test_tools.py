@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -137,6 +138,86 @@ def test_glob_refuses_patterns_pathlib_cannot_take(tools: RepoTools, pattern: st
     # czytelny błąd narzędzia, a nie wywrócić cały przebieg (awaria konkursu D-023).
     with pytest.raises(ToolError, match="wzorzec"):
         tools.glob(pattern)
+
+
+def test_glob_respects_gitignore_and_skips_heavy_dirs(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo = layout[0]
+    (repo / ".gitignore").write_text("ignored.py\nignored_dir/\n", encoding="utf-8")
+    (repo / "ignored.py").write_text("x\n", encoding="utf-8")
+    (repo / "ignored_dir").mkdir()
+    (repo / "ignored_dir" / "nested.py").write_text("x\n", encoding="utf-8")
+    for heavy in (".venv", "node_modules"):
+        (repo / heavy).mkdir()
+        (repo / heavy / "heavy.py").write_text("x\n", encoding="utf-8")
+    (repo / ".github").mkdir()
+    (repo / ".github" / "ci.yml").write_text("x\n", encoding="utf-8")
+    listed = tools.glob("**/*").text.splitlines()
+    assert "ignored.py" not in listed
+    assert "ignored_dir/nested.py" not in listed
+    assert ".venv/heavy.py" not in listed
+    assert "node_modules/heavy.py" not in listed
+    assert ".github/ci.yml" in listed
+
+
+def test_glob_respects_gitignore_without_git_dir(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    (repo / "ignored.py").write_text("x\n", encoding="utf-8")
+    (repo / "kept.py").write_text("x\n", encoding="utf-8")
+    result = RepoTools(repo, LIMITS).glob("**/*.py")
+    assert result.text == "kept.py"
+
+
+def test_glob_matches_pathlib_semantics(tools: RepoTools, layout: tuple[Path, Path]) -> None:
+    repo = layout[0]
+    (repo / "pkg" / "nested").mkdir()
+    (repo / "pkg" / "nested" / "deep.py").write_text("x\n", encoding="utf-8")
+    (repo / "other.md").write_text("x\n", encoding="utf-8")
+    (repo / "pkg" / "nested" / "inside.md").write_text("x\n", encoding="utf-8")
+    assert tools.glob("*.md").text.splitlines() == ["README.md", "other.md"]
+    assert tools.glob("pkg/**/*.py").text.splitlines() == ["pkg/mod.py", "pkg/nested/deep.py"]
+    assert tools.glob("**/deep.py").text == "pkg/nested/deep.py"
+
+
+def test_glob_empty_repository_has_no_error(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    result = RepoTools(repo, LIMITS).glob("**/*")
+    assert result.text == "" and not result.truncated and result.omitted == 0
+
+
+def test_missing_ripgrep_is_reported_for_glob(
+    tools: RepoTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("anna_grep.tools.shutil.which", lambda _name: None)
+    with pytest.raises(ToolError, match="ripgrep"):
+        tools.glob("**/*")
+
+
+def test_glob_wraps_subprocess_errors(tools: RepoTools, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _deny_run(*args: object, **kwargs: object):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("anna_grep.tools.subprocess.run", _deny_run)
+    with pytest.raises(ToolError, match="nie można uruchomić glob"):
+        tools.glob("**/*")
+
+    def _timeout(*args: object, **kwargs: object):
+        raise subprocess.TimeoutExpired("rg", 10)
+
+    monkeypatch.setattr("anna_grep.tools.subprocess.run", _timeout)
+    with pytest.raises(ToolError, match="przekroczył limit czasu"):
+        tools.glob("**/*")
+
+    def _failed(*args: object, **kwargs: object):
+        return subprocess.CompletedProcess(["rg"], 2, stdout=b"", stderr=b"boom\n")
+
+    monkeypatch.setattr("anna_grep.tools.subprocess.run", _failed)
+    with pytest.raises(ToolError, match="glob zakończył się błędem: boom"):
+        tools.glob("**/*")
 
 
 def test_root_must_exist(tmp_path: Path) -> None:
