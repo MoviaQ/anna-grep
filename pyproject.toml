@@ -9,6 +9,9 @@ authors = [{ name = "Maciej Klimczyk (MoviaQ)" }]
 requires-python = ">=3.12"
 dependencies = []
 
+[project.scripts]
+anna-grep = "anna_grep.cli:main"
+
 [dependency-groups]
 dev = [
     "pyright>=1.1.414",

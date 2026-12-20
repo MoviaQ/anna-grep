@@ -48,6 +48,34 @@ uv run python -m anna_grep.harness.run_baseline --system agent --model qwen3-1.7
 
 Notatki z researchu: [docs/research/](docs/research/README.md).
 
+## Wyszukiwanie pojedynczego zapytania (CLI i integracja z `windup-gate`)
+
+Komenda `anna-grep locate` (moduły `anna_grep.locate` i `anna_grep.cli`) zwraca pojedynczy obiekt JSON na `stdout`, zgodny z kontraktem `ContextItem` w `windup-gate` (bez nowych zależności i bez osobnego serwera HTTP).
+
+Z działającym lokalnym `llama-server` (wyłącznie `127.0.0.1` / `localhost`):
+
+```bash
+uv run --offline --no-sync anna-grep locate \
+  --workspace /ścieżka/do/repo \
+  --query "Opis błędu albo zadania" \
+  --mode agent \
+  --llama-url http://127.0.0.1:8080 \
+  --model minicpm5-2b-q4_k_s \
+  --include-snippets
+```
+
+Szybki tryb bez modelu (deterministyczny `rg` na plikach `.py`):
+
+```bash
+uv run --offline --no-sync anna-grep locate \
+  --workspace /ścieżka/do/repo \
+  --query 'Bug in `validate_answer`' \
+  --mode rg \
+  --include-snippets
+```
+
+Dla dłuższych opisów podaj `--query -` i przekaż treść na `stdin`. Kody wyjścia: `0` (`status: ok` albo `abstained`), `1` (`status: failed`, JSON nadal na `stdout`), `2` (błędne argumenty lub konfiguracja na `stderr`). Instrukcja dla agentów programistycznych: [.claude/skills/anna-grep/SKILL.md](.claude/skills/anna-grep/SKILL.md).
+
 ## Trening (bramka TRL)
 
 Zależności treningu (torch, transformers, TRL, peft) są w osobnej grupie, więc testy i CI ich
