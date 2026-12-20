@@ -17,7 +17,9 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Brak.
+| ID | Zadanie | Właściciel | Zakres i warunek startu |
+|---|---|---|---|
+| AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | Brak blokad. W [tools.py](src/anna_grep/tools.py) zastąpić surowe `self.root.glob(pattern)` (które schodzi w `.git/`, `.venv/`, `node_modules/`), żeby `glob()` pomijał `.git` w trakcie przechodzenia i respektował `.gitignore` (np. przez `rg --files`), zachowując wszystkie gwarancje bezpieczeństwa D-016. |
 
 ## Gotowe do wzięcia
 
@@ -32,7 +34,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | 🟡 Średnie | Brak blokad. W [tools.py](src/anna_grep/tools.py) zastąpić surowe `self.root.glob(pattern)` (które schodzi w `.git/`, `.venv/`, `node_modules/`), żeby `glob()` pomijał `.git` w trakcie przechodzenia i respektował `.gitignore` (np. przez `rg --files`), zachowując wszystkie gwarancje bezpieczeństwa D-016. |
 | AG-004 | Opcjonalny fallback `agent → rg` w `locate` | 🟡 Średnie | Brak blokad. W [locate.py](src/anna_grep/locate.py) i [cli.py](src/anna_grep/cli.py) dodać jawną flagę (np. `--fallback rg`), która przy awarii `llama-server`, timeoucie albo `abstained` uruchamia tryb `rg` i jawnie raportuje użycie fallbacku w JSON (dla `windup-gate` i agentów). |
 | AG-005 | Zarządzanie `llama-server` z CLI (`anna-grep serve` + `--lora`) | 🟡 Średnie | Brak blokad. Wystawić w [cli.py](src/anna_grep/cli.py) komendę `anna-grep serve --model ... [--lora ...]` nad istniejącymi `fetch_model()` i `llama_server()` z [llama.py](src/anna_grep/agent/llama.py), żeby nie trzeba było ręcznie pobierać GGUF i ręcznie stawiać serwera przed `anna-grep locate --mode agent`. |
 | AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | 🟡 Średnie | Brak blokad. Dopisać testy jednostkowe ścieżek CLI i obsługi błędów w modułach z najniższym pokryciem: `trl_check.py` (36%), `run_baseline.py` (51%), `tasks.py` (53%), `sft.py` (59%). |
