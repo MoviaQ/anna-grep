@@ -253,7 +253,7 @@ Wpis zmieniamy tylko przez dopisanie nowego wpisu ze starszym numerem w polu „
 - **Data:** 2026-12-07
 - **Status:** Propozycja
 - **Uzupełnia:** D-005, D-006
-- **Decyzja:** `gold.jsonl` jest artefaktem związanym z kodem. `gold.meta.json` zapisuje odcisk surowych bajtów modułów budujących gold (`build_gold`, `dataset`, `diff`, `fingerprint`, `git_repo`, `gold`, `regions`, `split`) oraz sha256 samego pliku. CI wymaga zgodności obu; ręczna edycja wzorca albo zmiana logiki bez regeneracji kończy się błędem.
+- **Decyzja:** `gold.jsonl` jest artefaktem związanym z kodem. `gold.meta.json` zapisuje odcisk surowych bajtów modułów budujących gold (`build_gold`, `dataset`, `diff`, `exclusions`, `fingerprint`, `git_repo`, `gold`, `regions`, `split`) oraz sha256 samego pliku. CI wymaga zgodności obu; ręczna edycja wzorca albo zmiana logiki bez regeneracji kończy się błędem.
 - **CI dodatkowo:** test zgodności z przypiętym zbiorem (bez klonów) na Ubuntu i macOS, próg pokrycia 80%, `pyright` w trybie basic, cache przypiętego parquetu, limit czasu joba i anulowanie nieaktualnych przebiegów PR.
 - **Dlaczego:** bez tego zielone CI nie dowodzi, że gold odpowiada kodowi ani że metryki liczą się na aktualnym wzorcu.
 - **Odrzucone:** odcisk z `ast.unparse` (zależy od wersji Pythona) i pełny test z klonami w każdym PR (1,7 GB, zbyt wolny).

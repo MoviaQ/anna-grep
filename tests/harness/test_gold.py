@@ -6,16 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from anna_grep import exclusions
 from anna_grep.harness.dataset import DatasetError, Task, verify_sha256
+from anna_grep.harness.exclusions import exclusion_reason
 from anna_grep.harness.git_repo import GitError, GitRepo
-from anna_grep.harness.gold import (
-    DOC_DIRS,
-    MAX_SCORED_FILES,
-    TEST_DIRS,
-    build_record,
-    exclusion_reason,
-)
+from anna_grep.harness.gold import MAX_SCORED_FILES, build_record
 
 MODULE = """\
 def f():
@@ -188,12 +182,6 @@ def test_deleted_file_is_scored_only_at_file_level(repo):
 )
 def test_exclusion_reason(path, reason):
     assert exclusion_reason(path) == reason
-    assert exclusions.exclusion_reason(path) == exclusion_reason(path)
-
-
-def test_exclusion_sets_match_gold():
-    assert exclusions.TEST_DIRS == TEST_DIRS
-    assert exclusions.DOC_DIRS == DOC_DIRS
 
 
 def test_apply_check_without_checkout(repo):
