@@ -80,7 +80,7 @@ OK = {
         }
     ],
     "usage": {"prompt_tokens": 120, "completion_tokens": 9},
-    "timings": {"prompt_n": 20, "prompt_ms": 50.0, "cache_n": 100},
+    "timings": {"prompt_n": 20, "prompt_ms": 50.0, "predicted_ms": 12.0, "cache_n": 100},
 }
 
 
@@ -131,6 +131,18 @@ def test_malformed_payload_is_policy_error(payload: dict) -> None:
 def test_plain_text_reply_has_no_calls() -> None:
     turn = parse_response({"choices": [{"message": {"content": "thinking"}}]})
     assert turn.tool_calls == [] and turn.content == "thinking"
+
+
+def test_valid_usage_and_timings_parse() -> None:
+    turn = parse_response(
+        {
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            "timings": {"prompt_n": 3, "prompt_ms": 1.5, "predicted_ms": 0.5},
+        }
+    )
+    assert (turn.prompt_tokens, turn.completion_tokens) == (5, 2)
+    assert turn.timings is not None and turn.timings["prompt_n"] == 3
 
 
 def _hub(size: int, sha256: str = "0" * 64) -> HubFile:
@@ -268,7 +280,9 @@ def test_fetch_model_refuses_different_quantization(tmp_path: Path, monkeypatch)
 
 
 def test_answer_step_gets_prefill() -> None:
-    policy = LlamaServerPolicy("http://x", 8, 0.0, 0, False, answer_prefill="<tool_call>\n")
+    policy = LlamaServerPolicy(
+        "http://127.0.0.1:9", 8, 0.0, 0, False, answer_prefill="<tool_call>\n"
+    )
     history = [{"role": "user", "content": "hi"}]
     body = policy.request_body(history, TOOLS, FINISH_CHOICE)
     assert body["messages"] == [*history, {"role": "assistant", "content": "<tool_call>\n"}]
@@ -278,7 +292,12 @@ def test_answer_step_gets_prefill() -> None:
 
 def test_empty_prefill_is_refused() -> None:
     with pytest.raises(ValueError, match="D-038"):
-        LlamaServerPolicy("http://x", 8, 0.0, 0, False, answer_prefill="")
+        LlamaServerPolicy("http://127.0.0.1:9", 8, 0.0, 0, False, answer_prefill="")
+
+
+def test_policy_refuses_non_loopback_base_url() -> None:
+    with pytest.raises(ValueError, match="localhost"):
+        LlamaServerPolicy("http://example.com:8080", 8, 0.0, 0, False, answer_prefill="x")
 
 
 def test_server_that_dies_is_reported(tmp_path: Path) -> None:
@@ -318,7 +337,24 @@ def test_server_config_args() -> None:
         {"choices": [{"message": {"content": 123}}]},
         {"choices": [{"message": {"content": "ok"}, "finish_reason": 9}]},
         {"choices": [{"message": {"content": "ok"}}], "usage": []},
+        {
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": "x", "completion_tokens": 1},
+        },
+        {
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": None, "completion_tokens": True},
+        },
         {"choices": [{"message": {"content": "ok"}}], "timings": []},
+        {"choices": [{"message": {"content": "ok"}}], "timings": {"x": 1}},
+        {
+            "choices": [{"message": {"content": "ok"}}],
+            "timings": {"prompt_n": "20", "prompt_ms": 50.0, "predicted_ms": 12.0},
+        },
+        {
+            "choices": [{"message": {"content": "ok"}}],
+            "timings": {"prompt_n": 20, "prompt_ms": float("nan"), "predicted_ms": 12.0},
+        },
     ],
 )
 def test_parse_response_rejects_malformed_shapes(payload: object) -> None:

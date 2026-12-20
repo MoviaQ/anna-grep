@@ -39,12 +39,13 @@ class Limits:
             if value < 1:
                 raise ValueError(f"{name} musi być >= 1")
         timeout = self.grep_timeout_s
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or not math.isfinite(timeout)
-            or timeout <= 0
-        ):
+        valid_timeout = not isinstance(timeout, bool) and isinstance(timeout, (int, float))
+        if valid_timeout:
+            try:
+                valid_timeout = math.isfinite(timeout) and timeout > 0
+            except OverflowError:
+                valid_timeout = False
+        if not valid_timeout:
             raise ValueError("grep_timeout_s musi być skończoną liczbą > 0")
 
 
@@ -60,8 +61,12 @@ class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
     def __init__(self, root: Path, limits: Limits) -> None:
-        resolved = Path(root).resolve(strict=True)
-        if not resolved.is_dir():
+        try:
+            resolved = Path(root).resolve(strict=True)
+            is_dir = resolved.is_dir()
+        except (OSError, RuntimeError):
+            raise ToolError(f"nie można rozwiązać korzenia repozytorium: {root}") from None
+        if not is_dir:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
@@ -99,7 +104,7 @@ class RepoTools:
 
     # --- read ----------------------------------------------------------------------------
 
-    def _read_lines_with_path(self, rel_path: str) -> tuple[str, list[str]]:
+    def _read_file_with_path(self, rel_path: str) -> tuple[str, bytes]:
         """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU)."""
         real = self.resolve(rel_path)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -135,6 +140,10 @@ class RepoTools:
                 data = stream.read()
         except OSError as exc:
             raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+        return self._rel(after), data
+
+    def _read_lines_with_path(self, rel_path: str) -> tuple[str, list[str]]:
+        canonical, data = self._read_file_with_path(rel_path)
         if b"\x00" in data:
             raise ToolError(f"plik binarny: {rel_path}")
         try:
@@ -147,7 +156,7 @@ class RepoTools:
         lines = text.split("\n")
         if lines[-1] == "":
             lines.pop()
-        return self._rel(after), [line.removesuffix("\r") for line in lines]
+        return canonical, [line.removesuffix("\r") for line in lines]
 
     def read_lines(self, rel_path: str) -> list[str]:
         """Linie pliku tekstowego UTF-8 (bez `\\n` i końcowego `\\r`), numerowane jak w gicie."""
@@ -249,9 +258,13 @@ class RepoTools:
         return self._top_level()[0]
 
     def _top_level(self) -> tuple[list[str], int, int]:
+        try:
+            entries_on_disk = sorted(self.root.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać katalogu repozytorium: {exc}") from None
         entries: list[str] = []
         skipped = 0
-        for entry in sorted(self.root.iterdir(), key=lambda p: p.name):
+        for entry in entries_on_disk:
             if entry.name == ".git":
                 continue
             try:
@@ -287,7 +300,12 @@ class RepoTools:
                 "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
                 "albo `sudo apt-get install ripgrep` (Linux)"
             )
-        target = self._rel(self.resolve(rel_path)) or "."
+        real = self.resolve(rel_path)
+        target = self._rel(real) or "."
+        try:
+            target_is_file = stat.S_ISREG(real.stat().st_mode)
+        except OSError as exc:
+            raise ToolError(f"nie można odczytać ścieżki {rel_path}: {exc}") from None
         args = [
             rg,
             "--no-config",  # ignoruje RIPGREP_CONFIG_PATH użytkownika
@@ -306,30 +324,61 @@ class RepoTools:
             if not file_glob or "\x00" in file_glob or "/" in file_glob or file_glob[0] == "!":
                 raise ToolError(f"zły filtr plików: {file_glob!r} (oczekiwano np. '*.py')")
             args.append(f"--glob={file_glob}")
-        args += ["-e", pattern, "--", target]
+        input_data: bytes | None = None
+        if target_is_file:
+            # Plik czytamy przez bezpieczny fd i podajemy rg na stdin: jawne `rg -- ścieżka`
+            # podąża za podmienionym dowiązaniem mimo `--no-follow`.
+            canonical, data = self._read_file_with_path(rel_path)
+            target = canonical
+            args += ["-e", pattern, "-"]
+            input_data = data
+        else:
+            args += ["-e", pattern, "--", target]
         try:
-            proc = subprocess.run(
-                args,
-                cwd=self.root,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=self.limits.grep_timeout_s,
-                check=False,
-            )
+            timeout = self.limits.grep_timeout_s
+            if input_data is None:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=False,
+                )
+            else:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    input=input_data,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=False,
+                )
         except subprocess.TimeoutExpired:
             raise ToolError(
                 f"grep przekroczył limit czasu {self.limits.grep_timeout_s} s"
             ) from None
+        except OSError as exc:
+            raise ToolError(f"nie można uruchomić grep: {exc}") from None
         if proc.returncode == 1:
             return ToolResult(text="", truncated=False, omitted=0)
         if proc.returncode != 0:
             stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
             raise ToolError(f"grep zakończył się błędem: {stderr}")
+        if not target_is_file:
+            try:
+                after_target = self._rel(self.resolve(rel_path)) or "."
+            except ToolError as exc:
+                raise ToolError(f"ścieżka zmieniła się w trakcie wyszukiwania: {exc}") from None
+            if after_target != target:
+                raise ToolError(f"ścieżka zmieniła się w trakcie wyszukiwania: {rel_path}")
         # Jak w `read_lines`: tylko "\n" rozdziela trafienia (linia może zawierać \u2028).
         out = proc.stdout.decode("utf-8", errors="backslashreplace").split("\n")
         if out[-1] == "":
             out.pop()
-        if target == ".":
+        if target_is_file:
+            out = [f"{target}:{line.removeprefix('<stdin>:')}" for line in out]
+        elif target == ".":
             # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
             out = [line.removeprefix("./") for line in out]
         shown = out[: self.limits.max_grep_matches]

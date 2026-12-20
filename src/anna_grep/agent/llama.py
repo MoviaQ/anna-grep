@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import re
 import socket
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -34,6 +36,39 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 # Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
+
+
+def validate_loopback_url(url: str) -> str:
+    """Weryfikuje, że adres `llama-server` to lokalny HTTP na loopback (127.0.0.1/localhost).
+
+    Komunikaty błędów celowo nie zawierają wartości `url`, żeby nie wyciekały poświadczenia
+    ani parametry query.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("llama_url musi być niepustym adresem URL")
+    stripped = url.strip()
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
+        raise ValueError("llama_url nie może zawierać białych znaków ani znaków sterujących")
+    if "?" in stripped or "#" in stripped:
+        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
+    try:
+        parsed = urllib.parse.urlparse(stripped)
+        port = parsed.port if parsed.port is not None else 80
+    except ValueError:
+        raise ValueError("nieprawidłowy port w llama_url") from None
+    if parsed.scheme != "http":
+        raise ValueError("llama_url musi używać http:// na loopback")
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
+    if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
+        raise ValueError("llama_url musi wskazywać 127.0.0.1 lub localhost")
+    if not 1 <= port <= 65535:
+        raise ValueError("nieprawidłowy port w llama_url")
+    base_path = parsed.path.rstrip("/")
+    return f"http://127.0.0.1:{port}{base_path}"
+
 
 # Tekst błędu llama-server, gdy model wypisał wywołanie narzędzia, którego nie da się
 # sparsować. Jeśli serwer zmieni komunikat, błąd stanie się zwykłym PolicyError (widocznym).
@@ -356,6 +391,7 @@ class LlamaServerPolicy:
     def __post_init__(self) -> None:
         if not self.answer_prefill:
             raise ValueError("answer_prefill nie może być pusty (D-038)")
+        self.base_url = validate_loopback_url(self.base_url)
 
     def request_body(
         self,
@@ -455,6 +491,12 @@ def parse_response(payload: Any) -> AssistantTurn:
         usage = {}
     if not isinstance(usage, dict):
         raise PolicyError("niepoprawne pole usage w odpowiedzi serwera")
+    for key in ("prompt_tokens", "completion_tokens"):
+        value = usage.get(key)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+        ):
+            raise PolicyError(f"niepoprawne pole {key} w odpowiedzi serwera")
     content = message.get("content")
     if content is not None and not isinstance(content, str):
         raise PolicyError("niepoprawne pole content w odpowiedzi serwera")
@@ -462,8 +504,26 @@ def parse_response(payload: Any) -> AssistantTurn:
     if finish_reason is not None and not isinstance(finish_reason, str):
         raise PolicyError("niepoprawne pole finish_reason w odpowiedzi serwera")
     timings = payload.get("timings")
-    if timings is not None and not isinstance(timings, dict):
-        raise PolicyError("niepoprawne pole timings w odpowiedzi serwera")
+    if timings is not None:
+        if not isinstance(timings, dict):
+            raise PolicyError("niepoprawne pole timings w odpowiedzi serwera")
+        for key in ("prompt_n", "predicted_n", "cache_n"):
+            if key in timings:
+                value = timings[key]
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+        for key in ("prompt_ms", "predicted_ms"):
+            if key in timings:
+                value = timings[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+                if isinstance(value, float) and (not math.isfinite(value) or value < 0):
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+                if isinstance(value, int) and value < 0:
+                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+        for key in ("prompt_n", "prompt_ms", "predicted_ms"):
+            if key not in timings:
+                raise PolicyError(f"brak pola timings.{key} w odpowiedzi serwera")
     return AssistantTurn(
         content=content,
         tool_calls=calls,

@@ -13,9 +13,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
 
-from anna_grep.agent.llama import MODELS, LlamaServerPolicy
+from anna_grep.agent.llama import MODELS, LlamaServerPolicy, validate_loopback_url
 from anna_grep.agent.loop import D020, NO_VALID_LOCATIONS, Budget, Policy, run_episode
 from anna_grep.answer import Location, truncate
 from anna_grep.baselines.rg_baseline import run_rg_baseline
@@ -23,7 +22,6 @@ from anna_grep.limits import AGENT_LIMITS, DEFAULT_MAX_LINES, MAX_FILES, RG_LIMI
 from anna_grep.tools import Limits, RepoTools, ToolError
 
 SCHEMA_VERSION = 1
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 SOURCE_NAME = "anna-grep"
 
 # Domyślny budżet znaków zgodny z `Policy.max_context_chars` w `windup-gate`.
@@ -57,6 +55,8 @@ class LocateOptions:
         _validate_positive_int("max_snippet_chars", self.max_snippet_chars)
         _validate_positive_int("max_tokens", self.max_tokens)
         _validate_positive_float("timeout_s", self.timeout_s)
+        if not isinstance(self.include_snippets, bool):
+            raise ValueError("include_snippets musi być bool")
         if not isinstance(self.budget, Budget):
             raise ValueError("budget musi być instancją Budget")
         if self.limits is not None and not isinstance(self.limits, Limits):
@@ -142,36 +142,6 @@ class LocateResult:
         return json.dumps(self.to_dict(), ensure_ascii=False, allow_nan=False)
 
 
-def validate_loopback_url(url: str) -> str:
-    """Weryfikuje, że adres `llama-server` to lokalny HTTP na loopback (127.0.0.1/localhost).
-
-    Komunikaty błędów celowo nie zawierają wartości `url`, żeby nie wyciekały poświadczenia
-    ani parametry query.
-    """
-    if not isinstance(url, str) or not url.strip():
-        raise ValueError("llama_url musi być niepustym adresem URL")
-    stripped = url.strip()
-    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
-        raise ValueError("llama_url nie może zawierać białych znaków ani znaków sterujących")
-    if "?" in stripped or "#" in stripped:
-        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
-    try:
-        parsed = urlparse(stripped)
-        port = parsed.port if parsed.port is not None else 80
-    except ValueError:
-        raise ValueError("nieprawidłowy port w llama_url") from None
-    if parsed.scheme != "http":
-        raise ValueError("llama_url musi używać http:// na loopback")
-    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
-        raise ValueError("llama_url nie może zawierać poświadczeń, query ani fragmentu")
-    if parsed.hostname is None or parsed.hostname.lower() not in LOOPBACK_HOSTS:
-        raise ValueError("llama_url musi wskazywać 127.0.0.1 lub localhost")
-    if not 1 <= port <= 65535:
-        raise ValueError("nieprawidłowy port w llama_url")
-    base_path = parsed.path.rstrip("/")
-    return f"http://127.0.0.1:{port}{base_path}"
-
-
 def resolve_model_config(model: str | None, answer_prefill: str | None) -> tuple[str, str]:
     """Zwraca `(model_version, answer_prefill)` bez zgadywania szablonu odpowiedzi (D-038)."""
     known = ", ".join(sorted(MODELS))
@@ -202,12 +172,13 @@ def _validate_positive_int(name: str, value: int) -> None:
 
 
 def _validate_positive_float(name: str, value: float) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        or value <= 0
-    ):
+    valid = not isinstance(value, bool) and isinstance(value, (int, float))
+    if valid:
+        try:
+            valid = math.isfinite(value) and value > 0
+        except OverflowError:
+            valid = False
+    if not valid:
         raise ValueError(f"{name} musi być skończoną liczbą > 0")
 
 
@@ -359,8 +330,19 @@ def _run_agent(
     started: float,
 ) -> LocateResult:
     """Wewnętrzna ścieżka agenta (używana też przez testy jednostkowe z własną `Policy`)."""
-    tools = RepoTools(root, options.limits or AGENT_LIMITS)
-    episode = run_episode(policy, tools, query, options.budget, path_example=options.path_example)
+    try:
+        tools = RepoTools(root, options.limits or AGENT_LIMITS)
+        episode = run_episode(
+            policy, tools, query, options.budget, path_example=options.path_example
+        )
+    except ToolError as exc:
+        return LocateResult(
+            status="failed",
+            reason=str(exc),
+            mode="agent",
+            model_version=model_version,
+            latency_ms=(time.perf_counter() - started) * 1000,
+        )
     stats = LocateStats(
         turns=len(episode.turns),
         tool_turns=episode.tool_turns,
@@ -424,8 +406,8 @@ def locate(
     started = time.perf_counter()
 
     if mode == "rg":
-        tools = RepoTools(root, opts.limits or RG_LIMITS)
         try:
+            tools = RepoTools(root, opts.limits or RG_LIMITS)
             rg_result = run_rg_baseline(tools, query)
         except ToolError as exc:
             return LocateResult(

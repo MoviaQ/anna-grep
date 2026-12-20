@@ -535,3 +535,27 @@ def test_locate_input_validation(tmp_path: Path) -> None:
         LocateOptions(budget="bad")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="limits"):
         LocateOptions(limits="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="include_snippets"):
+        LocateOptions(include_snippets="no")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="timeout_s"):
+        LocateOptions(timeout_s=10**400)  # type: ignore[arg-type]
+
+
+def test_unreadable_workspace_returns_failed_result(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    repo.chmod(0)
+    try:
+        agent = _run_agent(
+            repo,
+            "Bug in compute_invoice_total",
+            _FakePolicy(_finish_turn([])),
+            "test:model",
+            LocateOptions(),
+            0.0,
+        )
+        assert agent.status == "failed"
+        assert "katalogu repozytorium" in (agent.reason or "")
+        rg = locate(repo, "Bug in `compute_invoice_total`", mode="rg")
+        assert rg.status == "failed"
+    finally:
+        repo.chmod(0o755)

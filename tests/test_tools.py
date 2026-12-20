@@ -140,7 +140,7 @@ def test_glob_refuses_patterns_pathlib_cannot_take(tools: RepoTools, pattern: st
 
 
 def test_root_must_exist(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ToolError, match="nie można rozwiązać korzenia"):
         RepoTools(tmp_path / "missing", LIMITS)
 
 
@@ -257,6 +257,59 @@ def test_limits_reject_bool_float_and_nan() -> None:
         Limits(10, 10, 10, 10, float("nan"))
     with pytest.raises(ValueError, match="grep_timeout_s"):
         Limits(10, 10, 10, 10, True)
+    with pytest.raises(ValueError, match="grep_timeout_s"):
+        Limits(10, 10, 10, 10, 10**400)  # type: ignore[arg-type]
+
+
+def test_tools_wrap_oserror(
+    tools: RepoTools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ToolError, match="nie można rozwiązać korzenia"):
+        RepoTools(tmp_path / "missing", LIMITS)
+
+    def _deny_iterdir(self: Path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", _deny_iterdir)
+    with pytest.raises(ToolError, match="nie można odczytać katalogu"):
+        tools.top_level()
+    monkeypatch.undo()
+
+    def _deny_run(*args: object, **kwargs: object):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("anna_grep.tools.subprocess.run", _deny_run)
+    with pytest.raises(ToolError, match="nie można uruchomić grep"):
+        tools.grep("hello")
+
+
+def test_grep_on_file_uses_safe_read_and_does_not_follow_swapped_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET\n", encoding="utf-8")
+    target = repo / "app.py"
+    target.write_text("hello\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS)
+    assert t.grep("hello", "app.py").text == "app.py:1:hello"
+
+    orig_resolve = RepoTools.resolve
+    swapped = False
+
+    def _swap_once(self: RepoTools, rel_path: str) -> Path:
+        nonlocal swapped
+        resolved = orig_resolve(self, rel_path)
+        if not swapped and rel_path == "app.py":
+            swapped = True
+            resolved.unlink()
+            resolved.symlink_to(secret)
+        return resolved
+
+    monkeypatch.setattr(RepoTools, "resolve", _swap_once)
+    with pytest.raises(ToolError):
+        t.grep("TOP_SECRET", "app.py")
 
 
 def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
