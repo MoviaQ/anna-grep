@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shlex
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -209,15 +210,24 @@ SOURCE = b"f16 weights, bigger than the limit"
 QUANTIZED = b"q4"
 
 
+def _python_script(path: Path, source: str) -> None:
+    """Wrapper `/bin/sh` na Pythona, bo shebang nie niesie ścieżki ze spacją (D-045)."""
+    script = path.with_name(f"{path.name}.py")
+    script.write_text(source)
+    command = shlex.quote(sys.executable)
+    path.write_text(f'#!/bin/sh\nexec {command} {shlex.quote(str(script))} "$@"\n')
+    path.chmod(0o755)
+
+
 def _fake_quantize(tmp_path: Path, commit: str = "6e782a1", output: bytes = QUANTIZED) -> str:
     fake = tmp_path / "fake-quantize"
-    fake.write_text(
-        f"#!{sys.executable}\nimport sys\n"
+    _python_script(
+        fake,
+        "import sys\n"
         f"print('version: 1.1.1-dev (build 1, commit {commit})', file=sys.stderr)\n"
-        f"assert sys.argv[3] == 'Q4_K_S'\n"
-        f"open(sys.argv[2], 'wb').write({output!r})\n"
+        "assert sys.argv[3] == 'Q4_K_S'\n"
+        f"open(sys.argv[2], 'wb').write({output!r})\n",
     )
-    fake.chmod(0o755)
     return str(fake)
 
 
@@ -302,8 +312,7 @@ def test_policy_refuses_non_loopback_base_url() -> None:
 
 def test_server_that_dies_is_reported(tmp_path: Path) -> None:
     fake = tmp_path / "fake-server"
-    fake.write_text(f"#!{sys.executable}\nimport sys\nprint('boom')\nsys.exit(3)\n")
-    fake.chmod(0o755)
+    _python_script(fake, "import sys\nprint('boom')\nsys.exit(3)\n")
     with (
         pytest.raises(ModelError, match="kodem 3"),
         llama_server(str(fake), tmp_path / "m.gguf", ServerConfig(1024, 1), tmp_path / "l"),

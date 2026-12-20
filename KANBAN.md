@@ -27,7 +27,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | 🟢 Łatwe | Brak blokad. Zastąpić `#!{sys.executable}` w `_fake_quantize` i `test_server_that_dies_is_reported` wrapperem `#!/bin/sh`, żeby lokalny `pytest` przechodził w katalogach ze spacją w ścieżce (`Wind-Up Systems`, znane z D-045). |
 | AG-002 | Aktualizacja dokumentacji i porządki w repo | 🟢 Łatwe | Brak blokad. Odświeżyć nieaktualną sekcję „Status” w [README.md](README.md) (nadal pisze „Modelu jeszcze nie ma”), podbić wersję w [pyproject.toml](pyproject.toml) z `0.0.0`, posprzątać stare zmergowane gałęzie i 2 martwe worktree. |
 
 ### 🟡 Średnie
@@ -56,7 +55,9 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 ## Przegląd
 
-Brak.
+| ID | Zadanie | Autor | Dowód |
+|---|---|---|---|
+| AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 
 ## Gotowe
 
