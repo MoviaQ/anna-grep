@@ -184,16 +184,27 @@ def results_name(
     max_tasks: int | None,
     example_mode: str,
     lora: str | None = None,
+    lora_scale: float = 1.0,
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
 
     `lora` to sha256 adaptera: każdy wytrenowany adapter ma własne pliki wyników.
+    Skala inna niż 1 (np. kontrola `0`) dokłada `-x<skala>`.
     """
     name = system_name(system, model)
     variant = f"-path-{example_mode}" if system == "agent" else ""
     adapter = f"-lora-{lora[:8]}" if lora else ""
+    if lora and lora_scale != 1.0:
+        adapter += f"-x{lora_scale:g}"
     suffix = f"-first{max_tasks}" if max_tasks else ""
     return f"{name}-{split}{variant}{adapter}{suffix}"
+
+
+def lora_server_args(adapter: Path, scale: float) -> tuple[str, ...]:
+    """Flagi llama-server: `--lora` przy skali 1, inaczej `--lora-scaled PLIK:SKALA`."""
+    if scale == 1.0:
+        return ("--lora", str(adapter))
+    return ("--lora-scaled", f"{adapter}:{scale}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -221,6 +232,13 @@ def main(argv: list[str] | None = None) -> int:
         help="adapter LoRA w GGUF (z treningu SFT) nakładany na przypięty model; "
         "sha256 trafia do nazwy wyników i do .meta.json",
     )
+    parser.add_argument(
+        "--lora-scale",
+        type=float,
+        default=1.0,
+        help="skala adaptera w llama-server (domyślnie 1; 0 = kontrola: adapter wczytany, "
+        "bez wpływu na wynik)",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -232,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--path-example dotyczy tylko --system agent")
     if args.lora is not None and args.system != "agent":
         parser.error("--lora dotyczy tylko --system agent")
+    if args.lora_scale != 1.0 and args.lora is None:
+        parser.error("--lora-scale wymaga --lora")
     if args.lora is not None and not args.lora.is_file():
         parser.error(f"--lora: nie ma pliku {args.lora}")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -239,7 +259,13 @@ def main(argv: list[str] | None = None) -> int:
     name = system_name(args.system, args.model)
     lora_sha = hashlib.sha256(args.lora.read_bytes()).hexdigest() if args.lora else None
     stem = results_name(
-        args.system, args.model, args.split, args.max_tasks, args.path_example, lora_sha
+        args.system,
+        args.model,
+        args.split,
+        args.max_tasks,
+        args.path_example,
+        lora_sha,
+        args.lora_scale,
     )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
@@ -276,11 +302,15 @@ def main(argv: list[str] | None = None) -> int:
         model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
         config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
         if args.lora is not None:
-            config = replace(config, extra_args=(*config.extra_args, "--lora", str(args.lora)))
+            config = replace(
+                config,
+                extra_args=(*config.extra_args, *lora_server_args(args.lora, args.lora_scale)),
+            )
             meta["lora"] = {
                 "file": args.lora.name,
                 "sha256": lora_sha,
                 "size": args.lora.stat().st_size,
+                "scale": args.lora_scale,
             }
         meta.update(
             model=asdict(MODELS[args.model]),

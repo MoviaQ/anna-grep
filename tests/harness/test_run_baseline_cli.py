@@ -7,7 +7,13 @@ import pytest
 
 from anna_grep.agent.loop import AssistantTurn, ToolCall, ToolChoice
 from anna_grep.harness.path_example import UnknownPathExampleMode
-from anna_grep.harness.run_baseline import AGENT_LIMITS, agent_record, main, results_name
+from anna_grep.harness.run_baseline import (
+    AGENT_LIMITS,
+    agent_record,
+    lora_server_args,
+    main,
+    results_name,
+)
 from anna_grep.tools import RepoTools
 
 
@@ -128,3 +134,40 @@ def test_missing_lora_file_is_refused(tmp_path: Path, capsys) -> None:
             ]
         )
     assert "brak.gguf" in capsys.readouterr().err
+
+
+def test_lora_scale_in_results_name() -> None:
+    name = results_name(
+        "agent", "minicpm5-2b-q4_k_s", "dev-tune", None, "none", lora="abcdef0123", lora_scale=0.0
+    )
+    assert name == "agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-abcdef01-x0"
+
+
+def test_lora_scale_one_keeps_old_name() -> None:
+    name = results_name(
+        "agent", "minicpm5-2b-q4_k_s", "dev-tune", None, "none", lora="abcdef0123", lora_scale=1.0
+    )
+    assert name == "agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-abcdef01"
+
+
+def test_lora_server_args_use_scaled_flag(tmp_path: Path) -> None:
+    adapter = tmp_path / "a.gguf"
+    assert lora_server_args(adapter, 1.0) == ("--lora", str(adapter))
+    assert lora_server_args(adapter, 0.0) == ("--lora-scaled", f"{adapter}:0.0")
+
+
+def test_lora_scale_without_lora_is_refused(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--system",
+                "agent",
+                "--model",
+                "minicpm5-2b-q4_k_s",
+                "--split",
+                "dev-tune",
+                "--lora-scale",
+                "0",
+            ]
+        )
+    assert "--lora-scale" in capsys.readouterr().err
