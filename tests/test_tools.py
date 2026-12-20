@@ -1,6 +1,5 @@
 import os
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -163,6 +162,7 @@ def test_glob_respects_gitignore_and_skips_heavy_dirs(
     assert "node_modules/heavy.py" not in listed
     assert "pkg/node_modules/nested.py" not in listed
     assert ".github/ci.yml" in listed
+    assert ".git/config" not in listed
 
 
 def test_glob_respects_gitignore_without_git_dir(tmp_path: Path) -> None:
@@ -214,6 +214,17 @@ def test_glob_symlinks_respect_ignore_and_are_found_in_symlink_only_dir(
     assert only.text.splitlines()[-1].startswith("[pominięto 1 ")
 
 
+def test_glob_and_read_skip_git_dir_case_insensitively(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".GIT").mkdir(parents=True)
+    (repo / ".GIT" / "config").write_text("[core]\n", encoding="utf-8")
+    (repo / "ok.py").write_text("x\n", encoding="utf-8")
+    repo_tools = RepoTools(repo, LIMITS)
+    assert repo_tools.glob("**/*").text == "ok.py"
+    with pytest.raises(ToolError):
+        repo_tools.read(".GIT/config")
+
+
 def test_glob_does_not_read_parent_gitignore(tmp_path: Path) -> None:
     parent = tmp_path / "parent"
     repo = parent / "repo"
@@ -233,35 +244,44 @@ def test_glob_empty_repository_has_no_error(tmp_path: Path) -> None:
     assert result.text == "" and not result.truncated and result.omitted == 0
 
 
-def test_missing_ripgrep_is_reported_for_glob(
-    tools: RepoTools, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_glob_does_not_require_ripgrep(tools: RepoTools, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("anna_grep.tools.shutil.which", lambda _name: None)
-    with pytest.raises(ToolError, match="ripgrep"):
+    assert "pkg/mod.py" in tools.glob("**/*.py").text.splitlines()
+
+
+def test_glob_timeout_is_reported(tools: RepoTools, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = iter([0.0, 100.0])
+    monkeypatch.setattr("anna_grep.tools.time.monotonic", lambda: next(now, 100.0))
+    with pytest.raises(ToolError, match="glob przekroczył limit czasu"):
         tools.glob("**/*")
 
 
-def test_glob_wraps_subprocess_errors(tools: RepoTools, monkeypatch: pytest.MonkeyPatch) -> None:
-    def _deny_run(*args: object, **kwargs: object):
-        raise PermissionError("denied")
-
-    monkeypatch.setattr("anna_grep.tools.subprocess.run", _deny_run)
-    with pytest.raises(ToolError, match="nie można uruchomić glob"):
+def test_glob_refuses_non_utf8_or_outside_ignore_file(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo, outside = layout
+    (repo / ".gitignore").write_bytes(b"foo\xff\n")
+    with pytest.raises(ToolError, match="UTF-8"):
+        tools.glob("**/*")
+    (outside / "ignore").write_text("pkg/mod.py\n", encoding="utf-8")
+    (repo / ".gitignore").unlink()
+    os.symlink(outside / "ignore", repo / ".gitignore")
+    with pytest.raises(ToolError, match="poza repozytorium"):
         tools.glob("**/*")
 
-    def _timeout(*args: object, **kwargs: object):
-        raise subprocess.TimeoutExpired("rg", 10)
 
-    monkeypatch.setattr("anna_grep.tools.subprocess.run", _timeout)
-    with pytest.raises(ToolError, match="przekroczył limit czasu"):
-        tools.glob("**/*")
-
-    def _failed(*args: object, **kwargs: object):
-        return subprocess.CompletedProcess(["rg"], 2, stdout=b"", stderr=b"boom\n")
-
-    monkeypatch.setattr("anna_grep.tools.subprocess.run", _failed)
-    with pytest.raises(ToolError, match="glob zakończył się błędem: boom"):
-        tools.glob("**/*")
+def test_glob_ignores_escaped_names_consistently(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo = layout[0]
+    (repo / ".gitignore").write_text("\\#hash.txt\n\\!bang.txt\ntrail\\ \n", encoding="utf-8")
+    (repo / "#hash.txt").write_text("x\n", encoding="utf-8")
+    os.symlink(repo / "README.md", repo / "!bang.txt")
+    (repo / "trail ").write_text("x\n", encoding="utf-8")
+    listed = tools.glob("**/*").text.splitlines()
+    assert "#hash.txt" not in listed
+    assert "!bang.txt" not in listed
+    assert "trail " not in listed
 
 
 def test_root_must_exist(tmp_path: Path) -> None:

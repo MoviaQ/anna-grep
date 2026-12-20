@@ -15,6 +15,7 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import cache
@@ -26,6 +27,7 @@ class ToolError(Exception):
 
 
 _GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
+_GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
 _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 
 
@@ -114,7 +116,7 @@ class RepoTools:
         return real
 
     def _is_in_git_dir(self, real: Path) -> bool:
-        return ".git" in real.relative_to(self.root).parts
+        return any(part.casefold() == ".git" for part in real.relative_to(self.root).parts)
 
     def _rel(self, real: Path) -> str:
         return real.relative_to(self.root).as_posix()
@@ -214,8 +216,8 @@ class RepoTools:
     def glob(self, pattern: str) -> ToolResult:
         """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane.
 
-        Respektuje repo-lokalne pliki ignorowania (`.gitignore`, `.ignore`, `.rgignore`) i pomija
-        katalogi `.git`, `.venv` i `node_modules` (D-016).
+        Respektuje repo-lokalne pliki ignorowania (`.gitignore`, `.ignore`, `.rgignore`), pomija
+        katalogi `.git`, `.venv` i `node_modules` i nie odwiedza dowiązań do katalogów (D-016).
         """
         if not isinstance(pattern, str) or pattern == "":
             raise ToolError("wzorzec musi być niepustym napisem")
@@ -235,19 +237,10 @@ class RepoTools:
         # W pathlib 3.12 wzorzec z ukośnikiem na końcu albo `**` na końcu pasuje tylko katalogi.
         if pattern.endswith("/") or pure.parts[-1] == "**":
             return ToolResult(text="", truncated=False, omitted=0)
+        files, symlinks = self._walk_glob_entries()
         found: set[str] = set()
         rejected = 0
-        for rel in self._list_symlinks():
-            rel_parts = PurePosixPath(rel).parts
-            try:
-                real = self.resolve(rel)
-            except ToolError:
-                if _glob_matches(rel_parts, pure.parts):
-                    rejected += 1
-                continue
-            if real.is_file() and _glob_matches(rel_parts, pure.parts):
-                found.add(rel)
-        for rel in self._rg_files():
+        for rel in files:
             if not _glob_matches(PurePosixPath(rel).parts, pure.parts):
                 continue
             try:
@@ -256,6 +249,16 @@ class RepoTools:
                 rejected += 1
                 continue
             if real.is_file():
+                found.add(rel)
+        for rel in symlinks:
+            rel_parts = PurePosixPath(rel).parts
+            try:
+                real = self.resolve(rel)
+            except ToolError:
+                if _glob_matches(rel_parts, pure.parts):
+                    rejected += 1
+                continue
+            if real.is_file() and _glob_matches(rel_parts, pure.parts):
                 found.add(rel)
         ordered = sorted(found)
         shown = ordered[: self.limits.max_glob_results]
@@ -266,48 +269,60 @@ class RepoTools:
             text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
         return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
 
-    def _list_symlinks(self) -> list[str]:
-        """Dowiązania w nieignorowanych katalogach (bez podążania i bez ciężkich katalogów).
+    def _walk_glob_entries(self) -> tuple[list[str], list[str]]:
+        """Pliki i dowiązania w nieignorowanych katalogach, z limitem czasu `glob_timeout_s`.
 
-        `rg --files` bez `--follow` nie wypisuje dowiązań, a `--follow` wywraca się na zepsutych
-        dowiązaniach, więc dowiązania skanujemy sami i stosujemy repo-lokalne pliki ignorowania.
+        Dowiązania do katalogów nie są odwiedzane. Ignorowanie jest liczone raz, repo-lokalnie
+        (`.gitignore`, `.ignore`, `.rgignore`), więc pliki i dowiązania mają te same reguły.
         """
+        files: list[str] = []
         symlinks: list[str] = []
+        deadline = time.monotonic() + self.limits.glob_timeout_s
         stack: list[tuple[PurePosixPath, tuple[_IgnoreRule, ...]]] = [(PurePosixPath(), ())]
         while stack:
+            self._check_glob_deadline(deadline)
             rel_dir, parent_rules = stack.pop()
-            rules = parent_rules + tuple(self._read_ignore_rules(rel_dir))
+            rules = parent_rules + self._read_ignore_rules(rel_dir)
             try:
                 with os.scandir(self.root / rel_dir) as entries:
                     for entry in entries:
-                        if entry.name in _GLOB_SKIP_DIRS:
+                        self._check_glob_deadline(deadline)
+                        if entry.name.casefold() in _GLOB_SKIP_NAMES:
                             continue
                         rel = (rel_dir / entry.name).as_posix()
+                        rel_parts = PurePosixPath(rel).parts
                         if entry.is_symlink():
-                            if not _is_ignored(PurePosixPath(rel).parts, False, rules):
+                            if not _is_ignored(rel_parts, False, rules):
                                 symlinks.append(rel)
-                        elif entry.is_dir(follow_symlinks=False) and not _is_ignored(
-                            PurePosixPath(rel).parts, True, rules
+                        elif entry.is_dir(follow_symlinks=False):
+                            if not _is_ignored(rel_parts, True, rules):
+                                stack.append((PurePosixPath(rel), rules))
+                        elif entry.is_file(follow_symlinks=False) and not _is_ignored(
+                            rel_parts, False, rules
                         ):
-                            stack.append((PurePosixPath(rel), rules))
+                            files.append(rel)
             except OSError as exc:
                 raise ToolError(f"nie można odczytać katalogu {rel_dir}: {exc}") from None
-        return sorted(symlinks)
+        return files, symlinks
 
-    def _read_ignore_rules(self, rel_dir: PurePosixPath) -> list[_IgnoreRule]:
+    def _check_glob_deadline(self, deadline: float) -> None:
+        if time.monotonic() > deadline:
+            raise ToolError(f"glob przekroczył limit czasu {self.limits.glob_timeout_s} s")
+
+    def _read_ignore_rules(self, rel_dir: PurePosixPath) -> tuple[_IgnoreRule, ...]:
         base = rel_dir.parts if rel_dir != PurePosixPath() else ()
         rules: list[_IgnoreRule] = []
-        directory = self.root / rel_dir
         for name in _IGNORE_FILES:
-            path = directory / name
-            try:
-                text = path.read_text(encoding="utf-8")
-            except FileNotFoundError:
+            rel_path = (rel_dir / name).as_posix()
+            if not os.path.lexists(self.root / rel_path):
                 continue
-            except OSError as exc:
-                raise ToolError(f"nie można odczytać {name}: {exc}") from None
+            _canonical, data = self._read_file_with_path(rel_path)
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ToolError(f"plik nie jest w UTF-8: {rel_path} ({exc.reason})") from None
             for raw_line in text.splitlines():
-                line = raw_line.rstrip()
+                line = _strip_ignore_trailing_spaces(raw_line)
                 if not line or line.startswith("#"):
                     continue
                 negated = line.startswith("!")
@@ -319,32 +334,9 @@ class RepoTools:
                 if not line:
                     continue
                 anchored = line.startswith("/") or "/" in line
-                pattern = line.lstrip("/")
+                pattern = _unescape_ignore_pattern(line.lstrip("/"))
                 rules.append(_IgnoreRule(base, pattern, negated, dir_only, anchored))
-        return rules
-
-    def _rg_files(self) -> list[str]:
-        """Pliki z ripgrepa: repo-lokalne ignorowanie, ukryte, bez ciężkich katalogów."""
-        rg = _find_rg("glob")
-        args = [
-            rg,
-            "--files",
-            "--null",
-            "--no-config",
-            "--no-follow",
-            "--hidden",
-            "--no-require-git",
-            "--no-ignore-parent",
-            "--no-ignore-global",
-        ]
-        args.extend(f"--glob=!{name}" for name in _GLOB_SKIP_DIRS)
-        proc = self._run_rg(args, tool="glob", timeout_s=self.limits.glob_timeout_s)
-        if proc.returncode == 1:
-            return []
-        raw = proc.stdout.split(b"\x00")
-        if raw and raw[-1] == b"":
-            raw.pop()
-        return [os.fsdecode(item) for item in raw if item]
+        return tuple(rules)
 
     def _run_rg(
         self,
@@ -520,9 +512,36 @@ def _find_rg(tool: str) -> str:
     return rg
 
 
-def _is_ignored(
-    rel_parts: tuple[str, ...], is_dir: bool, rules: tuple[_IgnoreRule, ...] | list[_IgnoreRule]
-) -> bool:
+def _strip_ignore_trailing_spaces(line: str) -> str:
+    end = len(line)
+    while end > 0 and line[end - 1] == " ":
+        backslashes = 0
+        pos = end - 2
+        while pos >= 0 and line[pos] == "\\":
+            backslashes += 1
+            pos -= 1
+        if backslashes % 2 == 1:
+            break
+        end -= 1
+    return line[:end]
+
+
+def _unescape_ignore_pattern(pattern: str) -> str:
+    out: list[str] = []
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\" and index + 1 < len(pattern):
+            escaped = pattern[index + 1]
+            out.append(f"[{escaped}]" if escaped in "*?[]" else escaped)
+            index += 2
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def _is_ignored(rel_parts: tuple[str, ...], is_dir: bool, rules: tuple[_IgnoreRule, ...]) -> bool:
     ignored = False
     for rule in rules:
         if rule.dir_only and not is_dir:
