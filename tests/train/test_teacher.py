@@ -54,7 +54,9 @@ class FakeApi:
 
 def _policy(tmp_path: Path, api: FakeApi, max_usd: float = 1.0) -> TeacherPolicy:
     ledger = Ledger(tmp_path / "usage.jsonl", max_usd)
-    return TeacherPolicy("tajne", PRICE, ledger, 0, 0.0, open_url=api, sleep=lambda _: None)
+    return TeacherPolicy(
+        "m:deepinfra", "tajne", PRICE, ledger, 0, 0.0, open_url=api, sleep=lambda _: None
+    )
 
 
 def test_reply_is_parsed_and_charged(tmp_path: Path) -> None:
@@ -63,7 +65,7 @@ def test_reply_is_parsed_and_charged(tmp_path: Path) -> None:
     turn = policy([], [], "auto")
     assert turn.tool_calls[0].name == "finish"
     assert policy.ledger.spent == pytest.approx(0.00013)
-    assert json.loads(api.requests[0].data)["model"].endswith(":deepinfra")
+    assert json.loads(api.requests[0].data)["model"] == "m:deepinfra"
 
 
 def test_limit_refuses_before_sending(tmp_path: Path) -> None:
@@ -132,5 +134,16 @@ def test_main_refuses_without_token(
 ) -> None:
     monkeypatch.delenv("HF_TOKEN", raising=False)
     with pytest.raises(SystemExit):
-        main(["--gold", str(tmp_path / "g"), "--out", str(tmp_path / "o"), "--max-usd", "1"])
+        main(
+            [
+                "--teacher",
+                "qwen4-35b",
+                "--gold",
+                str(tmp_path / "g"),
+                "--out",
+                str(tmp_path / "o"),
+                "--max-usd",
+                "1",
+            ]
+        )
     assert "HF_TOKEN" in capsys.readouterr().err

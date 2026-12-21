@@ -7,7 +7,8 @@ mają format `anna_grep.train.collect`, więc filtruje je ten sam `anna_grep.tra
 Użycie (token tylko w `.env`, który jest w `.gitignore`):
 
     uv run --env-file .env python -m anna_grep.train.teacher \\
-        --gold eval/cache/train-gold.jsonl --max-usd 1 --out eval/cache/teacher.jsonl
+        --teacher deepseek-v4.1-flash --gold eval/cache/train-gold.jsonl \\
+        --max-usd 1 --out eval/cache/teacher.jsonl
 
 Limit wydatków `--max-usd` jest twardy: przed każdym zapytaniem rezerwujemy jego
 najwyższy możliwy koszt i odmawiamy, gdy suma przekroczyłaby limit. Wydatki są w
@@ -47,8 +48,14 @@ from anna_grep.train.tasks import load_verified_index
 
 log = logging.getLogger("teacher")
 BASE_URL = "https://router.huggingface.co/v1"
-# Wagi na licencji MIT. Dostawca jest przypięty, bo różni dostawcy podają różne kwantyzacje.
-MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+# Tylko wagi na licencji MIT albo Apache-2.0 (D-010).
+TEACHERS = {
+    "deepseek-v4.1-flash": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    "glm-5.3-flash": "zai-org/GLM-5.3-Flash",
+    "mimo-v2.6-flash": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+    "qwen4-35b": "Qwen/Qwen4-35B-A3B",
+}
+# Dostawca jest przypięty, bo różni dostawcy podają różne kwantyzacje.
 PROVIDER = "deepinfra"
 MAX_TOKENS = 8192  # razem z rozumowaniem, które nie trafia do historii
 ATTEMPTS = 4
@@ -121,6 +128,7 @@ class Ledger:
 class TeacherPolicy:
     """Polityka dla `run_episode`: jedno zapytanie czatu na turę, z limitem wydatków."""
 
+    model: str
     token: str
     price: Price
     ledger: Ledger
@@ -138,7 +146,7 @@ class TeacherPolicy:
     ) -> AssistantTurn:
         body = json.dumps(
             {
-                "model": f"{MODEL}:{PROVIDER}",
+                "model": self.model,
                 "messages": messages,
                 "tools": tools,
                 "tool_choice": tool_choice,
@@ -193,6 +201,7 @@ class TeacherPolicy:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--teacher", required=True, choices=sorted(TEACHERS))
     parser.add_argument("--gold", required=True, type=Path, help="zadania treningowe (jsonl)")
     parser.add_argument("--out", required=True, type=Path, help="plik wyników (jsonl)")
     parser.add_argument("--max-usd", required=True, type=float, help="twardy limit wydatków")
@@ -211,9 +220,9 @@ def main(argv: list[str] | None = None) -> int:
     check_no_leak(tasks, load_verified_index(args.cache))
     statements = problem_statements(TRAIN_DATASET)
     with _OPENER.open(f"{BASE_URL}/models", timeout=60) as response:
-        price = price_from_listing(json.loads(response.read()), MODEL, PROVIDER)
+        price = price_from_listing(json.loads(response.read()), TEACHERS[args.teacher], PROVIDER)
     ledger = Ledger(args.out.with_name(args.out.name + ".usage.jsonl"), args.max_usd)
-    model = f"{MODEL}:{PROVIDER}"
+    model = f"{TEACHERS[args.teacher]}:{PROVIDER}"
     meta = {
         "model": model,
         "gold": str(args.gold),
@@ -231,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     write_or_check_meta(args.out.with_name(args.out.name + ".meta.json"), meta)
 
     def policy_for(seed: int, temperature: float) -> Policy:
-        return TeacherPolicy(token, price, ledger, seed, temperature)
+        return TeacherPolicy(model, token, price, ledger, seed, temperature)
 
     try:
         collect(
