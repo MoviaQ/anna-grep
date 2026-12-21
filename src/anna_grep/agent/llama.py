@@ -27,7 +27,7 @@ from typing import Any
 from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, ToolCall, ToolChoice
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Blokuje przekierowania HTTP, żeby żądanie na loopback nie uciekło na inny host."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
@@ -35,7 +35,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 # Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
-_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirectHandler())
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 
