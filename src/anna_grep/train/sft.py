@@ -11,6 +11,11 @@ z rewizji `HF_REVISION` i szablon zaszyty w przypiętym GGUF dają ten sam tekst
 `segments` odmawia, gdy szablon zmienia wcześniejszą historię, bo wtedy tekst
 treningowy nie byłby tym, co model widzi przy inferencji.
 
+Tura asystenta, po której choć jedno wywołanie skończyło się błędem narzędzia (wynik zaczyna
+się od `Błąd: `, zob. `agent/loop.py`), zostaje w tekście jako kontekst, ale jej etykiety to
+`-100`: nie uczymy modelu wywołań, które się nie powiodły. Następne tury nadal są celem,
+bo uczą wychodzenia z błędu. Tekst i tokeny rozmowy się nie zmieniają, tylko etykiety.
+
 Za długie przykłady są odrzucane w całości (liczba w meta), nigdy ucinane od końca:
 końcowe wywołanie `finish` to główne, czego model ma się nauczyć.
 
@@ -31,10 +36,11 @@ import json
 import logging
 import statistics
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from anna_grep.agent.loop import TOOL_ERROR_PREFIX
 from anna_grep.harness.run_baseline import git_commit
 
 log = logging.getLogger(__name__)
@@ -90,8 +96,32 @@ def _target_split(text: str) -> tuple[str, str]:
     return text[:cut], text[cut:]
 
 
-def segments(messages: list[dict[str, Any]], render: Render) -> list[tuple[str, bool]]:
-    """Tekst rozmowy w kawałkach `(tekst, czy_cel)`; sklejone dają pełny render."""
+def masked_turns(messages: Sequence[Mapping[str, Any]]) -> set[int]:
+    """Indeksy tur asystenta, po których któryś wynik narzędzia zaczyna się od `Błąd: `.
+
+    Wyniki należą do tury według pozycji: to wiadomości `tool` między nią a następną turą
+    asystenta. Id wywołań nie rozstrzyga, bo nie są unikalne w całej rozmowie.
+    """
+    masked: set[int] = set()
+    turn: int | None = None
+    for index, message in enumerate(messages):
+        role = message.get("role")
+        if role == "assistant":
+            turn = index
+        elif role == "tool" and turn is not None:
+            content = message.get("content")
+            if isinstance(content, str) and content.startswith(TOOL_ERROR_PREFIX):
+                masked.add(turn)
+    return masked
+
+
+def segments(
+    messages: list[dict[str, Any]], render: Render, masked: Collection[int] = ()
+) -> list[tuple[str, bool]]:
+    """Tekst rozmowy w kawałkach `(tekst, czy_cel)`; sklejone dają pełny render.
+
+    Tury o indeksach z `masked` zostają w tekście, ale nie są celem.
+    """
     if not messages or messages[-1].get("role") != "assistant":
         raise SFTDataError("rozmowa musi kończyć się turą assistant (wywołaniem `finish`)")
     parts: list[tuple[str, bool]] = []
@@ -106,7 +136,7 @@ def segments(messages: list[dict[str, Any]], render: Render) -> list[tuple[str, 
                 f"tura {index}: szablon zmienia wcześniejszy tekst (prefiks się nie zgadza)"
             )
         target, rest = _target_split(full[len(prompt) :])
-        parts += [(prompt[len(done) :], False), (target, True)]
+        parts += [(prompt[len(done) :], False), (target, index not in masked)]
         if rest:
             parts.append((rest, False))
         done = full
@@ -124,12 +154,20 @@ def build_example(parts: Sequence[tuple[str, bool]], encode: Encode) -> dict[str
     return {"input_ids": input_ids, "labels": labels}
 
 
-def split_by_length(
-    examples: Sequence[dict[str, list[int]]], max_tokens: int
-) -> tuple[list[dict[str, list[int]]], int]:
-    """Przykłady do `max_tokens` zostają; dłuższe odpadają w całości (liczba wraca)."""
-    kept = [e for e in examples if len(e["input_ids"]) <= max_tokens]
-    return kept, len(examples) - len(kept)
+def build_masked_example(
+    messages: list[dict[str, Any]], render: Render, encode: Encode
+) -> tuple[dict[str, list[int]], int, int]:
+    """Przykład z maską tur z błędem oraz liczba zamaskowanych tur i tokenów.
+
+    `input_ids` są takie same jak bez maski (sprawdzane), różnią się tylko etykiety.
+    """
+    turns = masked_turns(messages)
+    plain = build_example(segments(messages, render), encode)
+    example = build_example(segments(messages, render, turns), encode)
+    if example["input_ids"] != plain["input_ids"]:
+        raise SFTDataError("maska zmieniła tokeny rozmowy; zmieniać wolno tylko etykiety")
+    n_tokens = sum(1 for a, b in zip(plain["labels"], example["labels"], strict=True) if a != b)
+    return example, len(turns), n_tokens
 
 
 def _renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
@@ -187,12 +225,16 @@ def main(argv: list[str] | None = None) -> int:
     def encode(text: str) -> list[int]:
         return tokenizer(text, add_special_tokens=False)["input_ids"]
 
-    examples = [
-        build_example(segments(r["messages"], _renderer(tokenizer, r["tools"])), encode)
+    built = [
+        build_masked_example(r["messages"], _renderer(tokenizer, r["tools"]), encode)
         for r in records
     ]
-    kept, dropped = split_by_length(examples, args.max_tokens)
-    lengths = sorted(len(e["input_ids"]) for e in examples)
+    kept_built = [item for item in built if len(item[0]["input_ids"]) <= args.max_tokens]
+    dropped = len(built) - len(kept_built)
+    kept = [example for example, _, _ in kept_built]
+    masked_turn_count = sum(turns for _, turns, _ in kept_built)
+    masked_token_count = sum(tokens for _, _, tokens in kept_built)
+    lengths = sorted(len(e["input_ids"]) for e, _, _ in built)
     target_tokens = sum(sum(1 for t in e["labels"] if t != IGNORE) for e in kept)
     stats = {
         "records": len(records),
@@ -203,6 +245,8 @@ def main(argv: list[str] | None = None) -> int:
         "length_median": statistics.median(lengths) if lengths else 0,
         "length_max": lengths[-1] if lengths else 0,
         "target_tokens": target_tokens,
+        "masked_turns": masked_turn_count,
+        "masked_tokens": masked_token_count,
     }
     log.info("dane: %s", json.dumps(stats))
     if not kept:

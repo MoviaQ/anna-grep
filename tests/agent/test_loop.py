@@ -334,3 +334,21 @@ def test_seen_record_uses_resolved_path_without_re_resolving(
 
     with pytest.raises(ToolError, match="brak rozwiązanej ścieżki"):
         seen.record("read", ToolResult(text="1: x", truncated=False, omitted=0))
+
+
+def test_wyniki_petli_rozpoznaja_filtr_danych_i_maska_sft(tools: RepoTools) -> None:
+    """Wiąże komunikaty pętli ze stałymi, po których `select` i `sft` je rozpoznają."""
+    from anna_grep.agent.loop import SAME_CALL_PREFIX, TOOL_ERROR_PREFIX
+    from anna_grep.train.select import _has_repeated_call
+    from anna_grep.train.sft import masked_turns
+
+    same = call("grep", 0, pattern="def bar")
+    bad = ToolCall("bad", "shell", '{"cmd": "ls"}')
+    policy = Scripted([turn(same), turn(same), turn(bad), finish(("pkg/mod.py", 5, 6))])
+    run_episode(policy, tools, "x", D020)
+    history = policy.seen_messages[-1]
+    tool_results = [m["content"] for m in history if m["role"] == "tool"]
+    assert any(c.startswith(SAME_CALL_PREFIX) for c in tool_results)
+    assert any(c.startswith(TOOL_ERROR_PREFIX) for c in tool_results)
+    assert _has_repeated_call(history)
+    assert masked_turns(history)
