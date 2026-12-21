@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.loop import D020, REQUIRED_ARGS
+from anna_grep.agent.loop import D020, REQUIRED_ARGS, SAME_CALL_PREFIX
 from anna_grep.agent.prompts import tool_specs
 
 # Powody odrzucenia w kolejności sprawdzania; pierwszy pasujący wygrywa i trafia do statystyki.
@@ -125,9 +125,6 @@ def _has_incomplete_call(messages: Sequence[Mapping[str, Any]]) -> bool:
             if not required <= set(function["arguments"]):
                 return True
     return False
-
-
-SAME_CALL_PREFIX = "Same call as in turn"
 
 
 def _has_empty_turn(messages: Sequence[Mapping[str, Any]]) -> bool:

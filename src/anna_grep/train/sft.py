@@ -40,6 +40,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from anna_grep.agent.loop import TOOL_ERROR_PREFIX
 from anna_grep.harness.run_baseline import git_commit
 
 log = logging.getLogger(__name__)
@@ -50,7 +51,6 @@ HF_REPO = "openbmb/MiniCPM5-2B"
 HF_REVISION = "42433e90dad95123ab87729fd7011e7110629556"
 IM_END = "<|im_end|>"
 IGNORE = -100
-TOOL_ERROR_PREFIX = "Błąd: "
 REQUIRED = ("instance_id", "messages", "tools")
 
 Render = Callable[[list[dict[str, Any]], bool], str]
@@ -170,11 +170,15 @@ def build_masked_example(
     return example, len(turns), n_tokens
 
 
+def fits(example: Mapping[str, Sequence[int]], max_tokens: int) -> bool:
+    return len(example["input_ids"]) <= max_tokens
+
+
 def split_by_length(
     examples: Sequence[dict[str, list[int]]], max_tokens: int
 ) -> tuple[list[dict[str, list[int]]], int]:
     """Przykłady do `max_tokens` zostają; dłuższe odpadają w całości (liczba wraca)."""
-    kept = [e for e in examples if len(e["input_ids"]) <= max_tokens]
+    kept = [e for e in examples if fits(e, max_tokens)]
     return kept, len(examples) - len(kept)
 
 
@@ -237,12 +241,12 @@ def main(argv: list[str] | None = None) -> int:
         build_masked_example(r["messages"], _renderer(tokenizer, r["tools"]), encode)
         for r in records
     ]
-    examples = [example for example, _, _ in built]
-    kept, dropped = split_by_length(examples, args.max_tokens)
-    kept_ids = {id(example) for example in kept}
-    masked_turn_count = sum(turns for example, turns, _ in built if id(example) in kept_ids)
-    masked_token_count = sum(tokens for example, _, tokens in built if id(example) in kept_ids)
-    lengths = sorted(len(e["input_ids"]) for e in examples)
+    kept_built = [item for item in built if fits(item[0], args.max_tokens)]
+    dropped = len(built) - len(kept_built)
+    kept = [example for example, _, _ in kept_built]
+    masked_turn_count = sum(turns for _, turns, _ in kept_built)
+    masked_token_count = sum(tokens for _, _, tokens in kept_built)
+    lengths = sorted(len(e["input_ids"]) for e, _, _ in built)
     target_tokens = sum(sum(1 for t in e["labels"] if t != IGNORE) for e in kept)
     stats = {
         "records": len(records),
