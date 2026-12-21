@@ -11,7 +11,7 @@ def test_oracle_through_loop_scores_one(tmp_path: Path) -> None:
     gold = GoldTask(
         "t", "o/r", "dev-tune", (GoldFile("a.py", True, (3, 12), (), ((2, 4), (10, 15))),)
     )
-    tools = RepoTools(tmp_path, Limits(200, 50, 100, 300, 10.0))
+    tools = RepoTools(tmp_path, Limits(200, 50, 100, 300, 10.0, 10.0))
     ep = run_episode(OraclePolicy(gold, D020.max_calls_per_turn), tools, "issue", D020)
     assert ep.status == "ok" and ep.tool_turns == 1
     assert ep.answer_lines_seen == ep.answer_lines_total == 9

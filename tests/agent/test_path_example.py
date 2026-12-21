@@ -10,7 +10,7 @@ from anna_grep.agent.loop import D020, AssistantTurn, ToolCall, ToolChoice, run_
 from anna_grep.agent.prompts import SYSTEM_PROMPT, TOOL_SPECS, system_prompt, tool_specs
 from anna_grep.tools import Limits, RepoTools
 
-LIMITS = Limits(200, 50, 100, 300, 10.0)
+LIMITS = Limits(200, 50, 100, 300, 10.0, 10.0)
 
 # Tekst promptu po D-041, przepisany literałem: na nim stoi porównywalność przebiegów
 # D-041, D-042 i D-044, więc każda zmiana (także zawinięcia) ma być widoczna w teście.

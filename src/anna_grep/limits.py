@@ -16,6 +16,7 @@ RG_LIMITS = Limits(
     max_glob_results=1_000_000,
     max_line_chars=500,
     grep_timeout_s=60.0,
+    glob_timeout_s=60.0,
 )
 
 # Limity narzędzi agenta: chronią kontekst małego modelu. Wartości to propozycja D-032,
@@ -26,4 +27,5 @@ AGENT_LIMITS = Limits(
     max_glob_results=100,
     max_line_chars=300,
     grep_timeout_s=10.0,
+    glob_timeout_s=10.0,
 )

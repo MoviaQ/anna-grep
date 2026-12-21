@@ -677,3 +677,16 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 
 - **Wniosek:** żaden model nie wygrywa wyraźnie, ale trafiają w różne zadania. GLM i Qwen razem dają po przycięciu dobry przykład w 14 z 30 zadań (próg 0,8) i 20 z 30 (próg 0,5), najwięcej ze wszystkich par.
 - **Nie sprawdzone:** czy druga próba tego samego modelu dałaby tyle samo co drugi model; powtarzalność. Przy 30 zadaniach różnice kilku przykładów mogą być przypadkowe.
+
+## D-054: Jakość drogi do odpowiedzi w danych SFT (puste tury, powtórzenia, tury z błędem)
+
+- **Data:** 2026-12-21
+- **Status:** Zmiana w kodzie; wpływ na model niesprawdzony (brak treningu)
+- **Problem:** `anna_grep.train.select` sprawdzał końcową odpowiedź (F1 plików i linii), ale nie drogę do niej. W 326 przykładach z `eval/results/sft-strat300.jsonl` i `sft-strat600b.jsonl` jest: 14 tur asystenta bez wywołania narzędzia w 10 przykładach (długie teksty, ok. 13% tokenów celu; w sprawdzonym przykładzie ucięte w pół zdania), 16 powtórzonych wywołań w 14 przykładach i 57 wyników narzędzi zaczynających się od `Błąd` w 44 przykładach. Po treningu na tych danych model robił puste tury (`0 → 8`) i powtarzał wywołania (`8 → 54`), zob. D-048 i D-049. Związek jest **prawdopodobny, ale niepotwierdzony treningiem**.
+- **Reguła 1 (`select.py`):** odrzucamy cały przebieg, gdy (a) któraś tura asystenta nie ma wywołania narzędzia (`empty_turn`), albo (b) to samo wywołanie (nazwa i argumenty, bez względu na kolejność kluczy) pojawia się drugi raz, także gdy pierwsze skończyło się błędem, lub wynik narzędzia to komunikat pętli `Same call as in turn ...` (`repeated_call`). Oba powody są w `REASONS` i w raporcie, a sprawdzane są przed limitem prób na zadanie, więc zły przebieg nie zajmuje miejsca dobremu. Próg F1 linii `0,8` bez zmian.
+- **Reguła 2 (`sft.py`):** tura asystenta, po której choć jedno wywołanie skończyło się błędem narzędzia (wynik zaczyna się od `Błąd: `), zostaje w tekście jako kontekst, ale wszystkie jej etykiety to `-100`. Wyniki dopasowujemy do tury po pozycji (wiadomości `tool` do następnej tury asystenta), nie po id. Następne tury nadal są celem. `input_ids` bez zmian (kod to sprawdza i odmawia przy różnicy). `sft.meta.json` ma `masked_turns` i `masked_tokens`.
+- **Liczby (te same dwa pliki, 326 przykładów):**
+  - nowe reguły odrzuciłyby 10 przykładów z pustą turą i 14 z powtórzeniem, razem 24 (żaden nie ma obu); zostałoby 302;
+  - `sft --dry-run` na obu plikach bez filtra: 324 przykłady po filtrze długości, `target_tokens=100414` (D-048: `104016`, różnica `3602` = zamaskowane tokeny), `masked_turns=50`, `masked_tokens=3602`;
+  - `--dry-run` na 302 przykładach po nowym filtrze: 301 po filtrze długości, `target_tokens=79202`, `masked_turns=41`, `masked_tokens=2846`.
+- **Nie sprawdzone:** czy dane po tych zmianach zmniejszają puste tury i powtórzenia po treningu (nie trenowaliśmy); czy po filtrze zostaje dość zadań (302 przykłady w 218 zadaniach z 232); czy maska błędów nie osłabia nauki odzyskiwania po błędzie; pliki `sft-*.jsonl` nie zostały przefiltrowane ani nadpisane (są zapisem poprzednich treningów); skutki w kodzie `collect`/`teacher`/`trim`/`llama` (zmienia je PR #24). Numery D-050 do D-053 są w PR #23 i #24, więc konflikt na końcu tego pliku przy scalaniu jest spodziewany.

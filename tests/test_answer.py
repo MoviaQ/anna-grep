@@ -10,7 +10,7 @@ from anna_grep.tools import Limits, RepoTools
 def tools(tmp_path: Path) -> RepoTools:
     (tmp_path / "a.py").write_text("".join(f"l{i}\n" for i in range(1, 11)))
     (tmp_path / "b.py").write_text("x\ny\n")
-    return RepoTools(tmp_path, Limits(50, 50, 50, 200, 10.0))
+    return RepoTools(tmp_path, Limits(50, 50, 50, 200, 10.0, 10.0))
 
 
 def test_validate_accepts_and_rejects_without_fixing(tools: RepoTools) -> None:

@@ -12,9 +12,10 @@ from anna_grep.train.sft import (
     IM_END,
     SFTDataError,
     build_example,
+    build_masked_example,
     load_records,
+    masked_turns,
     segments,
-    split_by_length,
 )
 
 
@@ -78,14 +79,6 @@ def test_przyklad_maskuje_wszystko_poza_odpowiedziami() -> None:
     assert example["labels"] == [-100, -100, ord("c"), ord("d"), -100, ord("f")]
 
 
-def test_filtr_dlugosci_odrzuca_za_dlugie_zamiast_ucinac() -> None:
-    short = {"input_ids": [1, 2], "labels": [-100, 2]}
-    long = {"input_ids": [1, 2, 3], "labels": [-100, 2, 3]}
-    kept, dropped = split_by_length([short, long], max_tokens=2)
-    assert kept == [short]
-    assert dropped == 1
-
-
 def _write(path: Path, rows: list[dict[str, Any]]) -> Path:
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
     return path
@@ -125,3 +118,99 @@ def test_puste_linie_w_danych_sa_pomijane(tmp_path: Path) -> None:
     path = tmp_path / "a.jsonl"
     path.write_text("\n" + json.dumps(row) + "\n\n", "utf-8")
     assert [r["instance_id"] for r in load_records([path])] == ["a-1"]
+
+
+# --- maska tur z błędem narzędzia ----------------------------------------------------------
+
+
+def _turn(name: str, call_id: str, *more: str) -> dict[str, Any]:
+    names = (name, *more)
+    calls = [
+        {"id": f"{call_id}{i}", "function": {"name": n, "arguments": {}}}
+        for i, n in enumerate(names)
+    ]
+    return {"role": "assistant", "content": "", "tool_calls": calls}
+
+
+def _tool(content: str, call_id: str) -> dict[str, Any]:
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def _conversation(*results: str) -> list[dict[str, Any]]:
+    """Tury `read`, `grep`, ... z wynikami; każdy wynik ma to samo id, żeby id nie rozstrzygało."""
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "U"},
+    ]
+    for index, result in enumerate(results):
+        messages += [_turn(f"t{index}", "same-id"), _tool(result, "same-id")]
+    messages.append(_turn("finish", "fin"))
+    return messages
+
+
+def _example(messages: list[dict[str, Any]]) -> dict[str, list[int]]:
+    parts = segments(messages, _render, masked_turns(messages))
+    return build_example(parts, lambda text: [ord(c) for c in text])
+
+
+def _target_text(example: dict[str, list[int]]) -> str:
+    return "".join(
+        chr(i)
+        for i, label in zip(example["input_ids"], example["labels"], strict=True)
+        if label != -100
+    )
+
+
+def test_tura_z_bledem_narzedzia_jest_zamaskowana_a_nastepna_uczona() -> None:
+    messages = _conversation("Błąd: brak pliku", "ok")
+    assert masked_turns(messages) == {2}
+    target = _target_text(_example(messages))
+    assert "<call t0>" not in target
+    assert "<call t1>" in target
+    assert "<call finish>" in target
+
+
+def test_tura_z_dwoma_wywolaniami_i_jednym_bledem_jest_zamaskowana_w_calosci() -> None:
+    messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "U"},
+        _turn("grep", "a", "read"),
+        _tool("wynik grep", "a0"),
+        _tool("Błąd: brak pliku", "a1"),
+        _turn("finish", "fin"),
+    ]
+    assert masked_turns(messages) == {2}
+    target = _target_text(_example(messages))
+    assert "<call grep>" not in target and "<call read>" not in target
+
+
+def test_slowo_blad_w_tresci_pliku_nie_maskuje() -> None:
+    messages = _conversation("a.py:3:    raise ValueError('Błąd: zły argument')", "Błąd w środku")
+    assert masked_turns(messages) == set()
+
+
+def test_wynik_dopasowany_po_pozycji_a_nie_po_id() -> None:
+    # Wszystkie tury mają to samo id; błąd dotyczy tylko środkowej.
+    messages = _conversation("ok", "Błąd: x", "ok")
+    assert masked_turns(messages) == {4}
+
+
+def test_maska_zmienia_tylko_etykiety_nie_input_ids() -> None:
+    messages = _conversation("Błąd: brak pliku", "ok")
+    plain = build_example(segments(messages, _render), lambda text: [ord(c) for c in text])
+    masked = _example(messages)
+    assert masked["input_ids"] == plain["input_ids"]
+    assert masked["labels"] != plain["labels"]
+    assert sum(1 for x in masked["labels"] if x == -100) > sum(
+        1 for x in plain["labels"] if x == -100
+    )
+
+
+def test_liczby_zamaskowanych_tur_i_tokenow() -> None:
+    messages = _conversation("Błąd: brak pliku", "ok")
+    example, turns, tokens = build_masked_example(
+        messages, _render, lambda text: [ord(c) for c in text]
+    )
+    assert turns == 1
+    assert tokens == len(f"<call t0>{IM_END}")
+    assert example == _example(messages)

@@ -338,3 +338,142 @@ def test_powod_line_f1_wygrywa_z_tool_arguments() -> None:
     messages[2]["tool_calls"][0]["function"]["arguments"] = "{}"
     selection = select([_record(messages=messages, line_f1=0.5)])
     assert dict(selection.counts) == {"line_f1": 1}
+
+
+# --- droga do odpowiedzi: puste tury i powtórzone wywołania --------------------------------
+
+
+def _call(name: str, arguments: str, call_id: str) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        ],
+    }
+
+
+def _finish() -> dict[str, Any]:
+    return _call("finish", FINISH_ARGS, "finish-0")
+
+
+def _tool(content: str, call_id: str) -> dict[str, Any]:
+    return {"role": "tool", "tool_call_id": call_id, "content": content}
+
+
+def _run(*turns: dict[str, Any]) -> list[dict[str, Any]]:
+    return [MESSAGES[0], MESSAGES[1], *turns]
+
+
+def test_tura_bez_wywolania_narzedzia_odrzuca_caly_przebieg() -> None:
+    messages = _run(
+        _call("grep", '{"pattern": "bar"}', "g0"),
+        _tool("a.py:1:def bar():", "g0"),
+        {"role": "assistant", "content": "Myślę, że to jest w a.py i"},
+        {"role": "user", "content": "Nie wywołano żadnego narzędzia; tura się liczy."},
+        _finish(),
+    )
+    assert _reasons([_record(messages=messages)]) == {"empty_turn": 1}
+
+
+def test_powtorzone_wywolanie_po_sukcesie_odrzuca_przebieg() -> None:
+    messages = _run(
+        _call("grep", '{"pattern": "bar"}', "g0"),
+        _tool("a.py:1:def bar():", "g0"),
+        _call("grep", '{"pattern": "bar"}', "g1"),
+        _tool("a.py:1:def bar():", "g1"),
+        _finish(),
+    )
+    assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
+
+
+def test_powtorzone_wywolanie_po_bledzie_odrzuca_przebieg() -> None:
+    messages = _run(
+        _call("read", '{"path": "nie_ma.py"}', "r0"),
+        _tool("Błąd: brak pliku nie_ma.py", "r0"),
+        _call("read", '{"path": "nie_ma.py"}', "r1"),
+        _tool("Błąd: brak pliku nie_ma.py", "r1"),
+        _finish(),
+    )
+    assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
+
+
+def test_kolejnosc_kluczy_argumentow_nie_ma_znaczenia() -> None:
+    messages = _run(
+        _call("grep", '{"pattern": "bar", "path": "src"}', "g0"),
+        _tool("a.py:1:def bar():", "g0"),
+        _call("grep", '{"path": "src", "pattern": "bar"}', "g1"),
+        _tool("a.py:1:def bar():", "g1"),
+        _finish(),
+    )
+    assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
+
+
+def test_komunikat_petli_same_call_odrzuca_przebieg() -> None:
+    # Pętla sama wykryła powtórkę; nawet gdy argumenty w historii wyglądają inaczej.
+    messages = _run(
+        _call("grep", '{"pattern": "bar"}', "g0"),
+        _tool("a.py:1:def bar():", "g0"),
+        _call("grep", '{"pattern": "bar", "path": "."}', "g1"),
+        _tool("Same call as in turn 1; the result is unchanged (see above).", "g1"),
+        _finish(),
+    )
+    assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
+
+
+def test_to_samo_wywolanie_dwa_razy_w_jednej_turze_to_powtorzenie() -> None:
+    twice = _call("grep", '{"pattern": "bar"}', "g0")
+    twice["tool_calls"].append(
+        {
+            "id": "g1",
+            "type": "function",
+            "function": {"name": "grep", "arguments": '{"pattern": "bar"}'},
+        }
+    )
+    messages = _run(twice, _tool("x", "g0"), _tool("x", "g1"), _finish())
+    assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
+
+
+def test_to_samo_narzedzie_z_innymi_argumentami_przechodzi() -> None:
+    messages = _run(
+        _call("grep", '{"pattern": "bar"}', "g0"),
+        _tool("a.py:1:def bar():", "g0"),
+        _call("grep", '{"pattern": "foo"}', "g1"),
+        _tool("a.py:5:def foo():", "g1"),
+        _finish(),
+    )
+    selection = select([_record(messages=messages)])
+    assert len(selection.kept) == 1
+    assert not selection.counts
+
+
+def test_dobry_przebieg_przechodzi_bez_odrzucen() -> None:
+    selection = select([_record()])
+    assert len(selection.kept) == 1
+    assert not selection.counts
+
+
+def test_zly_przebieg_nie_zajmuje_miejsca_w_limicie() -> None:
+    bad = _run(
+        _call("grep", '{"pattern": "bar"}', "g0"),
+        _tool("x", "g0"),
+        _call("grep", '{"pattern": "bar"}', "g1"),
+        _tool("x", "g1"),
+        _finish(),
+    )
+    records = [
+        _record(sample=0, line_f1=1.0, locations=[["a.py", 1, 1]], messages=bad),
+        _record(sample=1, line_f1=0.9, locations=[["a.py", 2, 2]], messages=_messages_with("ok")),
+    ]
+    selection = select(records, max_per_task=1)
+    assert [r["messages"][3]["content"] for r in selection.kept] == ["ok"]
+    assert selection.counts == {"repeated_call": 1}
+
+
+def test_raport_zawiera_nowe_powody() -> None:
+    report = select([_record()]).report()
+    assert "empty_turn 0" in report and "repeated_call 0" in report

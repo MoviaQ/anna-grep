@@ -40,6 +40,7 @@ STEP_LIMITS = Limits(
     max_glob_results=100,
     max_line_chars=300,
     grep_timeout_s=10.0,
+    glob_timeout_s=10.0,
 )
 
 # Opis odpowiedzi dla parsera TRL/transformers. Potrzebny, bo TRL 1.20 zna szablony

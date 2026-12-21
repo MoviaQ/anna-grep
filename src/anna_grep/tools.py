@@ -15,12 +15,27 @@ import os
 import shutil
 import stat
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from anna_grep.globbing import (
+    IgnoreRule,
+    dir_may_match,
+    glob_matches,
+    is_ignored,
+    parse_ignore_text,
+)
 
 
 class ToolError(Exception):
     """Odmowa wykonania narzędzia z czytelnym powodem, który trafia do modelu i do logu."""
+
+
+_GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
+_GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
+_IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
+_MAX_IGNORE_BYTES = 1_048_576
 
 
 @dataclass(frozen=True)
@@ -30,6 +45,7 @@ class Limits:
     max_glob_results: int
     max_line_chars: int
     grep_timeout_s: float
+    glob_timeout_s: float
 
     def __post_init__(self) -> None:
         for name in ("max_read_lines", "max_grep_matches", "max_glob_results", "max_line_chars"):
@@ -38,15 +54,16 @@ class Limits:
                 raise ValueError(f"{name} musi być liczbą całkowitą")
             if value < 1:
                 raise ValueError(f"{name} musi być >= 1")
-        timeout = self.grep_timeout_s
-        valid_timeout = not isinstance(timeout, bool) and isinstance(timeout, (int, float))
-        if valid_timeout:
-            try:
-                valid_timeout = math.isfinite(timeout) and timeout > 0
-            except OverflowError:
-                valid_timeout = False
-        if not valid_timeout:
-            raise ValueError("grep_timeout_s musi być skończoną liczbą > 0")
+        for name in ("grep_timeout_s", "glob_timeout_s"):
+            timeout = getattr(self, name)
+            valid_timeout = not isinstance(timeout, bool) and isinstance(timeout, (int, float))
+            if valid_timeout:
+                try:
+                    valid_timeout = math.isfinite(timeout) and timeout > 0
+                except OverflowError:
+                    valid_timeout = False
+            if not valid_timeout:
+                raise ValueError(f"{name} musi być skończoną liczbą > 0")
 
 
 @dataclass(frozen=True)
@@ -97,14 +114,16 @@ class RepoTools:
         return real
 
     def _is_in_git_dir(self, real: Path) -> bool:
-        return ".git" in real.relative_to(self.root).parts
+        return any(part.casefold() == ".git" for part in real.relative_to(self.root).parts)
 
     def _rel(self, real: Path) -> str:
         return real.relative_to(self.root).as_posix()
 
     # --- read ----------------------------------------------------------------------------
 
-    def _read_file_with_path(self, rel_path: str) -> tuple[str, bytes]:
+    def _read_file_with_path(
+        self, rel_path: str, *, max_bytes: int | None = None
+    ) -> tuple[str, bytes]:
         """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU)."""
         real = self.resolve(rel_path)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -128,6 +147,8 @@ class RepoTools:
             after_st = os.lstat(after)
             if (after_st.st_dev, after_st.st_ino) != (st.st_dev, st.st_ino):
                 raise ToolError(f"plik zmienił się w trakcie otwierania: {rel_path}")
+            if max_bytes is not None and st.st_size > max_bytes:
+                raise ToolError(f"plik jest za duży: {rel_path} (> {max_bytes} bajtów)")
         except (OSError, RuntimeError) as exc:
             os.close(fd)
             raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
@@ -137,9 +158,11 @@ class RepoTools:
 
         try:
             with os.fdopen(fd, "rb") as stream:
-                data = stream.read()
+                data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
         except OSError as exc:
             raise ToolError(f"nie można odczytać pliku {rel_path}: {exc}") from None
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ToolError(f"plik jest za duży: {rel_path} (> {max_bytes} bajtów)")
         return self._rel(after), data
 
     def _read_lines_with_path(self, rel_path: str) -> tuple[str, list[str]]:
@@ -195,7 +218,11 @@ class RepoTools:
     # --- glob ----------------------------------------------------------------------------
 
     def glob(self, pattern: str) -> ToolResult:
-        """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane."""
+        """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane.
+
+        Respektuje repo-lokalne pliki ignorowania (`.gitignore`, `.ignore`, `.rgignore`), pomija
+        katalogi `.git`, `.venv` i `node_modules` i nie odwiedza dowiązań do katalogów (D-016).
+        """
         if not isinstance(pattern, str) or pattern == "":
             raise ToolError("wzorzec musi być niepustym napisem")
         if "\x00" in pattern:
@@ -211,24 +238,22 @@ class RepoTools:
             raise ToolError(f"wzorzec {pattern!r} nie wybiera plików; podaj np. `*` albo `**/*.py`")
         if any("**" in part and part != "**" for part in pure.parts):
             raise ToolError(f"wzorzec: `**` musi być całym członem ścieżki: {pattern}")
+        # W pathlib 3.12 wzorzec z ukośnikiem na końcu albo `**` na końcu pasuje tylko katalogi.
+        if pattern.endswith("/") or pure.parts[-1] == "**":
+            return ToolResult(text="", truncated=False, omitted=0)
         found: set[str] = set()
         rejected = 0
-        for match in self.root.glob(pattern):
-            try:
-                real = match.resolve(strict=True)
-            except (OSError, RuntimeError):
-                rejected += 1
+        for rel in self._walk_glob_entries(pure.parts):
+            rel_parts = PurePosixPath(rel).parts
+            if not glob_matches(rel_parts, pure.parts):
                 continue
-            rel_parts = match.relative_to(self.root).parts
-            if (
-                ".git" in rel_parts
-                or not real.is_relative_to(self.root)
-                or self._is_in_git_dir(real)
-            ):
+            try:
+                real = self.resolve(rel)
+            except ToolError:
                 rejected += 1
                 continue
             if real.is_file():
-                found.add(match.relative_to(self.root).as_posix())
+                found.add(rel)
         ordered = sorted(found)
         shown = ordered[: self.limits.max_glob_results]
         omitted = len(ordered) - len(shown)
@@ -237,6 +262,105 @@ class RepoTools:
             # Jawnie: model ma wiedzieć, że coś pominięto i dlaczego.
             text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
         return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
+
+    def _walk_glob_entries(self, pattern: tuple[str, ...]) -> list[str]:
+        """Kandydaci (pliki i dowiązania) w nieignorowanych katalogach, z limitem czasu.
+
+        Dowiązania do katalogów nie są odwiedzane. Ignorowanie jest liczone z repo-lokalnych
+        plików `.gitignore`, `.ignore` i `.rgignore`. `.git/info/exclude` nie jest czytane.
+        """
+        entries_found: list[str] = []
+        deadline = time.monotonic() + self.limits.glob_timeout_s
+        stack: list[tuple[PurePosixPath, tuple[IgnoreRule, ...]]] = [(PurePosixPath(), ())]
+        while stack:
+            self._check_glob_deadline(deadline)
+            rel_dir, parent_rules = stack.pop()
+            rules = parent_rules + self._read_ignore_rules(rel_dir, deadline)
+            try:
+                with os.scandir(self.root / rel_dir) as entries:
+                    for entry in entries:
+                        self._check_glob_deadline(deadline)
+                        name = entry.name.casefold()
+                        if name == ".git" or (
+                            name in _GLOB_SKIP_NAMES
+                            and (entry.is_symlink() or entry.is_dir(follow_symlinks=False))
+                        ):
+                            continue
+                        rel = (rel_dir / entry.name).as_posix()
+                        rel_parts = PurePosixPath(rel).parts
+                        if entry.is_symlink():
+                            if not is_ignored(rel_parts, False, rules):
+                                entries_found.append(rel)
+                        elif entry.is_dir(follow_symlinks=False):
+                            if not is_ignored(rel_parts, True, rules) and dir_may_match(
+                                rel_parts, pattern
+                            ):
+                                stack.append((PurePosixPath(rel), rules))
+                        elif entry.is_file(follow_symlinks=False) and not is_ignored(
+                            rel_parts, False, rules
+                        ):
+                            entries_found.append(rel)
+            except OSError as exc:
+                raise ToolError(f"nie można odczytać katalogu {rel_dir}: {exc}") from None
+        return entries_found
+
+    def _check_glob_deadline(self, deadline: float) -> None:
+        if time.monotonic() > deadline:
+            raise ToolError(f"glob przekroczył limit czasu {self.limits.glob_timeout_s} s")
+
+    def _read_ignore_rules(self, rel_dir: PurePosixPath, deadline: float) -> tuple[IgnoreRule, ...]:
+        base = rel_dir.parts if rel_dir != PurePosixPath() else ()
+        rules: list[IgnoreRule] = []
+        for name in _IGNORE_FILES:
+            self._check_glob_deadline(deadline)
+            rel_path = (rel_dir / name).as_posix()
+            if not os.path.lexists(self.root / rel_path):
+                continue
+            _canonical, data = self._read_file_with_path(rel_path, max_bytes=_MAX_IGNORE_BYTES)
+            self._check_glob_deadline(deadline)
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ToolError(f"plik nie jest w UTF-8: {rel_path} ({exc.reason})") from None
+            rules.extend(parse_ignore_text(text, base))
+            self._check_glob_deadline(deadline)
+        return tuple(rules)
+
+    def _run_rg(
+        self,
+        args: list[str],
+        *,
+        tool: str,
+        timeout_s: float,
+        input_data: bytes | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        try:
+            if input_data is None:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            else:
+                proc = subprocess.run(
+                    args,
+                    cwd=self.root,
+                    input=input_data,
+                    capture_output=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"{tool} przekroczył limit czasu {timeout_s} s") from None
+        except OSError as exc:
+            raise ToolError(f"nie można uruchomić {tool}: {exc}") from None
+        if proc.returncode not in (0, 1):
+            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
+            raise ToolError(f"{tool} zakończył się błędem: {stderr}")
+        return proc
 
     # --- katalog główny -------------------------------------------------------------------
 
@@ -265,7 +389,7 @@ class RepoTools:
         entries: list[str] = []
         skipped = 0
         for entry in entries_on_disk:
-            if entry.name == ".git":
+            if entry.name.casefold() == ".git":
                 continue
             try:
                 real = entry.resolve(strict=True)
@@ -292,14 +416,7 @@ class RepoTools:
             raise ToolError("wzorzec musi być niepustym napisem")
         if "\x00" in pattern:
             raise ToolError("wzorzec zawiera bajt NUL")
-        rg = shutil.which("rg")
-        if rg is None:
-            # Bez tego użytkownik dostawał FileNotFoundError z subprocess, bez podpowiedzi.
-            raise ToolError(
-                "nie znaleziono `rg` (ripgrep) w PATH; grep go wymaga — "
-                "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
-                "albo `sudo apt-get install ripgrep` (Linux)"
-            )
+        rg = _find_rg()
         real = self.resolve(rel_path)
         target = self._rel(real) or "."
         try:
@@ -334,37 +451,11 @@ class RepoTools:
             input_data = data
         else:
             args += ["-e", pattern, "--", target]
-        try:
-            timeout = self.limits.grep_timeout_s
-            if input_data is None:
-                proc = subprocess.run(
-                    args,
-                    cwd=self.root,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    timeout=timeout,
-                    check=False,
-                )
-            else:
-                proc = subprocess.run(
-                    args,
-                    cwd=self.root,
-                    input=input_data,
-                    capture_output=True,
-                    timeout=timeout,
-                    check=False,
-                )
-        except subprocess.TimeoutExpired:
-            raise ToolError(
-                f"grep przekroczył limit czasu {self.limits.grep_timeout_s} s"
-            ) from None
-        except OSError as exc:
-            raise ToolError(f"nie można uruchomić grep: {exc}") from None
+        proc = self._run_rg(
+            args, tool="grep", timeout_s=self.limits.grep_timeout_s, input_data=input_data
+        )
         if proc.returncode == 1:
             return ToolResult(text="", truncated=False, omitted=0)
-        if proc.returncode != 0:
-            stderr = proc.stderr.decode("utf-8", errors="backslashreplace").strip()
-            raise ToolError(f"grep zakończył się błędem: {stderr}")
         if not target_is_file:
             try:
                 after_target = self._rel(self.resolve(rel_path)) or "."
@@ -395,6 +486,18 @@ class RepoTools:
         if len(line) <= limit:
             return line
         return f"{line[:limit]}… [+{len(line) - limit} znaków]"
+
+
+def _find_rg() -> str:
+    rg = shutil.which("rg")
+    if rg is None:
+        # Bez tego użytkownik dostawał FileNotFoundError z subprocess, bez podpowiedzi.
+        raise ToolError(
+            "nie znaleziono `rg` (ripgrep) w PATH; grep go wymaga — "
+            "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
+            "albo `sudo apt-get install ripgrep` (Linux)"
+        )
+    return rg
 
 
 def _require_int(name: str, value: object) -> None:
