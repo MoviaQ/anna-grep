@@ -624,3 +624,22 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - Obniżenie `lr` (`1e-4 → 2e-5`) i skrócenie do 1 epoki poprawiło **F1 linii** (`0,397 → 0,422` przy `≤100`) i zmniejszyło awarie (`5 → 3`: `django-13794` z `django/template/filters.py`, `django-13821` z `django`, `sphinx-8265` z `.`), **ale nie usunęło problemu**: `F1 plików` nadal poniżej baseline (`0,643`), `powt. wywołania` wzrosły (`8 → 37 → 54`), `puste tury` (`0 → 5 → 8`), `glob` spadł do **`1`** (z `36` w baseline), a `django__django-16263` zapętliło się w `finish` (`[1, 50], [1, 100], [1, 200], [1, 300]...`, razem `3650` powtórzonych linii).
   - Ponieważ nawet łagodny trening (`train_loss: 0,245 → 0,207`) wywołuje zanik `glob`, puste tury i duplikaty, hipoteza „samo przeuczenie przez zbyt duży `lr`” nie wystarcza. Kolejny krok powinien najpierw sprawdzić numerycznie **`lora_scale` / zgodność logitów PyTorch vs `llama-server`** (albo złączenie `merge_and_unload`) oraz **sam rozkład danych SFT** (brak `django`, tylko `5,7%` `glob`, brak sygnału negatywnego na powtórzenia i wymyślone ścieżki).
 - **Nie sprawdzone:** porównanie `fidelity.json` z `sft-v2` na `llama-server`; złączenie wag (`merge_and_unload`) i porównanie logitów; warianty danych (więcej `glob`, dodanie przykładów z `django`, DPO/GRPO z karą za duplikaty i nieistniejące ścieżki).
+
+## D-051: Próba nauczyciela — DeepSeek V4.1 Flash na 30 zadaniach
+
+- **Data:** 2026-12-21
+- **Status:** Wynik pomiaru; sposób użycia przebiegów nauczyciela do decyzji
+- **Nauczyciel (D-010):** `deepseek-ai/DeepSeek-V4.1-Flash-1214`, wagi MIT, przez Hugging Face Inference Providers z przypiętym dostawcą `deepinfra`. OpenCode Go odrzucone: regulamin zabrania automatycznego pobierania odpowiedzi i trenowania na nich konkurencyjnych modeli. W regulaminach Hugging Face i DeepInfra nie znaleziono zakazu trenowania na odpowiedziach (własny odczyt, nie porada prawna).
+- **Zadania:** 30 wylosowanych (`random.Random(0)`) z 672 zadań D-047, z których selekcja SFT nie dała przykładu. To nie są zadania „nierozwiązane”: uczeń często trafia w nich pliki, ale odpada na progu linii. Porównanie jest przez to przesunięte na niekorzyść ucznia.
+- **Warunki:** `anna_grep.train.teacher`, budżet D-020, te same prompty i narzędzia co uczeń, jedna próba z temperaturą 0. Uruchomione w 3 równoległych częściach; plik `.meta.json` jest z części 0, pozostałe różnią się tylko ścieżką `gold`.
+
+| model (próba 0, 30 zadań) | F1 plików | F1 linii | precyzja plików | czułość plików | wszystkie pliki wzorca w odpowiedzi | F1 plików = 1 | udział `glob` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| MiniCPM5-2B Q4_K_S | 0,657 | 0,272 | 0,761 | 0,674 | 17 | 12 | 10,9% |
+| DeepSeek V4.1 Flash | 0,698 | 0,393 | 0,666 | 0,851 | 21 | 7 | 4,8% |
+
+- **Selekcja (`F1 plików = 1`, `F1 linii ≥ 0,8`): 0 z 30.** Nauczyciel znajduje więcej, ale dokłada zbędne pliki (średnio 2,2 pliku, wzorzec 2,0; 163 linie wobec 61 u ucznia), więc odpada na precyzji.
+- **Po obcięciu odpowiedzi** do pozycji, które trafiają w zmienione linie wzorca: 5 z 30 przy progu linii 0,8 i 15 z 30 przy progu 0,5 (uczeń po tym samym obcięciu: 0 i 7).
+- **`glob`:** nauczyciel używa go rzadziej niż uczeń. Same przebiegi tego nauczyciela nie przywrócą `glob`, a spadek `glob` w D-048/D-049 nie musi być przyczyną regresji.
+- **Koszt:** 148 zapytań, 0,038 USD według API (górna granica z rejestru 0,086 USD), bez awarii.
+- **Nie sprawdzone:** czy SFT na obciętych przebiegach poprawia `dev-tune`; więcej prób na zadanie; inny prompt nauczyciela; przekazywanie rozumowania (`reasoning`) między turami. 30 zadań to mała próba: różnica F1 plików (12 wygranych, 10 przegranych, 8 remisów) nie jest rozstrzygająca.

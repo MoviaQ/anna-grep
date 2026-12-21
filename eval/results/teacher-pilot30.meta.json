@@ -1,0 +1,30 @@
+{
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214:deepinfra",
+  "gold": "eval/cache/teacher-pilot30-0.gold.jsonl",
+  "problems_dataset": "swegym",
+  "samples": 1,
+  "temperature": 0.8,
+  "seed_base": 0,
+  "anna_grep_commit": "d808b24f2c52f1df44c560da0f61a2f0ec4715ec",
+  "server": {
+    "base_url": "https://router.huggingface.co/v1"
+  },
+  "policy": {
+    "max_tokens": 8192
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0
+  },
+  "price_usd_per_mtok": {
+    "input": 0.098,
+    "output": 0.294
+  }
+}
