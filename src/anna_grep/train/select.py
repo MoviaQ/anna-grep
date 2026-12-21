@@ -4,8 +4,9 @@ Wejście to plik z `anna_grep.train.collect`. Próba nadaje się na trening tylk
 gdy model sam doszedł do poprawnej odpowiedzi i zmieścił się w budżecie D020: status
 `ok`, zero naruszeń budżetu, brak odrzuconych lokalizacji, F1 plików = 1,0, F1 linii
 nie niżej niż `--min-line-f1`, najwyżej 4 tury z narzędziami oraz czysta droga do odpowiedzi:
-żadnej tury asystenta bez wywołania narzędzia (`empty_turn`) i żadnego powtórzonego
-wywołania (`repeated_call`). Te dwa filtry działają przed limitem na zadanie. Z zadania zostają
+żadnej tury asystenta bez wywołania narzędzia (`empty_turn`), żadnego powtórzonego
+wywołania (`repeated_call`) i najwyżej 20% podanych linii, których model nie widział
+(`unseen_lines`). Te trzy filtry działają przed limitem na zadanie. Z zadania zostają
 najwyżej `--max-per-task` przebiegi, żeby jedno łatwe zadanie nie zdominowało zbioru.
 
 Wyjście: jeden rekord SFT na linię, `{"instance_id", "messages", "tools"}`. Zgodnie
@@ -24,6 +25,8 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import posixpath
+import re
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -45,10 +48,15 @@ REASONS = (
     "tool_arguments",
     "empty_turn",
     "repeated_call",
+    "unseen_lines",
     "duplicate",
     "limit",
 )
 MAX_TOOL_TURNS = D020.max_tool_turns
+# Jaką część podanych linii model musiał zobaczyć w wynikach `grep` i `read` (D-055).
+MIN_SEEN_SHARE = 0.8
+_READ_LINE = re.compile(r"(\d+): ")
+_GREP_LINE = re.compile(r"(.+?):(\d+):")
 REQUIRED_FIELDS = (
     "instance_id",
     "sample",
@@ -151,6 +159,38 @@ def _has_repeated_call(messages: Sequence[Mapping[str, Any]]) -> bool:
                 return True
             seen.add(key)
     return False
+
+
+def _shown_lines(messages: Sequence[Mapping[str, Any]]) -> set[tuple[str, int]]:
+    """Pary (plik, linia) pokazane modelowi przez `grep` i `read`.
+
+    Wynik należy do wywołania według pozycji w turze, bo id nie są unikalne w rozmowie.
+    """
+    shown: set[tuple[str, int]] = set()
+    pending: list[Mapping[str, Any]] = []
+    for message in messages:
+        if message.get("role") == "assistant":
+            pending = [call["function"] for call in message.get("tool_calls") or ()]
+        elif message.get("role") == "tool" and pending:
+            function = pending.pop(0)
+            for line in str(message.get("content") or "").split("\n"):
+                if function["name"] == "read" and (match := _READ_LINE.match(line)):
+                    path = posixpath.normpath(function["arguments"]["path"])
+                    shown.add((path, int(match[1])))
+                elif function["name"] == "grep" and (match := _GREP_LINE.match(line)):
+                    shown.add((posixpath.normpath(match[1]), int(match[2])))
+    return shown
+
+
+def _guessed_lines(candidate: Candidate) -> bool:
+    """Odpowiedź podaje linie, z których model widział mniej niż `MIN_SEEN_SHARE`."""
+    reported = {
+        (posixpath.normpath(path), line)
+        for path, start, end in candidate.locations
+        for line in range(start, end + 1)
+    }
+    seen = len(reported & _shown_lines(candidate.messages))
+    return seen < MIN_SEEN_SHARE * len(reported)
 
 
 @dataclass(frozen=True)
@@ -276,6 +316,10 @@ def select(
         if _has_repeated_call(candidate.messages):
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "repeated_call"))
             counts["repeated_call"] += 1
+            continue
+        if _guessed_lines(candidate):
+            rejections.append(Rejection(candidate.instance_id, candidate.sample, "unseen_lines"))
+            counts["unseen_lines"] += 1
             continue
         passed.append(candidate)
 
