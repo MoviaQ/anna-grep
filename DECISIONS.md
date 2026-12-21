@@ -661,3 +661,19 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Warunek dla każdego źródła:** usunąć zadania i repozytoria z SWE-bench Verified (`assert_no_overlap`, D-005) oraz powtórzenia między zbiorami.
 - **Pomiar:** `dev-tune` ma 50 zadań, więc mała poprawa może zginąć w szumie. Przed kolejnym treningiem odłożyć dodatkowe zadania tylko do testów.
 - **Nie sprawdzone:** ile zadań z każdego zbioru zostaje po usunięciu nakładania i filtrze 1–5 plików.
+
+## D-053: Porównanie czterech nauczycieli i wybór do zbierania
+
+- **Data:** 2026-12-21
+- **Status:** Decyzja: zbieramy GLM-5.3-Flash i Qwen4-35B, po jednej próbie na zadanie
+- **Warunki:** te same 30 zadań i ustawienia co w D-051 (jedna próba, temperatura 0, dostawca `deepinfra`, bez przekazywania rozumowania między turami). Koszt według API.
+
+| nauczyciel | F1 plików | czułość plików | F1 linii | dobre bez przycięcia (próg linii 0,8 / 0,5) | dobre po przycięciu (0,8 / 0,5) | koszt 30 zadań |
+|---|---:|---:|---:|---:|---:|---:|
+| DeepSeek V4.1 Flash | 0,698 | 0,851 | 0,393 | 0 / 6 | 5 / 15 | 0,038 USD |
+| GLM-5.3-Flash | 0,620 | 0,774 | 0,401 | 2 / 5 | 10 / 15 | 0,075 USD |
+| MiMo-V2.6-Flash | 0,638 | 0,789 | 0,333 | 1 / 7 | 2 / 12 | 0,035 USD |
+| Qwen4-35B-A3B | 0,598 | 0,841 | 0,353 | 1 / 2 | 9 / 18 | 0,040 USD |
+
+- **Wniosek:** żaden model nie wygrywa wyraźnie, ale trafiają w różne zadania. GLM i Qwen razem dają po przycięciu dobry przykład w 14 z 30 zadań (próg 0,8) i 20 z 30 (próg 0,5), najwięcej ze wszystkich par.
+- **Nie sprawdzone:** czy druga próba tego samego modelu dałaby tyle samo co drugi model; powtarzalność. Przy 30 zadaniach różnice kilku przykładów mogą być przypadkowe.
