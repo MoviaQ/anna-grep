@@ -3,7 +3,9 @@
 Wejście to plik z `anna_grep.train.collect`. Próba nadaje się na trening tylko wtedy,
 gdy model sam doszedł do poprawnej odpowiedzi i zmieścił się w budżecie D020: status
 `ok`, zero naruszeń budżetu, brak odrzuconych lokalizacji, F1 plików = 1,0, F1 linii
-nie niżej niż `--min-line-f1` i najwyżej 4 tury z narzędziami. Z zadania zostają
+nie niżej niż `--min-line-f1`, najwyżej 4 tury z narzędziami oraz czysta droga do odpowiedzi:
+żadnej tury asystenta bez wywołania narzędzia (`empty_turn`) i żadnego powtórzonego
+wywołania (`repeated_call`). Te dwa filtry działają przed limitem na zadanie. Z zadania zostają
 najwyżej `--max-per-task` przebiegi, żeby jedno łatwe zadanie nie zdominowało zbioru.
 
 Wyjście: jeden rekord SFT na linię, `{"instance_id", "messages", "tools"}`. Zgodnie
@@ -41,6 +43,8 @@ REASONS = (
     "line_f1",
     "tool_turns",
     "tool_arguments",
+    "empty_turn",
+    "repeated_call",
     "duplicate",
     "limit",
 )
@@ -120,6 +124,35 @@ def _has_incomplete_call(messages: Sequence[Mapping[str, Any]]) -> bool:
             required = REQUIRED_ARGS.get(function["name"], set())
             if not required <= set(function["arguments"]):
                 return True
+    return False
+
+
+SAME_CALL_PREFIX = "Same call as in turn"
+
+
+def _has_empty_turn(messages: Sequence[Mapping[str, Any]]) -> bool:
+    """Tura asystenta bez żadnego wywołania narzędzia (długi tekst, często ucięty)."""
+    return any(m.get("role") == "assistant" and not m.get("tool_calls") for m in messages)
+
+
+def _has_repeated_call(messages: Sequence[Mapping[str, Any]]) -> bool:
+    """To samo wywołanie (nazwa i argumenty, bez względu na kolejność kluczy) drugi raz.
+
+    Liczy się także powtórka po błędzie oraz wynik z pętli „Same call as in turn ...”,
+    bo oba uczą model powtarzania wywołań (D-048, D-049).
+    """
+    seen: set[tuple[str, str]] = set()
+    for message in messages:
+        if message.get("role") == "tool":
+            content = message.get("content")
+            if isinstance(content, str) and content.startswith(SAME_CALL_PREFIX):
+                return True
+        for call in message.get("tool_calls") or ():
+            function = call["function"]
+            key = (function["name"], json.dumps(function["arguments"], sort_keys=True))
+            if key in seen:
+                return True
+            seen.add(key)
     return False
 
 
@@ -236,6 +269,16 @@ def select(
         if _has_incomplete_call(candidate.messages):
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "tool_arguments"))
             counts["tool_arguments"] += 1
+            continue
+        # Droga do odpowiedzi: odrzucamy tu, przed limitem na zadanie, żeby zły przebieg
+        # nie zajął miejsca dobremu.
+        if _has_empty_turn(candidate.messages):
+            rejections.append(Rejection(candidate.instance_id, candidate.sample, "empty_turn"))
+            counts["empty_turn"] += 1
+            continue
+        if _has_repeated_call(candidate.messages):
+            rejections.append(Rejection(candidate.instance_id, candidate.sample, "repeated_call"))
+            counts["repeated_call"] += 1
             continue
         passed.append(candidate)
 
