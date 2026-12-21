@@ -170,18 +170,6 @@ def build_masked_example(
     return example, len(turns), n_tokens
 
 
-def fits(example: Mapping[str, Sequence[int]], max_tokens: int) -> bool:
-    return len(example["input_ids"]) <= max_tokens
-
-
-def split_by_length(
-    examples: Sequence[dict[str, list[int]]], max_tokens: int
-) -> tuple[list[dict[str, list[int]]], int]:
-    """Przykłady do `max_tokens` zostają; dłuższe odpadają w całości (liczba wraca)."""
-    kept = [e for e in examples if fits(e, max_tokens)]
-    return kept, len(examples) - len(kept)
-
-
 def _renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
     """Szablon czatu jak w llama-server (D033: `enable_thinking=False`)."""
 
@@ -241,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         build_masked_example(r["messages"], _renderer(tokenizer, r["tools"]), encode)
         for r in records
     ]
-    kept_built = [item for item in built if fits(item[0], args.max_tokens)]
+    kept_built = [item for item in built if len(item[0]["input_ids"]) <= args.max_tokens]
     dropped = len(built) - len(kept_built)
     kept = [example for example, _, _ in kept_built]
     masked_turn_count = sum(turns for _, turns, _ in kept_built)

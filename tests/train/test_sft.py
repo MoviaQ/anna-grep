@@ -16,7 +16,6 @@ from anna_grep.train.sft import (
     load_records,
     masked_turns,
     segments,
-    split_by_length,
 )
 
 
@@ -78,14 +77,6 @@ def test_przyklad_maskuje_wszystko_poza_odpowiedziami() -> None:
     example = build_example(parts, lambda text: [ord(c) for c in text])
     assert example["input_ids"] == [ord(c) for c in "abcdef"]
     assert example["labels"] == [-100, -100, ord("c"), ord("d"), -100, ord("f")]
-
-
-def test_filtr_dlugosci_odrzuca_za_dlugie_zamiast_ucinac() -> None:
-    short = {"input_ids": [1, 2], "labels": [-100, 2]}
-    long = {"input_ids": [1, 2, 3], "labels": [-100, 2, 3]}
-    kept, dropped = split_by_length([short, long], max_tokens=2)
-    assert kept == [short]
-    assert dropped == 1
 
 
 def _write(path: Path, rows: list[dict[str, Any]]) -> Path:
