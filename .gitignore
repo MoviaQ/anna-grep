@@ -46,3 +46,7 @@ data/raw/
 
 # Cache narzędzia impeccable (skanuje eval/work, wynik nie jest artefaktem projektu)
 .impeccable/
+
+# Przebiegi nauczyciela to dane treningowe: nie publikujemy ich
+eval/results/teacher-*.jsonl
+!eval/results/teacher-*.usage.jsonl
