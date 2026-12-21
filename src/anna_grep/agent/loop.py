@@ -30,6 +30,10 @@ from anna_grep.answer import Location, validate_answer
 from anna_grep.tools import RepoTools, ToolError, ToolResult
 
 FINISH = "finish"
+# Początki wyników narzędzi, po których rozpoznają je `train.select` i `train.sft`;
+# zmiana tu zmienia filtr danych i maskę SFT (wiąże je test w `tests/agent/test_loop.py`).
+TOOL_ERROR_PREFIX = "Błąd: "
+SAME_CALL_PREFIX = "Same call as in turn"
 NO_VALID_LOCATIONS = "no_valid_locations"
 # Krok tylko-odpowiedź (D-034, D-035): gramatyka serwera dopuszcza wyłącznie `finish`,
 # a lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada.
@@ -358,7 +362,7 @@ def run_episode(
                 content = f"Odrzucone: {detail}."
             elif call.name not in _SEARCH_TOOLS:
                 log.calls.append(CallLog(call.name, call.arguments, "error", "nieznane narzędzie"))
-                content = f"Błąd: nieznane narzędzie {call.name!r}."
+                content = f"{TOOL_ERROR_PREFIX}nieznane narzędzie {call.name!r}."
             else:
                 try:
                     args = _parse_args(call.name, call.arguments)
@@ -368,7 +372,7 @@ def run_episode(
                         earlier = done_calls[key]
                         log.calls.append(CallLog(call.name, call.arguments, "duplicate"))
                         content = (
-                            f"Same call as in turn {earlier}; the result is unchanged (see above)."
+                            f"{SAME_CALL_PREFIX} {earlier}; the result is unchanged (see above)."
                         )
                         messages.append(
                             {"role": "tool", "tool_call_id": call.id, "content": content}
@@ -377,7 +381,7 @@ def run_episode(
                     result = _run_tool(tools, call.name, args)
                 except ToolError as exc:
                     log.calls.append(CallLog(call.name, call.arguments, "error", str(exc)))
-                    content = f"Błąd: {exc}"
+                    content = f"{TOOL_ERROR_PREFIX}{exc}"
                 else:
                     done_calls[key] = log.index
                     files |= seen.record(call.name, result)
