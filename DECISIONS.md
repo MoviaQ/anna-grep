@@ -643,3 +643,21 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **`glob`:** nauczyciel używa go rzadziej niż uczeń. Same przebiegi tego nauczyciela nie przywrócą `glob`, a spadek `glob` w D-048/D-049 nie musi być przyczyną regresji.
 - **Koszt:** 148 zapytań, 0,038 USD według API (górna granica z rejestru 0,086 USD), bez awarii.
 - **Nie sprawdzone:** czy SFT na obciętych przebiegach poprawia `dev-tune`; więcej prób na zadanie; inny prompt nauczyciela; przekazywanie rozumowania (`reasoning`) między turami. 30 zadań to mała próba: różnica F1 plików (12 wygranych, 10 przegranych, 8 remisów) nie jest rozstrzygająca.
+
+## D-052: Skąd wziąć więcej zadań treningowych
+
+- **Data:** 2026-12-21
+- **Status:** Zapis źródeł na później. Najpierw zbieranie na 672 zadaniach (D-051), trening i pomiar; więcej danych dopiero wtedy, gdy ten kierunek poprawi wynik.
+- **Źródła, w kolejności rozważania** (liczby i licencje z Hugging Face, 2026-12-21):
+
+| źródło | zadania | licencja zbioru | uwagi |
+|---|---:|---|---|
+| reszta SWE-Gym (`eval/cache/train-gold-full.jsonl`) | 1327 kwalifikowanych z 1522 nieużytych | MIT | głównie pandas (526), MONAI (243), moto (238), mypy (153), dvc (105): mała różnorodność |
+| `nebius/SWE-rebench` | 21 336 (`test`), w tym 6542 w `filtered` | CC-BY-4.0 | prawdziwe zgłoszenia z wielu projektów; pierwszy wybór po SWE-Gym |
+| `nebius/SWE-rebench-V2` | 32 079 | CC-BY-4.0 | nowsza wersja; zawartość nieprzejrzana |
+| `SWE-bench/SWE-smith` | 59 136 | MIT | błędy wprowadzone sztucznie, mniej podobne do prawdziwych |
+| własne zadania z GitHuba | bez limitu | zależna od projektu | zgłoszenie i poprawka, która je zamknęła; nie trzeba uruchamiać testów projektu, bo oceniamy tylko pliki i linie |
+
+- **Warunek dla każdego źródła:** usunąć zadania i repozytoria z SWE-bench Verified (`assert_no_overlap`, D-005) oraz powtórzenia między zbiorami.
+- **Pomiar:** `dev-tune` ma 50 zadań, więc mała poprawa może zginąć w szumie. Przed kolejnym treningiem odłożyć dodatkowe zadania tylko do testów.
+- **Nie sprawdzone:** ile zadań z każdego zbioru zostaje po usunięciu nakładania i filtrze 1–5 plików.
