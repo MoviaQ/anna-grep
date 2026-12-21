@@ -6,7 +6,7 @@ from anna_grep.answer import Location
 from anna_grep.baselines.rg_baseline import extract_terms, run_rg_baseline
 from anna_grep.tools import Limits, RepoTools
 
-LIMITS = Limits(10_000, 2000, 100_000, 500, 30.0)
+LIMITS = Limits(10_000, 2000, 100_000, 500, 30.0, 30.0)
 
 ISSUE = """`separability_matrix` is wrong for nested CompoundModels
 
@@ -54,7 +54,7 @@ def test_no_terms_gives_empty_answer(repo: Path) -> None:
 
 
 def test_too_common_name_is_dropped_explicitly(repo: Path) -> None:
-    tools = RepoTools(repo, Limits(10_000, 1, 100_000, 500, 30.0))
+    tools = RepoTools(repo, Limits(10_000, 1, 100_000, 500, 30.0, 30.0))
     result = run_rg_baseline(tools, "`separability_matrix`")
     assert result.dropped_terms == ["separability_matrix"]
     assert result.locations == []

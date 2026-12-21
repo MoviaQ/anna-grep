@@ -12,6 +12,7 @@ LIMITS = Limits(
     max_glob_results=50,
     max_line_chars=200,
     grep_timeout_s=10.0,
+    glob_timeout_s=10.0,
 )
 
 
@@ -139,6 +140,190 @@ def test_glob_refuses_patterns_pathlib_cannot_take(tools: RepoTools, pattern: st
         tools.glob(pattern)
 
 
+def test_glob_respects_gitignore_and_skips_heavy_dirs(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo = layout[0]
+    (repo / ".gitignore").write_text("ignored.py\nignored_dir/\n", encoding="utf-8")
+    (repo / "ignored.py").write_text("x\n", encoding="utf-8")
+    (repo / "ignored_dir").mkdir()
+    (repo / "ignored_dir" / "nested.py").write_text("x\n", encoding="utf-8")
+    for heavy in (".venv", "node_modules"):
+        (repo / heavy).mkdir()
+        (repo / heavy / "heavy.py").write_text("x\n", encoding="utf-8")
+    (repo / "pkg" / "node_modules").mkdir()
+    (repo / "pkg" / "node_modules" / "nested.py").write_text("x\n", encoding="utf-8")
+    (repo / ".github").mkdir()
+    (repo / ".github" / "ci.yml").write_text("x\n", encoding="utf-8")
+    listed = tools.glob("**/*").text.splitlines()
+    assert "ignored.py" not in listed
+    assert "ignored_dir/nested.py" not in listed
+    assert ".venv/heavy.py" not in listed
+    assert "node_modules/heavy.py" not in listed
+    assert "pkg/node_modules/nested.py" not in listed
+    assert ".github/ci.yml" in listed
+    assert ".git/config" not in listed
+
+
+def test_glob_respects_gitignore_without_git_dir(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    (repo / "ignored.py").write_text("x\n", encoding="utf-8")
+    (repo / "kept.py").write_text("x\n", encoding="utf-8")
+    result = RepoTools(repo, LIMITS).glob("**/*.py")
+    assert result.text == "kept.py"
+
+
+def test_glob_matches_pathlib_semantics(tools: RepoTools, layout: tuple[Path, Path]) -> None:
+    repo = layout[0]
+    (repo / "pkg" / "nested").mkdir()
+    (repo / "pkg" / "nested" / "deep.py").write_text("x\n", encoding="utf-8")
+    (repo / "other.md").write_text("x\n", encoding="utf-8")
+    (repo / "pkg" / "nested" / "inside.md").write_text("x\n", encoding="utf-8")
+    assert tools.glob("*.md").text.splitlines() == ["README.md", "other.md"]
+    assert tools.glob("pkg/**/*.py").text.splitlines() == ["pkg/mod.py", "pkg/nested/deep.py"]
+    assert tools.glob("**/deep.py").text == "pkg/nested/deep.py"
+    # W pathlib 3.12 `**` i ukośnik na końcu pasują tylko katalogi, nie pliki.
+    assert tools.glob("**").text == ""
+    assert tools.glob("pkg/**").text == ""
+    assert tools.glob("pkg/*/").text == ""
+    assert tools.glob("*.py/").text == ""
+
+
+def test_glob_symlinks_respect_ignore_and_are_found_in_symlink_only_dir(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo, outside = layout
+    (repo / ".gitignore").write_text("secret.env\n*.log\n", encoding="utf-8")
+    os.symlink(repo / "README.md", repo / "secret.env")
+    os.symlink(repo / "README.md", repo / "link.log")
+    os.symlink(repo / "README.md", repo / "node_modules")
+    (repo / "only").mkdir()
+    os.symlink(repo / "pkg" / "mod.py", repo / "only" / "alias.py")
+    os.symlink(outside / "secret.txt", repo / "only" / "evil.py")
+    listed = tools.glob("**/*").text.splitlines()
+    assert "secret.env" not in listed
+    assert "link.log" not in listed
+    assert "node_modules" not in listed
+    assert "only/alias.py" in listed
+    assert not any("evil.py" in line for line in listed[:-1])
+    assert listed[-1].startswith("[pominięto ")
+    only = tools.glob("only/*.py")
+    assert only.text.splitlines()[0] == "only/alias.py"
+    assert only.text.splitlines()[-1].startswith("[pominięto 1 ")
+
+
+def test_glob_handles_huge_depth_without_recursion_error(tools: RepoTools) -> None:
+    result = tools.glob("**/" * 1100 + "*.py")
+    assert "pkg/mod.py" in result.text.splitlines()
+
+
+def test_glob_caps_ignore_file_size(
+    tools: RepoTools, layout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("anna_grep.tools._MAX_IGNORE_BYTES", 10)
+    (layout[0] / ".gitignore").write_text("x" * 20 + "\n", encoding="utf-8")
+    with pytest.raises(ToolError, match="za duży"):
+        tools.glob("**/*")
+
+
+def test_glob_prunes_directories_outside_pattern(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    other = layout[0] / "other"
+    other.mkdir()
+    (other / ".gitignore").write_bytes(b"\xff\xfe\n")
+    assert "README.md" in tools.glob("README.md").text.splitlines()
+    assert "pkg/mod.py" in tools.glob("pkg/*.py").text.splitlines()
+
+
+def test_glob_respects_ignore_rgignore_and_skips_fifo(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo = layout[0]
+    (repo / ".ignore").write_text("from_dot_ignore.py\n", encoding="utf-8")
+    (repo / ".rgignore").write_text("from_rgignore.py\n", encoding="utf-8")
+    (repo / "from_dot_ignore.py").write_text("x\n", encoding="utf-8")
+    (repo / "from_rgignore.py").write_text("x\n", encoding="utf-8")
+    os.mkfifo(repo / "pipe.py")
+    listed = tools.glob("*.py").text.splitlines()
+    assert "from_dot_ignore.py" not in listed
+    assert "from_rgignore.py" not in listed
+    assert "pipe.py" not in listed
+    assert "empty.py" in listed
+
+
+def test_glob_and_read_skip_git_dir_case_insensitively(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".GIT").mkdir(parents=True)
+    (repo / ".GIT" / "config").write_text("[core]\n", encoding="utf-8")
+    (repo / "ok.py").write_text("x\n", encoding="utf-8")
+    repo_tools = RepoTools(repo, LIMITS)
+    assert repo_tools.glob("**/*").text == "ok.py"
+    with pytest.raises(ToolError):
+        repo_tools.read(".GIT/config")
+
+
+def test_glob_does_not_read_parent_gitignore(tmp_path: Path) -> None:
+    parent = tmp_path / "parent"
+    repo = parent / "repo"
+    repo.mkdir(parents=True)
+    (parent / ".gitignore").write_text("sub/hidden.py\n", encoding="utf-8")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "hidden.py").write_text("x\n", encoding="utf-8")
+    (repo / "sub" / "kept.py").write_text("x\n", encoding="utf-8")
+    repo_tools = RepoTools(repo, LIMITS)
+    assert repo_tools.glob("**/*.py").text.splitlines() == ["sub/hidden.py", "sub/kept.py"]
+
+
+def test_glob_empty_repository_has_no_error(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    result = RepoTools(repo, LIMITS).glob("**/*")
+    assert result.text == "" and not result.truncated and result.omitted == 0
+
+
+def test_glob_does_not_require_ripgrep(tools: RepoTools, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("anna_grep.tools.shutil.which", lambda _name: None)
+    assert "pkg/mod.py" in tools.glob("**/*.py").text.splitlines()
+
+
+def test_glob_timeout_is_reported(tools: RepoTools, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = iter([0.0, 100.0])
+    monkeypatch.setattr("anna_grep.tools.time.monotonic", lambda: next(now, 100.0))
+    with pytest.raises(ToolError, match="glob przekroczył limit czasu"):
+        tools.glob("**/*")
+
+
+def test_glob_refuses_non_utf8_or_outside_ignore_file(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo, outside = layout
+    (repo / ".gitignore").write_bytes(b"foo\xff\n")
+    with pytest.raises(ToolError, match="UTF-8"):
+        tools.glob("**/*")
+    (outside / "ignore").write_text("pkg/mod.py\n", encoding="utf-8")
+    (repo / ".gitignore").unlink()
+    os.symlink(outside / "ignore", repo / ".gitignore")
+    with pytest.raises(ToolError, match="poza repozytorium"):
+        tools.glob("**/*")
+
+
+def test_glob_ignores_escaped_names_consistently(
+    tools: RepoTools, layout: tuple[Path, Path]
+) -> None:
+    repo = layout[0]
+    (repo / ".gitignore").write_text("\\#hash.txt\n\\!bang.txt\ntrail\\ \n", encoding="utf-8")
+    (repo / "#hash.txt").write_text("x\n", encoding="utf-8")
+    os.symlink(repo / "README.md", repo / "!bang.txt")
+    (repo / "trail ").write_text("x\n", encoding="utf-8")
+    listed = tools.glob("**/*").text.splitlines()
+    assert "#hash.txt" not in listed
+    assert "!bang.txt" not in listed
+    assert "trail " not in listed
+
+
 def test_root_must_exist(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="nie można rozwiązać korzenia"):
         RepoTools(tmp_path / "missing", LIMITS)
@@ -182,7 +367,7 @@ def test_read_empty_file(tools: RepoTools) -> None:
 def test_read_truncation_is_explicit(layout: tuple[Path, Path]) -> None:
     repo = layout[0]
     (repo / "long.py").write_text("".join(f"x{i}\n" for i in range(1, 11)))
-    small = RepoTools(repo, Limits(3, 2, 2, 5, 10.0))
+    small = RepoTools(repo, Limits(3, 2, 2, 5, 10.0, 10.0))
     result = small.read("long.py")
     assert result.text == "1: x1\n2: x2\n3: x3"
     assert result.truncated and result.omitted == 7
@@ -191,12 +376,12 @@ def test_read_truncation_is_explicit(layout: tuple[Path, Path]) -> None:
 def test_long_lines_are_clipped_with_marker(layout: tuple[Path, Path]) -> None:
     repo = layout[0]
     (repo / "wide.py").write_text("a" * 12 + "\n")
-    small = RepoTools(repo, Limits(3, 2, 2, 5, 10.0))
+    small = RepoTools(repo, Limits(3, 2, 2, 5, 10.0, 10.0))
     assert small.read("wide.py").text == "1: aaaaa… [+7 znaków]"
 
 
 def test_grep_finds_and_truncates(layout: tuple[Path, Path]) -> None:
-    small = RepoTools(layout[0], Limits(3, 1, 2, 200, 10.0))
+    small = RepoTools(layout[0], Limits(3, 1, 2, 200, 10.0, 10.0))
     result = small.grep("return")
     assert result.text == "pkg/mod.py:2:    return 1"
     assert result.truncated and result.omitted >= 1
@@ -208,7 +393,7 @@ def test_grep_invalid_regex_is_reported(tools: RepoTools) -> None:
 
 
 def test_glob_truncation(layout: tuple[Path, Path]) -> None:
-    small = RepoTools(layout[0], Limits(3, 2, 1, 200, 10.0))
+    small = RepoTools(layout[0], Limits(3, 2, 1, 200, 10.0, 10.0))
     result = small.glob("*.md")
     assert result.text == "README.md"
     assert not result.truncated
@@ -218,7 +403,7 @@ def test_glob_truncation(layout: tuple[Path, Path]) -> None:
 
 def test_limits_reject_non_positive() -> None:
     with pytest.raises(ValueError, match="max_read_lines musi być >= 1"):
-        Limits(0, 1, 1, 1, 1.0)
+        Limits(0, 1, 1, 1, 1.0, 1.0)
 
 
 def test_line_numbers_match_git_with_form_feed_and_crlf(layout: tuple[Path, Path]) -> None:
@@ -250,15 +435,19 @@ def test_top_level_lists_entries_safely(tools: RepoTools) -> None:
 
 def test_limits_reject_bool_float_and_nan() -> None:
     with pytest.raises(ValueError, match="max_read_lines"):
-        Limits(True, 10, 10, 10, 1.0)
+        Limits(True, 10, 10, 10, 1.0, 1.0)
+    with pytest.raises(ValueError, match="glob_timeout_s"):
+        Limits(10, 10, 10, 10, 1.0, 0.0)
+    with pytest.raises(ValueError, match="glob_timeout_s"):
+        Limits(10, 10, 10, 10, 1.0, True)
     with pytest.raises(ValueError, match="max_grep_matches"):
-        Limits(10, 1.5, 10, 10, 1.0)  # type: ignore[arg-type]
+        Limits(10, 1.5, 10, 10, 1.0, 1.0)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="grep_timeout_s"):
-        Limits(10, 10, 10, 10, float("nan"))
+        Limits(10, 10, 10, 10, float("nan"), 10.0)
     with pytest.raises(ValueError, match="grep_timeout_s"):
-        Limits(10, 10, 10, 10, True)
+        Limits(10, 10, 10, 10, True, True)
     with pytest.raises(ValueError, match="grep_timeout_s"):
-        Limits(10, 10, 10, 10, 10**400)  # type: ignore[arg-type]
+        Limits(10, 10, 10, 10, 10**400, 10**400)  # type: ignore[arg-type]
 
 
 def test_tools_wrap_oserror(
