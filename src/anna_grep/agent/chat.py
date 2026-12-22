@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import urllib.request
 from typing import Any
 
@@ -67,32 +66,10 @@ def parse_response(payload: Any) -> AssistantTurn:
     finish_reason = choice.get("finish_reason")
     if finish_reason is not None and not isinstance(finish_reason, str):
         raise PolicyError("niepoprawne pole finish_reason w odpowiedzi serwera")
-    timings = payload.get("timings")
-    if timings is not None:
-        if not isinstance(timings, dict):
-            raise PolicyError("niepoprawne pole timings w odpowiedzi serwera")
-        for key in ("prompt_n", "predicted_n", "cache_n"):
-            if key in timings:
-                value = timings[key]
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
-        for key in ("prompt_ms", "predicted_ms"):
-            if key in timings:
-                value = timings[key]
-                if isinstance(value, bool) or not isinstance(value, (int, float)):
-                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
-                if isinstance(value, float) and (not math.isfinite(value) or value < 0):
-                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
-                if isinstance(value, int) and value < 0:
-                    raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
-        for key in ("prompt_n", "prompt_ms", "predicted_ms"):
-            if key not in timings:
-                raise PolicyError(f"brak pola timings.{key} w odpowiedzi serwera")
     return AssistantTurn(
         content=content,
         tool_calls=calls,
         prompt_tokens=usage.get("prompt_tokens"),
         completion_tokens=usage.get("completion_tokens"),
         finish_reason=finish_reason,
-        timings=timings,
     )

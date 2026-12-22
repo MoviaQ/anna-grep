@@ -25,10 +25,8 @@ from anna_grep.answer import Location
 from anna_grep.harness.checkout import checkout
 from anna_grep.limits import AGENT_LIMITS
 from anna_grep.tools import RepoTools, ToolResult
-from anna_grep.train.collect import load_training_tasks
+from anna_grep.train.common import ROOT, load_training_tasks
 from anna_grep.train.select import load_samples
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 def count_seen(record: Mapping[str, Any], tools: RepoTools) -> tuple[int, int]:

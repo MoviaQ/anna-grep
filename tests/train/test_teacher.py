@@ -478,3 +478,35 @@ def test_llama_timings_in_reply_are_ignored(tmp_path: Path) -> None:
     payload = {**json.loads(_reply().getvalue()), "timings": {"inne": "pole"}}
     api = FakeApi(io.BytesIO(json.dumps(payload).encode()))
     assert _policy(tmp_path, api)([], [], "auto").tool_calls
+
+
+def test_ledger_hold_settles_worst_case_on_unhandled_exception(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "usage.jsonl", 1.0)
+    with pytest.raises(RuntimeError, match="boom"), ledger.hold(0.25):
+        raise RuntimeError("boom")
+    assert ledger.spent == pytest.approx(0.25)
+    entry = json.loads((tmp_path / "usage.jsonl").read_text("utf-8").splitlines()[-1])
+    assert entry["usd"] == pytest.approx(0.25)
+    assert "nierozliczona" in entry["note"]
+
+
+def test_price_change_on_resume_is_refused(tmp_path: Path) -> None:
+    from anna_grep.train.collect import TrainingDataError, write_or_check_meta
+
+    meta_path = tmp_path / "out.jsonl.meta.json"
+    base = {
+        "model": "m",
+        "gold": "g",
+        "problems_dataset": "swegym",
+        "temperature": 0.8,
+        "seed_base": 0,
+        "server": {},
+        "policy": {},
+        "budget": {},
+        "tool_limits": {},
+        "price_usd_per_mtok": {"input": 0.1, "output": 0.3},
+    }
+    write_or_check_meta(meta_path, base)
+    with pytest.raises(TrainingDataError, match="price_usd_per_mtok"):
+        changed = {**base, "price_usd_per_mtok": {"input": 0.2, "output": 0.3}}
+        write_or_check_meta(meta_path, changed)
