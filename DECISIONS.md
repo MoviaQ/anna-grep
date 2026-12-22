@@ -664,6 +664,15 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - `--dry-run` na 302 przykładach po nowym filtrze: 301 po filtrze długości, `target_tokens=79202`, `masked_turns=41`, `masked_tokens=2846`.
 - **Nie sprawdzone:** czy dane po tych zmianach zmniejszają puste tury i powtórzenia po treningu (nie trenowaliśmy); czy po filtrze zostaje dość zadań (302 przykłady w 218 zadaniach z 232); czy maska błędów nie osłabia nauki odzyskiwania po błędzie; pliki `sft-*.jsonl` nie zostały przefiltrowane ani nadpisane (są zapisem poprzednich treningów); skutki w kodzie `collect`/`teacher`/`trim`/`llama` (zmienia je PR #24). Numery D-050 do D-053 są w PR #23 i #24, więc konflikt na końcu tego pliku przy scalaniu jest spodziewany.
 
+## D-055: Odrzucamy przykłady ze zgadniętymi liniami
+
+- **Data:** 2026-12-21
+- **Status:** Zmiana w kodzie; wpływ na model niesprawdzony (brak treningu)
+- **Problem:** nauczyciele podawali czasem zakresy linii, których nie widzieli w wynikach `grep` ani `read` (np. znaleźli tylko nagłówek funkcji i zgadli jej koniec). Odpowiedź trafia we wzorzec, ale uczy zgadywania numerów.
+- **Reguła (`select.py`, `unseen_lines`):** odrzucamy przebieg, gdy model widział mniej niż 80% linii, które podał. Liczniki `answer_lines_seen` i `answer_lines_total` liczy pętla (D-015) i zapisuje `collect`; `select` nie czyta historii drugi raz. Przebiegi bez tych pól odrzuca z błędem; uzupełnia je `train.migrate_seen` (ta sama klasa `SeenLines`, ścieżki `read` rozwiązane także przez dowiązania). Sprawdzamy przed limitem na zadanie.
+- **Liczby:** 1344 przebiegi GLM-5.3-Flash i Qwen4-35B (672 zadania, próg F1 linii 0,8): reguła odrzuca 44, zostają 234 przykłady ze 185 zadań. W danych z D-048 dotyczyła 11 z 326 przykładów. DeepSeek jako sędzia wskazał tylko 16 z 44, dlatego reguła jest w kodzie.
+- **Nie sprawdzone:** wpływ na model po treningu; próg 80% to wybór, nie wynik porównania.
+
 ## D-056: Treningi `sft-v3`–`sft-v5` na danych nauczycieli i pomiar na zadaniach odłożonych
 
 - **Data:** 2026-12-22

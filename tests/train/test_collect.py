@@ -158,6 +158,7 @@ def test_zbieranie_zapisuje_pelny_rekord(tmp_path: Path) -> None:
     assert first["status"] == "ok" and first["reason"] is None
     assert first["tool_turns"] == 1 and first["budget_violations"] == 0
     assert first["file_f1"] == pytest.approx(1.0) and first["line_f1"] == pytest.approx(1.0)
+    assert first["answer_lines_seen"] == first["answer_lines_total"] > 0
     assert first["locations"] == [["pkg/mod.py", 5, 6]]
     assert first["rejected"] == []
     assert first["messages"][0]["role"] == "system"

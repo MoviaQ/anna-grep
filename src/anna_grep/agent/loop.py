@@ -154,8 +154,11 @@ _READ_ROW = re.compile(r"^(\d+): ", re.MULTILINE)
 _GREP_ROW = re.compile(r"^(.+?):(\d+):", re.MULTILINE)
 
 
-class _Seen:
-    """Co model zobaczył w wynikach narzędzi: pliki (także z glob) i konkretne linie."""
+class SeenLines:
+    """Co model zobaczył w wynikach narzędzi: pliki (także z glob) i konkretne linie.
+
+    Jedyna definicja tego pojęcia; korzysta z niej też `train.migrate_seen`.
+    """
 
     def __init__(self) -> None:
         self.lines: dict[str, set[int]] = {}
@@ -177,11 +180,16 @@ class _Seen:
             files.update(p for p in result.text.split("\n") if p and not p.startswith("["))
         return files
 
-    def count(self, locations: list[Location]) -> int:
-        return sum(
-            len(set(range(loc.start_line, loc.end_line + 1)) & self.lines.get(loc.path, set()))
-            for loc in locations
-        )
+    def count(self, locations: list[Location]) -> tuple[int, int]:
+        """(widziane, wszystkie) linie odpowiedzi; powtórzone zakresy liczą się raz."""
+        answer = answer_lines(locations)
+        return sum(line in self.lines.get(path, ()) for path, line in answer), len(answer)
+
+
+def answer_lines(locations: list[Location]) -> set[tuple[str, int]]:
+    return {
+        (loc.path, line) for loc in locations for line in range(loc.start_line, loc.end_line + 1)
+    }
 
 
 _ARGS: dict[str, dict[str, type | tuple[type, ...]]] = {
@@ -262,7 +270,7 @@ def run_episode(
         {"role": "user", "content": user_prompt(problem_statement, budget, tools.top_level())},
     ]
     turns: list[TurnLog] = []
-    seen = _Seen()
+    seen = SeenLines()
     tool_turns_used = 0
     done_calls: dict[tuple[str, str], int] = {}  # udane wywołanie -> tura, w której było
 
@@ -276,14 +284,15 @@ def run_episode(
                 "odpowiedź bez poprawnych pozycji",
                 NO_VALID_LOCATIONS,
             )
+        lines_seen, lines_total = seen.count(locations)
         return Episode(
             status=status,
             reason=reason,
             locations=locations,
             rejected=[{"index": r.index, "reason": r.reason} for r in checked.rejected],
             turns=turns,
-            answer_lines_seen=seen.count(locations),
-            answer_lines_total=sum(loc.n_lines for loc in locations),
+            answer_lines_seen=lines_seen,
+            answer_lines_total=lines_total,
             messages=messages,
             reason_code=reason_code,
         )

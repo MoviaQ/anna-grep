@@ -17,6 +17,8 @@ from anna_grep.train.select import (
 )
 
 FINISH_ARGS = '{"locations": [{"path": "a.py", "start_line": 1, "end_line": 2}]}'
+# Wynik `grep` pokazuje wszystkie linie, które podają przykłady w tym pliku.
+GREP_RESULT = "\n".join([*(f"a.py:{n}:bar" for n in range(1, 10)), "b.py:1:bar"])
 MESSAGES: list[dict[str, Any]] = [
     {"role": "system", "content": "Jesteś agentem."},
     {"role": "user", "content": "Budget: at most 4 turns"},
@@ -31,7 +33,7 @@ MESSAGES: list[dict[str, Any]] = [
             }
         ],
     },
-    {"role": "tool", "tool_call_id": "grep-0", "content": "a.py:1:def bar():"},
+    {"role": "tool", "tool_call_id": "grep-0", "content": GREP_RESULT},
     {
         "role": "assistant",
         "content": "",
@@ -63,6 +65,10 @@ def _record(**overrides: Any) -> dict[str, Any]:
         "messages": json.loads(json.dumps(MESSAGES)),
     }
     record.update(overrides)
+    # Domyślnie model widział wszystkie linie, które podaje.
+    total = len({(path, n) for path, a, b in record["locations"] for n in range(a, b + 1)})
+    record.setdefault("answer_lines_seen", total)
+    record.setdefault("answer_lines_total", total)
     return record
 
 
@@ -219,7 +225,7 @@ def test_duplikat_tej_samej_odpowiedzi_jest_odrzucany() -> None:
     assert len(selection.kept) == 1
     assert selection.counts == {"duplicate": 1}
     # zostaje próba z mniejszą liczbą tur (tu: pierwsza)
-    assert selection.kept[0]["messages"][3]["content"] == "pierwsza"
+    assert selection.kept[0]["messages"][0]["content"] == "pierwsza"
 
 
 def test_duplikat_zostawia_najlepsza_probe() -> None:
@@ -228,12 +234,12 @@ def test_duplikat_zostawia_najlepsza_probe() -> None:
     selection = select([worse, better])
     assert len(selection.kept) == 1
     assert selection.counts == {"duplicate": 1}
-    assert selection.kept[0]["messages"][3]["content"] == "szybka"
+    assert selection.kept[0]["messages"][0]["content"] == "szybka"
 
 
 def _messages_with(marker: str) -> list[dict[str, Any]]:
     messages = json.loads(json.dumps(MESSAGES))
-    messages[3]["content"] = marker
+    messages[0]["content"] = marker
     return messages
 
 
@@ -252,7 +258,7 @@ def test_limit_na_zadanie_zostawia_najwyzsze_line_f1() -> None:
     selection = select(records, max_per_task=2)
     assert len(selection.kept) == 2
     assert selection.counts == {"limit": 1}
-    kept = {r["messages"][3]["content"] for r in selection.kept}
+    kept = {r["messages"][0]["content"] for r in selection.kept}
     assert kept == {"0,95", "0,90"}  # wypada 0,85
 
 
@@ -273,7 +279,7 @@ def test_remis_line_f1_rozstrzyga_mniej_tur() -> None:
     )
     selection = select([slow, fast], max_per_task=1)
     assert len(selection.kept) == 1
-    assert selection.kept[0]["messages"][3]["content"] == "szybka"
+    assert selection.kept[0]["messages"][0]["content"] == "szybka"
 
 
 def test_rozne_zadania_nie_konkuruja() -> None:
@@ -372,7 +378,7 @@ def _run(*turns: dict[str, Any]) -> list[dict[str, Any]]:
 def test_tura_bez_wywolania_narzedzia_odrzuca_caly_przebieg() -> None:
     messages = _run(
         _call("grep", '{"pattern": "bar"}', "g0"),
-        _tool("a.py:1:def bar():", "g0"),
+        _tool(GREP_RESULT, "g0"),
         {"role": "assistant", "content": "Myślę, że to jest w a.py i"},
         {"role": "user", "content": "Nie wywołano żadnego narzędzia; tura się liczy."},
         _finish(),
@@ -383,9 +389,9 @@ def test_tura_bez_wywolania_narzedzia_odrzuca_caly_przebieg() -> None:
 def test_powtorzone_wywolanie_po_sukcesie_odrzuca_przebieg() -> None:
     messages = _run(
         _call("grep", '{"pattern": "bar"}', "g0"),
-        _tool("a.py:1:def bar():", "g0"),
+        _tool(GREP_RESULT, "g0"),
         _call("grep", '{"pattern": "bar"}', "g1"),
-        _tool("a.py:1:def bar():", "g1"),
+        _tool(GREP_RESULT, "g1"),
         _finish(),
     )
     assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
@@ -405,9 +411,9 @@ def test_powtorzone_wywolanie_po_bledzie_odrzuca_przebieg() -> None:
 def test_kolejnosc_kluczy_argumentow_nie_ma_znaczenia() -> None:
     messages = _run(
         _call("grep", '{"pattern": "bar", "path": "src"}', "g0"),
-        _tool("a.py:1:def bar():", "g0"),
+        _tool(GREP_RESULT, "g0"),
         _call("grep", '{"path": "src", "pattern": "bar"}', "g1"),
-        _tool("a.py:1:def bar():", "g1"),
+        _tool(GREP_RESULT, "g1"),
         _finish(),
     )
     assert _reasons([_record(messages=messages)]) == {"repeated_call": 1}
@@ -417,7 +423,7 @@ def test_komunikat_petli_same_call_odrzuca_przebieg() -> None:
     # Pętla sama wykryła powtórkę; nawet gdy argumenty w historii wyglądają inaczej.
     messages = _run(
         _call("grep", '{"pattern": "bar"}', "g0"),
-        _tool("a.py:1:def bar():", "g0"),
+        _tool(GREP_RESULT, "g0"),
         _call("grep", '{"pattern": "bar", "path": "."}', "g1"),
         _tool("Same call as in turn 1; the result is unchanged (see above).", "g1"),
         _finish(),
@@ -441,7 +447,7 @@ def test_to_samo_wywolanie_dwa_razy_w_jednej_turze_to_powtorzenie() -> None:
 def test_to_samo_narzedzie_z_innymi_argumentami_przechodzi() -> None:
     messages = _run(
         _call("grep", '{"pattern": "bar"}', "g0"),
-        _tool("a.py:1:def bar():", "g0"),
+        _tool(GREP_RESULT, "g0"),
         _call("grep", '{"pattern": "foo"}', "g1"),
         _tool("a.py:5:def foo():", "g1"),
         _finish(),
@@ -470,10 +476,52 @@ def test_zly_przebieg_nie_zajmuje_miejsca_w_limicie() -> None:
         _record(sample=1, line_f1=0.9, locations=[["a.py", 2, 2]], messages=_messages_with("ok")),
     ]
     selection = select(records, max_per_task=1)
-    assert [r["messages"][3]["content"] for r in selection.kept] == ["ok"]
+    assert [r["messages"][0]["content"] for r in selection.kept] == ["ok"]
     assert selection.counts == {"repeated_call": 1}
 
 
 def test_raport_zawiera_nowe_powody() -> None:
     report = select([_record()]).report()
-    assert "empty_turn 0" in report and "repeated_call 0" in report
+    for reason in ("empty_turn", "repeated_call", "unseen_lines"):
+        assert f"{reason} 0" in report
+
+
+@pytest.mark.parametrize(("seen", "total", "kept"), [(8, 10, 1), (7, 10, 0), (6, 7, 1), (5, 7, 0)])
+def test_prog_widzianych_linii(seen: int, total: int, kept: int) -> None:
+    record = _record(
+        locations=[["a.py", 1, total]], answer_lines_seen=seen, answer_lines_total=total
+    )
+    selection = select([record])
+    assert len(selection.kept) == kept
+    assert selection.counts.get("unseen_lines", 0) == 1 - kept
+
+
+@pytest.mark.parametrize("missing", ["answer_lines_seen", "answer_lines_total"])
+def test_stary_rekord_bez_licznikow_linii_wskazuje_migracje(missing: str) -> None:
+    record = _record()
+    del record[missing]
+    with pytest.raises(SelectError, match="migrate_seen"):
+        select([record])
+
+
+@pytest.mark.parametrize(
+    ("seen", "total"),
+    [(0, 0), (None, 2), ("2", 2), (1.5, 2), (True, 2), (-1, 2), (3, 2), (2, 10)],
+)
+def test_zle_albo_nieaktualne_liczniki_to_blad(seen: Any, total: Any) -> None:
+    # (2, 10): liczniki sprzed przycięcia odpowiedzi nie pasują do `locations`.
+    with pytest.raises(SelectError, match="migrate_seen"):
+        select([_record(answer_lines_seen=seen, answer_lines_total=total)])
+
+
+def test_zgadujacy_przebieg_nie_zajmuje_miejsca_dobremu() -> None:
+    guessed = _record(
+        sample=0,
+        locations=[["a.py", 100, 110]],
+        answer_lines_seen=0,
+        answer_lines_total=11,
+    )
+    good = _record(sample=1, line_f1=0.9)
+    selection = select([guessed, good], max_per_task=1)
+    assert len(selection.kept) == 1
+    assert [(r.sample, r.reason) for r in selection.rejections] == [(0, "unseen_lines")]
