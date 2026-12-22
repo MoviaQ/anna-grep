@@ -186,7 +186,11 @@ class RepoTools:
         return self._read_lines_with_path(rel_path)[1]
 
     def read(self, rel_path: str, start_line: int = 1, end_line: int | None = None) -> ToolResult:
-        """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1."""
+        """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1.
+
+        `end_line` za końcem pliku jest przycinany do ostatniej linii z jawną informacją
+        o liczbie linii w pliku; `start_line` poza plikiem nadal jest błędem.
+        """
         _require_int("start_line", start_line)
         if end_line is not None:
             _require_int("end_line", end_line)
@@ -203,10 +207,13 @@ class RepoTools:
         last = n if end_line is None else end_line
         if last < start_line:
             raise ToolError("end_line musi być >= start_line")
-        if last > n:
-            raise ToolError(f"end_line {last} poza plikiem ({n} linii): {rel_path}")
+        beyond_eof = last > n
+        if beyond_eof:
+            last = n
         stop = min(last, start_line + self.limits.max_read_lines - 1)
         body = [self.format_line(i, lines[i - 1]) for i in range(start_line, stop + 1)]
+        if beyond_eof:
+            body.append(f"[plik ma {n} linii]")
         omitted = last - stop
         return ToolResult(
             text="\n".join(body),
