@@ -124,9 +124,9 @@ class ModelPin:
 
 
 # D-038: znacznik wywołania narzędzia z szablonu czatu. Qwen3, Qwen3.5 i LFM3 zaczynają
-# wywołanie znacznikiem `<tool_call>`. MiniCPM5 ma format `<function name="...">`, a llama.cpp 6e782a1 nie
-# wymusza w nim nazwanego `tool_choice` (gramatyka dopuszcza wszystkie narzędzia, w próbie
-# model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
+# wywołanie znacznikiem `<tool_call>`. MiniCPM5 ma format `<function name="...">`, a llama.cpp
+# 6e782a1 nie wymusza w nim nazwanego `tool_choice` (gramatyka dopuszcza wszystkie narzędzia,
+# w próbie model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
 _QWEN_PREFILL = "<tool_call>\n"
 _MINICPM5_PREFILL = '<function name="finish">'
 
