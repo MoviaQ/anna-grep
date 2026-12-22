@@ -126,6 +126,7 @@ class Rollouts:
         journal: Path,
         *,
         weights: RewardWeights,
+        grep_rank: bool,
         grep_scope: bool,
         generate: Callable[[Any], GenerateBatch] | None = None,
     ) -> None:
@@ -133,6 +134,7 @@ class Rollouts:
         self.tokenizer = tokenizer
         self.journal = journal
         self.weights = weights
+        self.grep_rank = grep_rank
         self.grep_scope = grep_scope
         self.generate = generate or trainer_generate
         self.render = chat_renderer(tokenizer, TOOL_SPECS)
@@ -154,7 +156,9 @@ class Rollouts:
             max_tokens=D033_POLICY["max_tokens"],
             max_context=D033_CONTEXT,
         )
-        tools = RepoTools(ready.tree, AGENT_LIMITS, grep_scope=self.grep_scope)
+        tools = RepoTools(
+            ready.tree, AGENT_LIMITS, grep_rank=self.grep_rank, grep_scope=self.grep_scope
+        )
         episode = run_episode(policy, tools, ready.statement, D020)
         reward, file_f1, line_f1 = score_answer(episode.locations, ready.task.gold, self.weights)
         trajectory = policy.trajectory
@@ -316,6 +320,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
     parser.add_argument("--file-weight", type=float, default=RewardWeights.file)
+    parser.add_argument("--grep-rank", action="store_true", help="wariant narzędzi AG-013")
     parser.add_argument("--grep-scope", action="store_true", help="wariant narzędzi AG-011")
     parser.add_argument("--vllm-memory", type=float, default=0.3, help="część GPU dla vLLM")
     parser.add_argument("--save-steps", type=int, default=10)
@@ -390,6 +395,7 @@ def _train(
         tokenizer,
         args.out / "rollouts.jsonl",
         weights=weights,
+        grep_rank=args.grep_rank,
         grep_scope=args.grep_scope,
     )
     trainer = build_trainer(model, tokenizer, rollouts, args, use_vllm=True)

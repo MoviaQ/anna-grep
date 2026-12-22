@@ -12,6 +12,7 @@ import pytest
 
 from anna_grep.harness.checkout import CheckoutError
 from anna_grep.harness.scoring import gold_task_from_record
+from anna_grep.tools import RepoTools
 from anna_grep.train import grpo
 from anna_grep.train.common import TrainingDataError, TrainingTask
 from anna_grep.train.grpo import (
@@ -91,6 +92,7 @@ def _rollouts(tmp_path: Path, replies: list[str], logprobs: bool = True) -> Roll
         CharTokenizer(),
         tmp_path / "rollouts.jsonl",
         weights=RewardWeights(),
+        grep_rank=False,
         grep_scope=False,
         generate=lambda _trainer: generate,
     )
@@ -113,6 +115,23 @@ def test_rollout_func_zwraca_pola_trl_i_zapisuje_dziennik(tmp_path: Path) -> Non
     rows = [json.loads(x) for x in (tmp_path / "rollouts.jsonl").read_text().splitlines()]
     assert [r["reward"] for r in rows] == [1.0, 0.0]
     assert {r["step"] for r in rows} == {3}
+
+
+@pytest.mark.parametrize("flag", ["grep_rank", "grep_scope"])
+def test_wariant_narzedzi_dociera_do_przebiegu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    seen = []
+
+    def spy(*args: Any, **kwargs: Any) -> RepoTools:
+        seen.append(kwargs)
+        return RepoTools(*args, **kwargs)
+
+    monkeypatch.setattr(grpo, "RepoTools", spy)
+    rollouts = _rollouts(tmp_path, [FINISH])
+    setattr(rollouts, flag, True)
+    rollouts(["t0"], TRAINER)
+    assert seen == [{"grep_rank": False, "grep_scope": False, flag: True}]
 
 
 def test_silnik_bez_logprobow(tmp_path: Path) -> None:

@@ -22,8 +22,6 @@ Stan z 2026-12-22. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | niewpisany | gałąź `feat/ag-011-grep-scope`, zmiany jeszcze bez commita |
-| AG-012 | Podpowiedź przy nieistniejącej ścieżce | Claude Code | PR #40 (roboczy), tylko punkt (1); punkt (2) czeka na zgodę Macieja |
-| AG-013 | Mądrzejsza kolejność trafień `grep` | Claude Code | PR #41 (roboczy) |
 
 ## Gotowe do wzięcia
 
@@ -52,7 +50,6 @@ Zasady wspólne:
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | 🟡 Średnie | Po AG-010. W [tools.py](src/anna_grep/tools.py) dla plików `.py` dopisać do trafienia nazwę i zakres linii funkcji lub klasy, np. `funkcja union, linie 920–944`. Zakresy liczy już `find_spans` w [regions.py](src/anna_grep/harness/regions.py), ale nie zmieniać tego pliku: wchodzi do odcisku D-030. Plik z błędem składni albo w innym języku: samo trafienie, jak dziś. Cel: F1 linii. |
-| AG-012 | Podpowiedź przy nieistniejącej ścieżce | 🟡 Średnie | Po AG-010. (1) `resolve` w [tools.py](src/anna_grep/tools.py): do błędu „nie ma takiej ścieżki” dodać do 3 najbliższych istniejących plików. (2) `finish` w [loop.py](src/anna_grep/agent/loop.py): gdy żadna pozycja nie jest poprawna, zwrócić powód z podpowiedzią i dać jedną próbę poprawki. Pętla nie podmienia ścieżki sama. Punkt (2) zmienia budżet D-020, więc wymaga wpisu w DECISIONS.md i **zgody Macieja**. Podpowiedzi tylko z repozytorium, bez `.git` i plików ignorowanych. |
 | AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
 | AG-014 | `read` poza końcem pliku zwraca to, co jest | 🟢 Łatwe | Po AG-010. Dziś `end_line 420` w pliku o 417 liniach to błąd i stracone wywołanie. Zwrócić linie do końca z jawną informacją „plik ma 417 linii”. `start_line` poza plikiem dalej jest błędem. |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
@@ -70,6 +67,7 @@ Zasady wspólne:
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
 | AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | PR #42, commit `fa7abc8`; `end_line` za końcem pliku przycinany do ostatniej linii z `[plik ma N linii]` (bez wpływu na `SeenLines`), `start_line` poza plikiem nadal błędem; `uv run --offline pytest -q`: 710 passed, 3 skipped, 2 deselected; `ruff check`, `ruff format --check`, `pyright --warnings` OK; recenzent `peer-pr-review`: PASS (runda 1/2). |
+| AG-013 | Mądrzejsza kolejność trafień `grep` | Claude Code | PR #41; pomiar w [ag-013](eval/results/ag-013/README.md): F1 plików 0,590→0,617, linii 0,360→0,378; wariant zostaje. |
 
 ## Gotowe
 
@@ -77,6 +75,7 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
+| AG-012 | Podpowiedź przy nieistniejącej ścieżce | Claude Code | PR #40; przełącznik `--path-hints`, domyślnie wyłączony. Na 170 zadaniach ([wyniki](eval/results/ag-012/README.md)) F1 plików bez zmian, F1 linii -0,001 [-0,004; +0,000]: **nie wchodzi do AG-015**. Punktu (2) (druga próba `finish`) nie robimy. |
 | AG-010 | Diagnoza: gdzie model traci punkty | Antigravity | PR #36, squash `bec5689`; Gałąź `feat/ag-010-diagnose`; `src/anna_grep/harness/diagnose.py`, `tests/harness/test_diagnose.py`, raport [ag-010-diagnosis.md](eval/results/ag-010-diagnosis.md). Tabela dla `dev-tune` (50), `heldout` (120) i `fresh` (206, z PR #33). Kolejność: AG-011 → AG-014 → AG-013 → AG-012. |
 | AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | Maciej / agenci | PR #38, squash `c34592a`; przegląd `peer-pr-review` 2/3 rund, `PASS`; po poprawkach z rundy 1 testy zmienionych modułów: 206 passed; `ruff`, `ruff format`, `pyright` OK. |
 | AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | Antigravity | PR #37, commit `a81f7d0`; testy CLI i błędów w `test_trl_check.py`, `test_run_baseline_cli.py`, `test_tasks.py`, `test_sft.py`. Pokrycie: `trl_check.py` 36%→98%, `run_baseline.py` 71%→96%, `tasks.py` 53%→99%, `sft.py` 72%→90% (łącznie 58,41%→95,51%). Pełne `pytest -m 'not data' --cov=anna_grep`: 699 passed, 1 deselected, pokrycie 88,96%; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
@@ -95,7 +94,6 @@ Zasady wspólne:
 
 ## Blokady
 
-- AG-012 punkt (2): dodatkowa próba `finish` zmienia budżet D-020 i wymaga zgody Macieja.
 - AG-ML-2: pilot czeka na AG-015, decyzję Macieja o warunku „najpierw dodatni SFT” i zgodę na płatne GPU (D-060).
 - AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
 
