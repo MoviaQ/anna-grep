@@ -5,16 +5,22 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from anna_grep.train import sft
 from anna_grep.train.sft import (
     IM_END,
     SFTDataError,
+    _target_split,
+    _train,
     build_example,
     build_masked_example,
+    chat_renderer,
     load_data,
     load_records,
     main,
@@ -243,3 +249,120 @@ def test_liczba_sum_musi_zgadzac_sie_z_liczba_plikow(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.jsonl", [])
     with pytest.raises(SFTDataError, match="sum"):
         load_data([path, path], ["0" * 64])
+
+
+# --- pozostałe ścieżki błędów, chat_renderer i CLI -----------------------------------------
+
+
+def test_target_split_bez_im_end_to_blad() -> None:
+    with pytest.raises(SFTDataError, match=IM_END):
+        _target_split("odpowiedź bez znacznika końca")
+
+
+def test_build_masked_example_odrzuca_zmiane_input_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = iter([([1, 2], [1, 2]), ([1, 3], [-100, -100])])
+    monkeypatch.setattr(
+        sft,
+        "build_example",
+        lambda _parts, _encode: (lambda pair: {"input_ids": pair[0], "labels": pair[1]})(
+            next(calls)
+        ),
+    )
+    with pytest.raises(SFTDataError, match="tokeny"):
+        build_masked_example(_messages(), _render, lambda text: [ord(c) for c in text])
+
+
+def test_chat_renderer_przekazuje_ustawienia_llama_server() -> None:
+    captured: list[dict[str, Any]] = []
+
+    class FakeTokenizer:
+        def apply_chat_template(self, messages: Any, **kwargs: Any) -> str:
+            captured.append({"messages": messages, **kwargs})
+            return "rendered"
+
+    render = chat_renderer(FakeTokenizer(), [{"type": "function"}])
+    assert render(_messages(), True) == "rendered"
+    assert captured[0]["enable_thinking"] is False
+    assert captured[0]["tokenize"] is False
+    assert captured[0]["add_generation_prompt"] is True
+
+
+def _install_sft_tokenizer(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeTokenizer:
+        def apply_chat_template(
+            self, messages: Any, add_generation_prompt: bool = False, **_: Any
+        ) -> str:
+            return _render(messages, add_generation_prompt)
+
+        def __call__(self, text: str, add_special_tokens: bool = False) -> dict[str, list[int]]:
+            return {"input_ids": [ord(c) for c in text]}
+
+    class FakeAutoTokenizer:
+        @classmethod
+        def from_pretrained(cls, repo: str, revision: str = "") -> FakeTokenizer:
+            return FakeTokenizer()
+
+    transformers_mod = types.ModuleType("transformers")
+    transformers_mod.AutoTokenizer = FakeAutoTokenizer  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "transformers", transformers_mod)
+
+
+def test_main_dry_run_zapisuje_meta_i_odrzuca_puste(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_sft_tokenizer(monkeypatch)
+    monkeypatch.setattr(sft, "git_commit", lambda: "abc123")
+    row = {"instance_id": "a-1", "messages": _messages(), "tools": []}
+    data_path = _write(tmp_path / "data.jsonl", [row])
+    out = tmp_path / "out"
+
+    assert main(["--data", str(data_path), "--out", str(out), "--dry-run"]) == 0
+    meta = json.loads((out / "sft.meta.json").read_text(encoding="utf-8"))
+    assert meta["dry_run"] is True
+    assert meta["stats"]["kept"] == 1
+    assert meta["anna_grep_commit"] == "abc123"
+
+    with pytest.raises(SFTDataError, match="brak przykładów"):
+        main(["--data", str(data_path), "--out", str(out), "--max-tokens", "1", "--dry-run"])
+
+
+def test_main_bez_dry_run_wola_train_i_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_sft_tokenizer(monkeypatch)
+    monkeypatch.setattr(sft, "git_commit", lambda: "abc123")
+    monkeypatch.setattr(sft, "_versions", lambda: {"torch": "0.0"})
+    called: list[int] = []
+    monkeypatch.setattr(sft, "_train", lambda _args, _tok, examples: called.append(len(examples)))
+
+    row = {"instance_id": "a-1", "messages": _messages(), "tools": []}
+    data_path = _write(tmp_path / "data.jsonl", [row])
+    out = tmp_path / "out"
+
+    assert main(["--data", str(data_path), "--out", str(out)]) == 0
+    assert called == [1]
+    meta = json.loads((out / "sft.meta.json").read_text(encoding="utf-8"))
+    assert meta["versions"] == {"torch": "0.0"}
+
+
+def test_train_bez_cuda_odmawia(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)  # type: ignore[attr-defined]
+    fake_datasets = types.ModuleType("datasets")
+    fake_datasets.Dataset = object  # type: ignore[attr-defined]
+    fake_peft = types.ModuleType("peft")
+    fake_peft.LoraConfig = object  # type: ignore[attr-defined]
+    fake_peft.get_peft_model = object  # type: ignore[attr-defined]
+    fake_transformers = types.ModuleType("transformers")
+    for name in ("AutoModelForCausalLM", "DataCollatorForSeq2Seq", "Trainer", "TrainingArguments"):
+        setattr(fake_transformers, name, object)
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+    monkeypatch.setitem(sys.modules, "peft", fake_peft)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+
+    import argparse
+
+    with pytest.raises(SystemExit, match="CUDA"):
+        _train(argparse.Namespace(out=tmp_path), object(), [])
