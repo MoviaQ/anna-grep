@@ -6,9 +6,10 @@ Liczy dla każdego zadania kategorie strat względem `gold.jsonl`:
 3. plik wzorca trafił do odpowiedzi, ale linie są złe (F1 linii tego pliku < 1);
 4. wystąpił błąd „nie ma takiej ścieżki” (w narzędziach albo w odrzuconym `finish`).
 
-Dodatkowo liczy błędy `end_line ... poza plikiem` (AG-014) oraz — gdy podano `--work-dir`
-lub `--repos-dir` — sprawdza, ile uciętych wywołań `grep` (limit 50 trafień) zgubiło
-plik wzorca poza pierwszymi 50 liniami (AG-013).
+Dodatkowo liczy błędy `end_line ... poza plikiem` (AG-014; w narzędziach i w odrzuconym
+`finish`) oraz — gdy podano `--work-dir` lub `--repos-dir` — sprawdza, ile uciętych
+wywołań `grep` (limit 50 trafień) miało plik wzorca dopiero po pierwszych 50 liniach
+i czy w tych zadaniach plik pozostał niewidziany lub niezwrócony (AG-013).
 
 Użycie:
 
@@ -22,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
@@ -33,11 +33,20 @@ from typing import Any
 from anna_grep.answer import Location
 from anna_grep.harness.score import load_predictions
 from anna_grep.harness.scoring import GoldFile, GoldTask, ScoringError, load_gold
+from anna_grep.tools import Limits, RepoTools, ToolError
 
 NO_SUCH_PATH = "nie ma takiej ścieżki"
 END_LINE_EOF = "end_line "
 OUT_OF_FILE = "poza plikiem"
 GREP_LIMIT = 50
+_UNLIMITED_GREP = Limits(
+    max_read_lines=100_000,
+    max_grep_matches=100_000,
+    max_glob_results=100_000,
+    max_line_chars=10_000,
+    grep_timeout_s=30.0,
+    glob_timeout_s=30.0,
+)
 
 
 @dataclass(frozen=True)
@@ -49,15 +58,21 @@ class TaskDiagnosis:
     has_bad_lines: bool
     has_no_such_path_tool: bool
     has_no_such_path_finish: bool
-    has_end_line_eof: bool
+    has_end_line_eof_tool: bool
+    has_end_line_eof_finish: bool
     truncated_greps: int
     no_such_path_tool_calls: int
     no_such_path_finish_items: int
-    end_line_eof_calls: int
+    end_line_eof_tool_calls: int
+    end_line_eof_finish_items: int
 
     @property
     def has_no_such_path(self) -> bool:
         return self.has_no_such_path_tool or self.has_no_such_path_finish
+
+    @property
+    def has_end_line_eof(self) -> bool:
+        return self.has_end_line_eof_tool or self.has_end_line_eof_finish
 
 
 @dataclass
@@ -67,6 +82,8 @@ class GrepDropReport:
     unchecked_calls: int = 0
     calls_dropping_gold: int = 0
     tasks_with_dropped_gold: set[str] = field(default_factory=set)
+    tasks_dropped_never_seen: set[str] = field(default_factory=set)
+    tasks_dropped_not_returned: set[str] = field(default_factory=set)
     tasks_with_truncated_grep: set[str] = field(default_factory=set)
     dropped_files: list[tuple[str, str, str]] = field(default_factory=list)
 
@@ -83,9 +100,12 @@ class DiagnosisSummary:
     no_such_path_tool_tasks: int
     no_such_path_finish_tasks: int
     end_line_eof_tasks: int
+    end_line_eof_tool_tasks: int
+    end_line_eof_finish_tasks: int
     no_such_path_tool_calls: int
     no_such_path_finish_items: int
-    end_line_eof_calls: int
+    end_line_eof_tool_calls: int
+    end_line_eof_finish_items: int
     total_greps: int
     truncated_greps: int
     grep_drops: GrepDropReport | None = None
@@ -118,7 +138,7 @@ def diagnose_task(task: GoldTask, record: Mapping[str, Any]) -> TaskDiagnosis:
     turns: list[dict[str, Any]] = trace["turns"]
     seen_files: set[str] = set()
     no_such_path_tool_calls = 0
-    end_line_eof_calls = 0
+    end_line_eof_tool_calls = 0
     truncated_greps = 0
 
     for turn in turns:
@@ -128,12 +148,15 @@ def diagnose_task(task: GoldTask, record: Mapping[str, Any]) -> TaskDiagnosis:
             if NO_SUCH_PATH in detail:
                 no_such_path_tool_calls += 1
             if END_LINE_EOF in detail and OUT_OF_FILE in detail:
-                end_line_eof_calls += 1
+                end_line_eof_tool_calls += 1
             if call.get("name") == "grep" and call.get("truncated"):
                 truncated_greps += 1
 
-    no_such_path_finish_items = sum(
-        NO_SUCH_PATH in (item.get("reason") or "") for item in record.get("rejected", ())
+    rejected = record.get("rejected", ())
+    no_such_path_finish_items = sum(NO_SUCH_PATH in (item.get("reason") or "") for item in rejected)
+    end_line_eof_finish_items = sum(
+        END_LINE_EOF in (reason := item.get("reason") or "") and OUT_OF_FILE in reason
+        for item in rejected
     )
 
     returned = [Location(p, s, e) for p, s, e in record.get("locations", ())]
@@ -154,11 +177,13 @@ def diagnose_task(task: GoldTask, record: Mapping[str, Any]) -> TaskDiagnosis:
         has_bad_lines=bad_lines,
         has_no_such_path_tool=no_such_path_tool_calls > 0,
         has_no_such_path_finish=no_such_path_finish_items > 0,
-        has_end_line_eof=end_line_eof_calls > 0,
+        has_end_line_eof_tool=end_line_eof_tool_calls > 0,
+        has_end_line_eof_finish=end_line_eof_finish_items > 0,
         truncated_greps=truncated_greps,
         no_such_path_tool_calls=no_such_path_tool_calls,
         no_such_path_finish_items=no_such_path_finish_items,
-        end_line_eof_calls=end_line_eof_calls,
+        end_line_eof_tool_calls=end_line_eof_tool_calls,
+        end_line_eof_finish_items=end_line_eof_finish_items,
     )
 
 
@@ -193,9 +218,12 @@ def summarize_records(
         no_such_path_tool_tasks=sum(d.has_no_such_path_tool for d in diagnoses),
         no_such_path_finish_tasks=sum(d.has_no_such_path_finish for d in diagnoses),
         end_line_eof_tasks=sum(d.has_end_line_eof for d in diagnoses),
+        end_line_eof_tool_tasks=sum(d.has_end_line_eof_tool for d in diagnoses),
+        end_line_eof_finish_tasks=sum(d.has_end_line_eof_finish for d in diagnoses),
         no_such_path_tool_calls=sum(d.no_such_path_tool_calls for d in diagnoses),
         no_such_path_finish_items=sum(d.no_such_path_finish_items for d in diagnoses),
-        end_line_eof_calls=sum(d.end_line_eof_calls for d in diagnoses),
+        end_line_eof_tool_calls=sum(d.end_line_eof_tool_calls for d in diagnoses),
+        end_line_eof_finish_items=sum(d.end_line_eof_finish_items for d in diagnoses),
         total_greps=total_greps,
         truncated_greps=sum(d.truncated_greps for d in diagnoses),
         grep_drops=grep_drops,
@@ -213,56 +241,33 @@ def load_gold_commits(path: Path) -> dict[str, str]:
     return commits
 
 
-def _parse_grep_hit_path(line: str, target_rel: str, target_is_file: bool) -> str | None:
-    if target_is_file:
-        return target_rel
+def _parse_grep_hit_path(line: str) -> str | None:
     idx = line.find(":")
     if idx <= 0:
         return None
     return line[:idx].removeprefix("./")
 
 
-def _run_rg_all(repo_dir: Path, args_dict: Mapping[str, Any]) -> tuple[list[str], str, bool] | None:
-    """Uruchamia `rg` bez ucięcia, z tą samą kolejnością co `RepoTools.grep`."""
-    rg = shutil.which("rg")
-    if rg is None:
-        return None
+def _run_rg_all(repo_dir: Path, args_dict: Mapping[str, Any]) -> list[str] | None:
+    """Uruchamia `RepoTools.grep` z dużym limitem, żeby nie rozjeżdżać się z flagami `tools.py`."""
     pattern = args_dict.get("pattern")
-    if not isinstance(pattern, str) or not pattern or "\x00" in pattern:
+    if not isinstance(pattern, str) or not pattern:
         return None
     rel_path = args_dict.get("path", ".")
     if not isinstance(rel_path, str) or not rel_path:
         rel_path = "."
-    candidate = (repo_dir / rel_path).resolve()
-    root = repo_dir.resolve()
-    if not candidate.exists() or not candidate.is_relative_to(root):
+    file_glob = args_dict.get("glob")
+    if file_glob is not None and not isinstance(file_glob, str):
         return None
-    target_rel = candidate.relative_to(root).as_posix() or "."
-    target_is_file = candidate.is_file()
-    cmd = [
-        rg,
-        "--no-config",
-        "--line-number",
-        "--no-heading",
-        "--with-filename",
-        "--color=never",
-        "--no-follow",
-        "--sort=path",
-        "--glob=!.git",
-    ]
-    if args_dict.get("ignore_case"):
-        cmd.append("--ignore-case")
-    file_glob = args_dict.get("file_glob")
-    if isinstance(file_glob, str) and file_glob and "\x00" not in file_glob:
-        cmd.append(f"--glob={file_glob}")
-    cmd += ["-e", pattern, "--", target_rel]
-    proc = subprocess.run(cmd, cwd=root, capture_output=True, check=False)
-    if proc.returncode not in (0, 1):
+    ignore_case = bool(args_dict.get("ignore_case", False))
+    try:
+        tools = RepoTools(repo_dir, _UNLIMITED_GREP)
+        res = tools.grep(pattern, rel_path=rel_path, ignore_case=ignore_case, file_glob=file_glob)
+    except ToolError:
         return None
-    lines = proc.stdout.decode("utf-8", errors="backslashreplace").split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    return lines, target_rel, target_is_file
+    if not res.text:
+        return []
+    return res.text.split("\n")
 
 
 def _git_head(repo_dir: Path) -> str | None:
@@ -302,7 +307,9 @@ def analyze_grep_drops(
     report = GrepDropReport()
     by_id = {r["instance_id"]: r for r in records}
 
-    pending_by_commit: dict[tuple[str, str], list[tuple[GoldTask, dict[str, Any]]]] = {}
+    pending_by_commit: dict[
+        tuple[str, str], list[tuple[GoldTask, Mapping[str, Any], dict[str, Any]]]
+    ] = {}
     for task in tasks:
         rec = by_id[task.instance_id]
         for turn in rec["trace"]["turns"]:
@@ -314,7 +321,7 @@ def analyze_grep_drops(
                     if not commit or (work_dir is None and repos_dir is None):
                         report.unchecked_calls += 1
                         continue
-                    pending_by_commit.setdefault((task.repo, commit), []).append((task, call))
+                    pending_by_commit.setdefault((task.repo, commit), []).append((task, rec, call))
 
     for (repo, commit), calls in pending_by_commit.items():
         slug = repo.replace("/", "__")
@@ -352,11 +359,11 @@ def analyze_grep_drops(
 
 def _check_calls_in_dir(
     repo_dir: Path,
-    calls: Iterable[tuple[GoldTask, dict[str, Any]]],
+    calls: Iterable[tuple[GoldTask, Mapping[str, Any], dict[str, Any]]],
     report: GrepDropReport,
     limit: int,
 ) -> None:
-    for task, call in calls:
+    for task, rec, call in calls:
         try:
             args_dict = json.loads(call.get("arguments") or "{}")
         except json.JSONDecodeError:
@@ -365,26 +372,23 @@ def _check_calls_in_dir(
         if not isinstance(args_dict, dict):
             report.unchecked_calls += 1
             continue
-        result = _run_rg_all(repo_dir, args_dict)
-        if result is None:
+        lines = _run_rg_all(repo_dir, args_dict)
+        if lines is None:
             report.unchecked_calls += 1
             continue
-        lines, target_rel, target_is_file = result
         report.checked_calls += 1
-        first_files = {
-            p
-            for line in lines[:limit]
-            if (p := _parse_grep_hit_path(line, target_rel, target_is_file)) is not None
-        }
-        later_files = {
-            p
-            for line in lines[limit:]
-            if (p := _parse_grep_hit_path(line, target_rel, target_is_file)) is not None
-        }
+        first_files = {p for line in lines[:limit] if (p := _parse_grep_hit_path(line)) is not None}
+        later_files = {p for line in lines[limit:] if (p := _parse_grep_hit_path(line)) is not None}
         dropped = sorted((task.paths & later_files) - first_files)
         if dropped:
             report.calls_dropping_gold += 1
             report.tasks_with_dropped_gold.add(task.instance_id)
+            seen_files = {p for t in rec["trace"]["turns"] for p in t.get("files_seen", ())}
+            returned_files = {loc[0] for loc in rec.get("locations", ())}
+            if any(p not in seen_files for p in dropped):
+                report.tasks_dropped_never_seen.add(task.instance_id)
+            if any(p not in returned_files for p in dropped):
+                report.tasks_dropped_not_returned.add(task.instance_id)
             pattern = str(args_dict.get("pattern", ""))
             for path in dropped:
                 report.dropped_files.append((task.instance_id, pattern, path))
@@ -401,7 +405,8 @@ def format_markdown(summaries: Sequence[DiagnosisSummary]) -> str:
     lines = [
         "| Zbiór | Zadania | Pliku nie było w wynikach | Plik był, brak w odpowiedzi "
         "| Plik dobry, linie złe | Ścieżka nie istnieje (narz. / finish) "
-        "| `end_line` poza plikiem | Ucięte `grep` | Wypadł przez limit 50 |",
+        "| `end_line` poza plikiem (narz. / finish) | Ucięte `grep` "
+        "| Po limicie 50 (niewidz. / brak w odp.) |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for s in summaries:
@@ -411,13 +416,14 @@ def format_markdown(summaries: Sequence[DiagnosisSummary]) -> str:
         elif s.grep_drops.checked_calls == 0:
             drops_cell = f"nie sprawdzono (0/{s.grep_drops.truncated_calls})"
         else:
+            d = s.grep_drops
             drops_cell = (
-                f"{len(s.grep_drops.tasks_with_dropped_gold)}/{n} "
-                f"({_pct(len(s.grep_drops.tasks_with_dropped_gold), n)}), "
-                f"{s.grep_drops.calls_dropping_gold} wyw."
+                f"{len(d.tasks_with_dropped_gold)}/{n} "
+                f"({_pct(len(d.tasks_with_dropped_gold), n)}), {d.calls_dropping_gold} wyw. "
+                f"({len(d.tasks_dropped_never_seen)} / {len(d.tasks_dropped_not_returned)})"
             )
-            if s.grep_drops.unchecked_calls:
-                drops_cell += f" (niespr.: {s.grep_drops.unchecked_calls})"
+            if d.unchecked_calls:
+                drops_cell += f" (niespr.: {d.unchecked_calls})"
         lines.append(
             f"| {s.label} | {n} "
             f"| {s.unseen_gold_tasks} ({_pct(s.unseen_gold_tasks, n)}) "
@@ -425,9 +431,10 @@ def format_markdown(summaries: Sequence[DiagnosisSummary]) -> str:
             f"| {s.bad_lines_tasks} ({_pct(s.bad_lines_tasks, n)}) "
             f"| {s.no_such_path_tasks} ({_pct(s.no_such_path_tasks, n)}) "
             f"({s.no_such_path_tool_tasks}/{s.no_such_path_finish_tasks}) "
-            f"| {s.end_line_eof_tasks} ({_pct(s.end_line_eof_tasks, n)}), "
-            f"{s.end_line_eof_calls} wyw. "
-            f"| {s.truncated_greps}/{s.total_greps} "
+            f"| {s.end_line_eof_tasks} ({_pct(s.end_line_eof_tasks, n)}) "
+            f"({s.end_line_eof_tool_tasks}/{s.end_line_eof_finish_tasks}), "
+            f"{s.end_line_eof_tool_calls} wyw. / {s.end_line_eof_finish_items} fin. "
+            f"| {s.truncated_greps}/{s.total_greps} ({_pct(s.truncated_greps, s.total_greps)}) "
             f"| {drops_cell} |"
         )
     return "\n".join(lines)

@@ -92,17 +92,22 @@ def test_diagnose_categories_and_summary() -> None:
     assert not d2.has_seen_not_returned
     assert d2.has_no_such_path_tool
     assert d2.has_no_such_path_finish
-    assert d2.has_end_line_eof
+    assert d2.has_end_line_eof_tool
+    assert not d2.has_end_line_eof_finish
 
     t3 = _task("t3")
     r3 = _record(
         "t3",
         locations=[["src/a.py", 1, 5]],
+        rejected=[{"index": 1, "reason": "end_line 99 poza plikiem (50 linii): src/a.py"}],
         turns=[{"files_seen": ["src/a.py"], "calls": [{"name": "grep", "truncated": True}]}],
     )
     d3 = diagnose_task(t3, r3)
     assert d3.has_bad_lines
     assert d3.truncated_greps == 1
+    assert not d3.has_end_line_eof_tool
+    assert d3.has_end_line_eof_finish
+    assert d3.end_line_eof_finish_items == 1
 
     t4 = _task("t4")
     r4 = _record(
@@ -118,20 +123,25 @@ def test_diagnose_categories_and_summary() -> None:
     assert summary.seen_not_returned_tasks == 1
     assert summary.bad_lines_tasks == 1
     assert summary.no_such_path_tasks == 1
-    assert summary.end_line_eof_tasks == 1
+    assert summary.end_line_eof_tasks == 2
+    assert summary.end_line_eof_tool_tasks == 1
+    assert summary.end_line_eof_finish_tasks == 1
     table = format_markdown([summary])
     assert "| demo | 4 |" in table
+    assert "2 (50,0%) (1/1), 1 wyw. / 1 fin." in table
     assert "nie sprawdzono (0/0)" in table
 
 
-def test_analyze_grep_drops_detects_file_after_limit(tmp_path: Path) -> None:
+def test_analyze_grep_drops_respects_glob_arg_and_tracks_impact(tmp_path: Path) -> None:
     repo = tmp_path / "org__repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "a_noise.txt").write_text("needle = 1\n" * 60, encoding="utf-8")
     (repo / "a_noise.py").write_text("needle = 1\n" * 60, encoding="utf-8")
     (repo / "z_gold.py").write_text("needle = 2\n", encoding="utf-8")
+    (repo / "z_gold.txt").write_text("needle = 3\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
@@ -154,7 +164,7 @@ def test_analyze_grep_drops_detects_file_after_limit(tmp_path: Path) -> None:
                 "calls": [
                     {
                         "name": "grep",
-                        "arguments": '{"pattern":"needle"}',
+                        "arguments": '{"pattern":"needle","glob":"*.py"}',
                         "truncated": True,
                     }
                 ],
@@ -173,4 +183,30 @@ def test_analyze_grep_drops_detects_file_after_limit(tmp_path: Path) -> None:
     assert report.unchecked_calls == 0
     assert report.calls_dropping_gold == 1
     assert report.tasks_with_dropped_gold == {"org__repo-1"}
+    assert report.tasks_dropped_never_seen == {"org__repo-1"}
+    assert report.tasks_dropped_not_returned == {"org__repo-1"}
     assert report.dropped_files == [("org__repo-1", "needle", "z_gold.py")]
+
+    # Gdy `glob` odfiltruje plik wzorca (tylko *.txt), z_gold.py nie może być liczony jako zgubiony.
+    txt_record = _record(
+        turns=[
+            {
+                "files_seen": ["a_noise.txt"],
+                "calls": [
+                    {
+                        "name": "grep",
+                        "arguments": '{"pattern":"needle","glob":"*.txt"}',
+                        "truncated": True,
+                    }
+                ],
+            }
+        ]
+    )
+    txt_report = analyze_grep_drops(
+        [task],
+        [txt_record],
+        {task.instance_id: commit},
+        work_dir=tmp_path,
+        limit=50,
+    )
+    assert txt_report.calls_dropping_gold == 0
