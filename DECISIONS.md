@@ -798,3 +798,24 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Zasada:** `fresh` nie służy do strojenia. Następny raz używamy go w AG-015.
 - **Korekta D-043:** zdanie, że przedział F1 plików MiniCPM5-2B nie zachodzi na żaden inny model, jest błędne: [0,738; 0,855] zachodzi na [0,448; 0,787] modelu Qwen3.5-2B. Średnie (0,777 i 0,535), linie i awarie (0 i 21) dalej wskazują MiniCPM5-2B. Różnicy parami nie policzono.
 - **Nie sprawdzone:** ColGrep z własnymi narzędziami; nowsze modele bazowe (AG-016); powtarzalność przy innym `seed`; czasy.
+
+## D-059: Dogrywka D-023 (AG-016): zostaje MiniCPM5-2B
+
+- **Data:** 2026-12-22
+- **Status:** Wynik pomiaru; reguła zmiany modelu (ustalona w AG-016 przed pomiarem) nie jest spełniona, więc zostaje MiniCPM5-2B
+- **Uzupełnia:** D-019, D-023, D-038, D-043
+- **Przebiegi:** `dev-select` (99 zadań), bez treningu, M2 Pro (Metal), llama.cpp 6e782a1 (ma już obsługę LFM3, aktualizacja nie była potrzebna), commit `13224a2`, te same ustawienia D-033. Pliki `eval/results/agent-*-dev-select-path-none.*`. MiniCPM5-2B zmierzony od nowa na tej samej maszynie (D-044: z Linuksa było 0,777).
+- **Prefill:** LFM3 i Qwen3.5-4B zaczynają wywołanie od `<tool_call>`; test dymny kroku odpowiedzi przeszedł w obu.
+- **Wyniki** (bez progu linii; Δ parami do MiniCPM5-2B, 95% CI z losowania całych repozytoriów):
+
+  | Model | Plik | F1 plików | F1 linii | awarie | Δ plików [CI] | Δ linii [CI] | czas, mediana |
+  |---|---|---|---|---|---|---|---|
+  | MiniCPM5-2B `Q4_K_S` | 1,498 GB | 0,753 | 0,495 | 0 | – | – | 9,0 s |
+  | LFM3-1.7B `Q4_K_M` | 1,100 GB | 0,663 | 0,402 | 15 | −0,090 [−0,337; +0,002] | −0,094 [−0,283; −0,009] | 5,7 s |
+  | Qwen3.5-4B `Q4_K_S` | 2,590 GB | 0,741 | 0,457 | 5 | −0,012 [−0,131; +0,043] | −0,038 [−0,154; +0,024] | 16,9 s |
+
+- **Ustalenia:**
+  - LFM3 pisze ścieżki od `/` (np. `/astropy/coordinates/sky_coordinate.py`), a harness je odrzuca (D-038): 103 ze 123 błędów narzędzi i 4 z 15 awarii. Nie sprawdziliśmy, jaki miałby wynik, gdyby harness lub prompt to obsłużył; to byłby osobny wariant.
+  - Większy model (Qwen3.5-4B) nie jest lepszy, więc nie ma powodu podnosić limitu D-019 ani mierzyć K2-Horizon-3.7B.
+- **Licencja (D-010):** LFM Open License v1.0 pozwala na modele pochodne, ale użycie komercyjne tylko przy rocznym przychodzie poniżej 10 mln USD; ograniczenie przeszłoby na douczone wagi.
+- **Nie sprawdzone:** powtarzalność przy innym `seed`; zalecane przez Liquid AI próbkowanie (`temperature 0.1`, `repeat penalty`); czasy LFM3 są częściowo zawyżone, bo w tle działała Ollama.

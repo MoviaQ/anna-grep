@@ -1,0 +1,49 @@
+{
+  "system": "agent-qwen3.5-4b-q4_k_s",
+  "split": "dev-select",
+  "max_tasks": null,
+  "anna_grep_commit": "13224a27d39a6a9359a7ef079344259800a32795",
+  "host": {
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_count": 12
+  },
+  "model": {
+    "source": {
+      "repo": "unsloth/Qwen3.5-4B-GGUF",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "file": "Qwen3.5-4B-Q4_K_S.gguf",
+      "sha256": "27caeb0e4b999d92ce0a9fdbdd1a7ba5112908d9de125645883732274be2ea77",
+      "size": 2590430368
+    },
+    "quantization": null,
+    "answer_prefill": "<tool_call>\n",
+    "note": "kwantyzacja zewnętrzna (Unsloth), nie Qwen",
+    "reference_only": true
+  },
+  "llama_server_version": "version: 1.1.1-dev (build 13093, commit 6e782a1e6)\nbuilt with AppleClang 21.0.0.21000334 for Darwin arm64",
+  "server": {
+    "context": 32768,
+    "threads": 12,
+    "extra_args": []
+  },
+  "policy": {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": false
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0,
+    "glob_timeout_s": 10.0
+  },
+  "path_example": "none"
+}
