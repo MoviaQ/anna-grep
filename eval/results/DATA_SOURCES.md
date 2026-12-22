@@ -20,3 +20,7 @@ Kod i zgłoszenia pochodzą z projektów (licencje sprawdzone na GitHubie 2026-1
 | [pandas-dev/pandas](https://github.com/pandas-dev/pandas) | BSD-3-Clause |
 | [pydantic/pydantic](https://github.com/pydantic/pydantic) | MIT |
 | [python/mypy](https://github.com/python/mypy) | MIT, części PSF (GitHub nie rozpoznaje jej automatycznie) |
+
+## `eval/tasks/rl_train.jsonl` (D-060)
+
+Zadania z SWE-Gym (MIT), te same projekty co wyżej. Plik zawiera identyfikatory, commity, ścieżki i numery linii, bez treści zgłoszeń i bez kodu. Zgłoszenia trening pobiera z przypiętego zbioru.

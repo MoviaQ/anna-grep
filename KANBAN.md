@@ -61,7 +61,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Trudność | Warunek startu / status |
 |---|---|---|---|
-| AG-ML-2 | Trening GRPO i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Czeka na zamrożenie narzędzi (AG-015). Warunek „najpierw dodatni SFT” (D-045, D-048) nie jest spełniony (D-056); do ponownej decyzji Macieja. |
+| AG-ML-2 | Trening GRPO i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Kod, dane i notatnik pilota gotowe (D-060, gałąź `feat/grpo-prep`). Pilot czeka na zamrożenie narzędzi (AG-015), decyzję Macieja o warunku „najpierw dodatni SFT” i zgodę na płatne GPU. |
 | AG-ML-3 | ColGrep-Agent-2B z jego własnymi narzędziami na `fresh` | 🟡 Średnie | **Czeka na zgodę Macieja na instalację programu `colgrep`.** Dopiero to pokaże, ile dało RL firmy LightOn (D-058). W tym samym harnessie zmierzyć też zwykły MiniCPM5-2B. Pomiar tylko dla wiedzy o rywalu, bez strojenia naszych narzędzi na `fresh`. |
 | AG-INT-1 | Integracja `anna-grep locate` jako adapter `mode="enrich"` w `windup-gate` | 🟡 Średnie | Po stronie `windup-gate` (`WG-022`); kontrakt JSON `schema_version=1` gotowy w PR #14. |
 
@@ -96,7 +96,7 @@ Zasady wspólne:
 ## Blokady
 
 - AG-012 punkt (2): dodatkowa próba `finish` zmienia budżet D-020 i wymaga zgody Macieja.
-- AG-ML-2: czeka na AG-015 i decyzję Macieja o warunku „najpierw dodatni SFT”.
+- AG-ML-2: pilot czeka na AG-015, decyzję Macieja o warunku „najpierw dodatni SFT” i zgodę na płatne GPU (D-060).
 - AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
 
 ## Historia przekazania
