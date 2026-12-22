@@ -10,82 +10,95 @@ from collections import defaultdict
 from pathlib import Path
 
 from anna_grep.harness.score import load_predictions
-from anna_grep.harness.scoring import load_gold, score_run
+from anna_grep.harness.scoring import GoldTask, load_gold, score_run
 
-W = Path(__file__).resolve().parents[3]
-R = W / "eval/results/ag-013"
-B = W / "eval/results/sft-v3-v5"
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+BASE = HERE.parent / "sft-v3-v5"
 STEM = "agent-minicpm5-2b-q4_k_s-dev-tune-path-none"
-sets = {
-    "dev-tune": (
-        B / "dev-tune" / f"{STEM}.predictions.jsonl",
-        R / "dev-tune" / f"{STEM}-grep-rank.predictions.jsonl",
-        W / "eval/tasks/gold.jsonl",
-    ),
-    "heldout": (
-        B / "heldout" / f"{STEM}.predictions.jsonl",
-        R / "heldout" / f"{STEM}-grep-rank.predictions.jsonl",
-        B / "heldout/gold.jsonl",
-    ),
+SETS = {
+    "dev-tune": ROOT / "eval/tasks/gold.jsonl",
+    "heldout": BASE / "heldout/gold.jsonl",
 }
+METRICS = ("pliki", "linie")
+Scores = dict[str, tuple[float, float | None]]
 
 
-def ci(pairs):
-    by = defaultdict(list)
-    for r, v in pairs:
-        by[r].append(v)
+def scores(path: Path, tasks: list[GoldTask]) -> Scores:
+    predictions, _ = load_predictions(path)
+    return {
+        task: (by_limit[None].files.f1, by_limit[None].lines.f1 if by_limit[None].lines else None)
+        for task, by_limit in score_run(predictions, tasks).items()
+    }
+
+
+def delta(pairs: list[tuple[str, float]]) -> str:
+    """Średnia różnica i 95% CI z bootstrapu warstwowanego po projekcie."""
+    by_repo: dict[str, list[float]] = defaultdict(list)
+    for repo, value in pairs:
+        by_repo[repo].append(value)
     rng = random.Random(0)
-    m = sorted(statistics.mean(rng.choice(v) for v in by.values() for _ in v) for _ in range(5000))
-    return f"{statistics.mean(v for _, v in pairs):+.3f} [{m[125]:+.3f}; {m[4874]:+.3f}]"
-
-
-allp = [[], []]
-alla = [[], []]
-allb = [[], []]
-
-
-def stats(p):
-    rs = [json.loads(l) for l in p.open()]
-    tok = 0
-    trunc = 0
-    ftr = 0
-    changed = None
-    for r in rs:
-        for t in (r.get("trace") or {}).get("turns", []):
-            tm = t.get("timings") or {}
-            tok += tm.get("prompt_n", 0) + tm.get("cache_n", 0)
-            trunc += sum(
-                1 for c in t.get("calls", []) if c.get("name") == "grep" and c.get("truncated")
-            )
-    return f"awarie {sum(r['status'] == 'failed' for r in rs)}, tokeny promptu/zad {tok / len(rs):.0f}, czas {sum(r['seconds'] for r in rs) / len(rs):.1f} s, ucięte grep {trunc}"
-
-
-for name, (bp, np_, gold) in sets.items():
-    tasks = load_gold(gold, "dev-tune")
-    repo = {t.instance_id: t.repo for t in tasks}
-
-    def sc(p):
-        pr, _ = load_predictions(p)
-        return {
-            k: (v[None].files.f1, v[None].lines.f1 if v[None].lines else None)
-            for k, v in score_run(pr, tasks).items()
-        }
-
-    a, b = sc(bp), sc(np_)
-    print(name, len(tasks))
-    for k, l in ((0, "pliki"), (1, "linie")):
-        ids = [i for i in repo if a[i][k] is not None and b[i][k] is not None]
-        pairs = [(repo[i], b[i][k] - a[i][k]) for i in ids]
-        print(
-            f"  {l}: {statistics.mean(a[i][k] for i in ids):.3f} -> {statistics.mean(b[i][k] for i in ids):.3f}  Δ {ci(pairs)}  lepiej {sum(v > 0 for _, v in pairs)} gorzej {sum(v < 0 for _, v in pairs)}"
-        )
-        allp[k] += pairs
-        alla[k] += [a[i][k] for i in ids]
-        allb[k] += [b[i][k] for i in ids]
-    print("  bez:", stats(bp))
-    print("  z:  ", stats(np_))
-print("razem")
-for k, l in ((0, "pliki"), (1, "linie")):
-    print(
-        f"  {l}: {statistics.mean(alla[k]):.3f} -> {statistics.mean(allb[k]):.3f}  Δ {ci(allp[k])}"
+    means = sorted(
+        statistics.mean(rng.choice(values) for values in by_repo.values() for _ in values)
+        for _ in range(5000)
     )
+    return f"{statistics.mean(v for _, v in pairs):+.3f} [{means[125]:+.3f}; {means[4874]:+.3f}]"
+
+
+def stats(path: Path) -> str:
+    with path.open(encoding="utf-8") as fh:
+        records = [json.loads(line) for line in fh]
+    turns = [t for r in records for t in (r.get("trace") or {}).get("turns", [])]
+    tokens = sum(
+        (t.get("timings") or {}).get("prompt_n", 0) + (t.get("timings") or {}).get("cache_n", 0)
+        for t in turns
+    )
+    truncated = sum(
+        call.get("name") == "grep" and bool(call.get("truncated"))
+        for t in turns
+        for call in t.get("calls", [])
+    )
+    failed = sum(r["status"] == "failed" for r in records)
+    seconds = statistics.mean(r["seconds"] for r in records)
+    return (
+        f"awarie {failed}, tokeny promptu/zad {tokens / len(records):.0f}, "
+        f"czas {seconds:.1f} s, ucięte grep {truncated}"
+    )
+
+
+def report(label: str, rows: list[tuple[str, float, float]]) -> None:
+    before = statistics.mean(a for _, a, _ in rows)
+    after = statistics.mean(b for _, _, b in rows)
+    better = sum(b > a for _, a, b in rows)
+    worse = sum(b < a for _, a, b in rows)
+    pairs = [(repo, b - a) for repo, a, b in rows]
+    print(
+        f"  {label}: {before:.3f} -> {after:.3f}  Δ {delta(pairs)}  lepiej {better} gorzej {worse}"
+    )
+
+
+def main() -> None:
+    total: list[list[tuple[str, float, float]]] = [[], []]
+    for name, gold in SETS.items():
+        base = BASE / name / f"{STEM}.predictions.jsonl"
+        ranked = HERE / name / f"{STEM}-grep-rank.predictions.jsonl"
+        tasks = load_gold(gold, "dev-tune")
+        old, new = scores(base, tasks), scores(ranked, tasks)
+        print(name, len(tasks))
+        for k, label in enumerate(METRICS):
+            rows = []
+            for task in tasks:
+                a, b = old[task.instance_id][k], new[task.instance_id][k]
+                if a is not None and b is not None:
+                    rows.append((task.repo, a, b))
+            report(label, rows)
+            total[k] += rows
+        print("  bez:", stats(base))
+        print("  z:  ", stats(ranked))
+    print("razem")
+    for k, label in enumerate(METRICS):
+        report(label, total[k])
+
+
+if __name__ == "__main__":
+    main()

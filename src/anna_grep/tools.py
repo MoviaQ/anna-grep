@@ -27,6 +27,7 @@ from anna_grep.globbing import (
     is_ignored,
     parse_ignore_text,
 )
+from anna_grep.harness.regions import RegionError, Span, find_spans, region_for_line
 
 
 class ToolError(Exception):
@@ -37,6 +38,7 @@ _GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
 _GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
 _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 _MAX_IGNORE_BYTES = 1_048_576
+_GREP_ROW = re.compile(r"^(.+?):(\d+):")
 
 # AG-013: kolejność trafień `grep` za przełącznikiem `grep_rank`.
 _GREP_ROW_PATH = re.compile(r"^(.+?):\d+:")
@@ -112,7 +114,9 @@ class ToolResult:
 class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
-    def __init__(self, root: Path, limits: Limits, *, grep_rank: bool = False) -> None:
+    def __init__(
+        self, root: Path, limits: Limits, *, grep_rank: bool = False, grep_scope: bool = False
+    ) -> None:
         try:
             resolved = Path(root).resolve(strict=True)
             is_dir = resolved.is_dir()
@@ -123,6 +127,7 @@ class RepoTools:
         self.root = resolved
         self.limits = limits
         self.grep_rank = grep_rank
+        self.grep_scope = grep_scope
 
     # --- ścieżki -------------------------------------------------------------------------
 
@@ -222,7 +227,11 @@ class RepoTools:
         return self._read_lines_with_path(rel_path)[1]
 
     def read(self, rel_path: str, start_line: int = 1, end_line: int | None = None) -> ToolResult:
-        """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1."""
+        """Zwraca linie z numerami. Zakres jest domknięty i liczony od 1.
+
+        `end_line` za końcem pliku jest przycinany do ostatniej linii z jawną informacją
+        o liczbie linii w pliku; `start_line` poza plikiem nadal jest błędem.
+        """
         _require_int("start_line", start_line)
         if end_line is not None:
             _require_int("end_line", end_line)
@@ -239,10 +248,13 @@ class RepoTools:
         last = n if end_line is None else end_line
         if last < start_line:
             raise ToolError("end_line musi być >= start_line")
-        if last > n:
-            raise ToolError(f"end_line {last} poza plikiem ({n} linii): {rel_path}")
+        beyond_eof = last > n
+        if beyond_eof:
+            last = n
         stop = min(last, start_line + self.limits.max_read_lines - 1)
         body = [self.format_line(i, lines[i - 1]) for i in range(start_line, stop + 1)]
+        if beyond_eof:
+            body.append(f"[plik ma {n} linii]")
         omitted = last - stop
         return ToolResult(
             text="\n".join(body),
@@ -515,7 +527,11 @@ class RepoTools:
         else:
             shown = out[:limit]
         omitted = len(out) - len(shown)
-        rows = [self._clip(line) for line in shown]
+        if self.grep_scope:
+            preloaded = {target: input_data} if input_data is not None else None
+            rows = self._annotate_grep_matches(shown, preloaded)
+        else:
+            rows = [self._clip(line) for line in shown]
         if hidden:
             rows.append(self._clip_hidden(hidden))
         text = "\n".join(rows)
@@ -529,6 +545,46 @@ class RepoTools:
             hits = sum(count for _path, count in rest)
             text += f" i {len(rest)} inne pliki ({hits} trafień)"
         return f"[pominięte trafienia: {text}]"
+
+    def _annotate_grep_matches(
+        self, lines: list[str], preloaded: dict[str, bytes] | None = None
+    ) -> list[str]:
+        spans_cache: dict[str, list[Span] | None] = {}
+        rendered: list[str] = []
+        for raw_line in lines:
+            clipped = self._clip(raw_line)
+            match = _GREP_ROW.match(raw_line)
+            if match is None:
+                rendered.append(clipped)
+                continue
+            rel_path = match.group(1)
+            if not rel_path.endswith(".py"):
+                rendered.append(clipped)
+                continue
+            if rel_path not in spans_cache:
+                spans_cache[rel_path] = self._load_python_spans(rel_path, preloaded)
+            spans = spans_cache[rel_path]
+            span = region_for_line(spans, int(match.group(2))) if spans is not None else None
+            if span is None:
+                rendered.append(clipped)
+                continue
+            rendered.append(f"{clipped}  [{_format_scope(span)}]")
+        return rendered
+
+    def _load_python_spans(
+        self, rel_path: str, preloaded: dict[str, bytes] | None
+    ) -> list[Span] | None:
+        if preloaded is not None and rel_path in preloaded:
+            data = preloaded[rel_path]
+        else:
+            try:
+                _canonical, data = self._read_file_with_path(rel_path)
+            except ToolError:
+                return None
+        try:
+            return find_spans(data)
+        except RegionError:
+            return None
 
     def format_line(self, line_no: int, line: str) -> str:
         """Renderuje numerowaną linię z przycięciem do `limits.max_line_chars`."""
@@ -592,6 +648,12 @@ def _rank_grep_rows(rows: list[str], limit: int) -> tuple[list[str], list[tuple[
     shown = [row for path in order for row in files[path][: taken[path]]]
     hidden = [(path, len(files[path]) - taken[path]) for path in order]
     return shown, [(path, count) for path, count in hidden if count]
+
+
+def _format_scope(span: Span) -> str:
+    kind = "funkcja" if span.kind == "function" else "klasa"
+    lines = f"linia {span.start}" if span.start == span.end else f"linie {span.start}–{span.end}"
+    return f"{kind} {span.name}, {lines}"
 
 
 def _require_int(name: str, value: object) -> None:

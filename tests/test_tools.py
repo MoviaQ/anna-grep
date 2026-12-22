@@ -344,13 +344,56 @@ def test_read_via_inner_symlink(tools: RepoTools) -> None:
 
 def test_read_range_errors_are_refused_not_clamped(tools: RepoTools) -> None:
     with pytest.raises(ToolError, match="poza plikiem"):
-        tools.read("pkg/mod.py", 1, 99)
-    with pytest.raises(ToolError, match="poza plikiem"):
         tools.read("pkg/mod.py", 99)
+    with pytest.raises(ToolError, match="poza plikiem"):
+        tools.read("pkg/mod.py", 99, 99)
     with pytest.raises(ToolError, match=">="):
         tools.read("pkg/mod.py", 0)
+    with pytest.raises(ToolError, match=">= start_line"):
+        tools.read("pkg/mod.py", 5, 4)
     with pytest.raises(ToolError, match="całkowitą"):
         tools.read("pkg/mod.py", True)
+
+
+def test_read_end_line_beyond_eof_returns_to_end_with_info(tools: RepoTools) -> None:
+    result = tools.read("pkg/mod.py", 5, 99)
+    assert result.text == "5: def bar():\n6:     return 2\n[plik ma 6 linii]"
+    assert result.resolved_path == "pkg/mod.py"
+    assert not result.truncated and result.omitted == 0
+    result = tools.read("pkg/mod.py", 6, 99)
+    assert result.text == "6:     return 2\n[plik ma 6 linii]"
+    assert result.text.count("[plik ma 6 linii]") == 1
+
+
+def test_read_exact_eof_has_no_eof_info(tools: RepoTools) -> None:
+    result = tools.read("pkg/mod.py", 5, 6)
+    assert result.text == "5: def bar():\n6:     return 2"
+
+
+def test_read_beyond_eof_with_line_limit_counts_only_real_lines(
+    layout: tuple[Path, Path],
+) -> None:
+    repo = layout[0]
+    (repo / "long.py").write_text("".join(f"x{i}\n" for i in range(1, 11)))
+    small = RepoTools(repo, Limits(3, 2, 2, 200, 10.0, 10.0))
+    result = small.read("long.py", 1, 99)
+    assert result.text == "1: x1\n2: x2\n3: x3\n[plik ma 10 linii]"
+    assert result.truncated and result.omitted == 7
+    tail = small.read("long.py", 8, 99)
+    assert tail.text == "8: x8\n9: x9\n10: x10\n[plik ma 10 linii]"
+    assert not tail.truncated and tail.omitted == 0
+
+
+def test_read_beyond_eof_info_is_not_a_seen_line(tmp_path: Path) -> None:
+    from anna_grep.agent.loop import SeenLines
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    result = RepoTools(repo, LIMITS).read("app.py", 1, 99)
+    seen = SeenLines()
+    assert seen.record("read", result) == {"app.py"}
+    assert seen.lines == {"app.py": {1, 2}}
 
 
 def test_read_refuses_binary_and_non_utf8(tools: RepoTools) -> None:
@@ -628,3 +671,107 @@ def test_grep_rank_footer_is_not_counted_as_seen(tmp_path: Path) -> None:
     seen = SeenLines()
     files = seen.record("grep", RepoTools(repo, limits, grep_rank=True).grep("needle"))
     assert files == {"a.py"}
+
+
+# --- AG-011: zakres funkcji/klasy przy trafieniu grep -------------------------------------
+
+
+def test_grep_scope_off_by_default(tools: RepoTools) -> None:
+    assert tools.grep("return 1").text == "pkg/mod.py:2:    return 1"
+
+
+def test_grep_scope_annotates_python_functions_methods_and_classes(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "TOP = 1\n"
+        "\n"
+        "class Widget:\n"
+        "    FLAG = True\n"
+        "\n"
+        "    def run(self):\n"
+        "        return self.FLAG\n"
+        "\n"
+        "def single(): return 0\n"
+        "\n"
+        "def union(a, b):\n"
+        "    return a | b\n",
+        encoding="utf-8",
+    )
+    t = RepoTools(repo, LIMITS, grep_scope=True)
+
+    assert t.grep("TOP = 1").text == "app.py:1:TOP = 1"
+    assert t.grep("FLAG = True").text == "app.py:4:    FLAG = True  [klasa Widget, linie 3–7]"
+    assert (
+        t.grep("return self.FLAG").text
+        == "app.py:7:        return self.FLAG  [funkcja Widget.run, linie 6–7]"
+    )
+    assert t.grep("def single").text == "app.py:9:def single(): return 0  [funkcja single, linia 9]"
+    assert t.grep(r"a \| b").text == "app.py:12:    return a | b  [funkcja union, linie 11–12]"
+    assert (
+        t.grep(r"a \| b", "app.py").text
+        == "app.py:12:    return a | b  [funkcja union, linie 11–12]"
+    )
+
+
+def test_grep_scope_leaves_syntax_error_and_non_python_unchanged(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "broken.py").write_text("def oops(:\n    target = 1\n", encoding="utf-8")
+    (repo / "notes.md").write_text("target = 1\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS, grep_scope=True)
+
+    assert t.grep("target = 1").text == "broken.py:2:    target = 1\nnotes.md:1:target = 1"
+
+
+def test_grep_scope_survives_line_clipping_and_caches_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    long_body = "x = " + "a" * 80
+    (repo / "mod.py").write_text(f"def alpha():\n    {long_body}\n    return 1\n", encoding="utf-8")
+    t = RepoTools(repo, Limits(10, 50, 50, 30, 10.0, 10.0), grep_scope=True)
+
+    reads = 0
+    orig_read = RepoTools._read_file_with_path
+
+    def _counting_read(self: RepoTools, rel_path: str, *, max_bytes: int | None = None):
+        nonlocal reads
+        reads += 1
+        return orig_read(self, rel_path, max_bytes=max_bytes)
+
+    monkeypatch.setattr(RepoTools, "_read_file_with_path", _counting_read)
+    result = t.grep("alpha|x =|return 1")
+    lines = result.text.split("\n")
+    assert len(lines) == 3
+    assert reads == 1
+    assert all(line.endswith("[funkcja alpha, linie 1–3]") for line in lines)
+    assert "… [+" in lines[1]
+
+
+def test_grep_scope_is_compatible_with_seen_lines(tmp_path: Path) -> None:
+    from anna_grep.agent.loop import SeenLines
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pkg.py").write_text("def f():\n    return 42\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS, grep_scope=True)
+    result = t.grep("return 42")
+
+    seen = SeenLines()
+    files = seen.record("grep", result)
+    assert files == {"pkg.py"}
+    assert seen.lines == {"pkg.py": {2}}
+
+
+def test_grep_rank_and_scope_work_together(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README.md").write_text("needle\n", encoding="utf-8")
+    (repo / "z.py").write_text("def f():\n    needle = 1\n", encoding="utf-8")
+    limits = Limits(10, 1, 50, 200, 10.0, 10.0)
+    result = RepoTools(repo, limits, grep_rank=True, grep_scope=True).grep("needle")
+    assert result.text == (
+        "z.py:2:    needle = 1  [funkcja f, linie 1–2]\n[pominięte trafienia: README.md (+1)]"
+    )
