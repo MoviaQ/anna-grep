@@ -1,0 +1,31 @@
+{
+  "engine": "torch-merged-bf16",
+  "records": 2,
+  "max_tokens": 6000,
+  "seed": 0,
+  "data": [
+    {
+      "file": "sft-strat300.jsonl",
+      "sha256": "e2e09f369b40e7d81c5b58e87bb3ed99bd8f5335f5c2797f9a53dc730aec60ca"
+    },
+    {
+      "file": "sft-strat600b.jsonl",
+      "sha256": "2d93cf7a0eef5a014f679dc2ed1fcb90f770a912f4bbb365f7537f44841e4fb0"
+    }
+  ],
+  "adapter": {
+    "file": "adapter.gguf",
+    "sha256": "f98cc8b025175a26bc3523e07eb59531eef9383f77f56d1e14b0ce4853be7d51"
+  },
+  "model": {
+    "repo": "openbmb/MiniCPM5-2B",
+    "revision": "42433e90dad95123ab87729fd7011e7110629556"
+  },
+  "anna_grep_commit": "be0d64318a555385e59268ae4617d95d98dc0b54",
+  "versions": {
+    "numpy": "2.5.5",
+    "gguf": "0.19.0",
+    "transformers": "5.27.1",
+    "torch": "2.15.0"
+  }
+}
