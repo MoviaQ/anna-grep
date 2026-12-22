@@ -674,3 +674,13 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - Podział 120 odłożonych zadań według tego, czy plik wzorca był w odpowiedziach treningowych (91 tak, 29 nie): `sft-v3-ep3` zyskuje tylko w pierwszej grupie (Δ plików +0,063 wobec −0,043), ale `sft-v5-lr1e4-ep3` zyskuje też w drugiej (+0,077, CI −0,063…+0,208). Hipoteza „model uczy się projektów, a nie szukania” jest więc możliwa, ale niepotwierdzona.
 - **Decyzja:** nie trenujemy dalej na tym samym zbiorze z innymi hiperparametrami. Następny krok wymaga zmiany danych (zadania z większej liczby projektów, zob. D-052), a ocena ma się opierać na `dev-tune`, nie na zadaniach z projektów treningowych.
 - **Nie sprawdzone:** pomiar `sft-v4-finish-lr1e4` na zadaniach odłożonych (trzy razy przerwany błędem `git fetch`: „shallow file has changed since we read it”, prawdopodobnie kolizja z automatycznym `git gc` w `eval/work`); powtarzalność wyników przy innym `seed`; zgodność adapterów `sft-v3`–`sft-v5` między PyTorch a `llama-server`; wagi PEFT `sft-v3-ep3` nie zostały pobrane z Colaba (jest tylko `adapter.gguf`).
+
+## D-057: macOS w CI dopiero po merge na `main`
+
+- **Data:** 2026-12-22
+- **Status:** Przyjęta (decyzja Macieja)
+- **Uzupełnia:** D-018, D-030
+- **Decyzja:** na PR CI działa tylko na Ubuntu; po pushu na `main` na Ubuntu i macOS. Z wymaganych testów rulesetu `Protect main` usunięto `check (macos-latest)`.
+- **Dlaczego:** kolejka maszyn macOS u GitHuba blokowała merge (PR #27: job nie dostał maszyny po 15 minutach).
+- **Koszt:** błąd tylko na macOS widać dopiero po merge. Sprawdzaj przebieg CI na `main`.
+
