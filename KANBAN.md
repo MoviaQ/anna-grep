@@ -24,7 +24,6 @@ Stan z 2026-12-22. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | niewpisany | gałąź `feat/ag-011-grep-scope`, zmiany jeszcze bez commita |
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | Claude Code | PR #40 (roboczy), tylko punkt (1); punkt (2) czeka na zgodę Macieja |
 | AG-013 | Mądrzejsza kolejność trafień `grep` | Claude Code | PR #41 (roboczy) |
-| AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | PR #42 (roboczy) |
 
 ## Gotowe do wzięcia
 
@@ -68,7 +67,9 @@ Zasady wspólne:
 
 ## Przegląd
 
-Brak.
+| ID | Zadanie | Autor | Dowód |
+|---|---|---|---|
+| AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | PR #42, commit `fa7abc8`; `end_line` za końcem pliku przycinany do ostatniej linii z `[plik ma N linii]` (bez wpływu na `SeenLines`), `start_line` poza plikiem nadal błędem; `uv run --offline pytest -q`: 710 passed, 3 skipped, 2 deselected; `ruff check`, `ruff format --check`, `pyright --warnings` OK; recenzent `peer-pr-review`: PASS (runda 1/2). |
 
 ## Gotowe
 

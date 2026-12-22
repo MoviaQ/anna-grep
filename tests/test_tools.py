@@ -344,13 +344,56 @@ def test_read_via_inner_symlink(tools: RepoTools) -> None:
 
 def test_read_range_errors_are_refused_not_clamped(tools: RepoTools) -> None:
     with pytest.raises(ToolError, match="poza plikiem"):
-        tools.read("pkg/mod.py", 1, 99)
-    with pytest.raises(ToolError, match="poza plikiem"):
         tools.read("pkg/mod.py", 99)
+    with pytest.raises(ToolError, match="poza plikiem"):
+        tools.read("pkg/mod.py", 99, 99)
     with pytest.raises(ToolError, match=">="):
         tools.read("pkg/mod.py", 0)
+    with pytest.raises(ToolError, match=">= start_line"):
+        tools.read("pkg/mod.py", 5, 4)
     with pytest.raises(ToolError, match="całkowitą"):
         tools.read("pkg/mod.py", True)
+
+
+def test_read_end_line_beyond_eof_returns_to_end_with_info(tools: RepoTools) -> None:
+    result = tools.read("pkg/mod.py", 5, 99)
+    assert result.text == "5: def bar():\n6:     return 2\n[plik ma 6 linii]"
+    assert result.resolved_path == "pkg/mod.py"
+    assert not result.truncated and result.omitted == 0
+    result = tools.read("pkg/mod.py", 6, 99)
+    assert result.text == "6:     return 2\n[plik ma 6 linii]"
+    assert result.text.count("[plik ma 6 linii]") == 1
+
+
+def test_read_exact_eof_has_no_eof_info(tools: RepoTools) -> None:
+    result = tools.read("pkg/mod.py", 5, 6)
+    assert result.text == "5: def bar():\n6:     return 2"
+
+
+def test_read_beyond_eof_with_line_limit_counts_only_real_lines(
+    layout: tuple[Path, Path],
+) -> None:
+    repo = layout[0]
+    (repo / "long.py").write_text("".join(f"x{i}\n" for i in range(1, 11)))
+    small = RepoTools(repo, Limits(3, 2, 2, 200, 10.0, 10.0))
+    result = small.read("long.py", 1, 99)
+    assert result.text == "1: x1\n2: x2\n3: x3\n[plik ma 10 linii]"
+    assert result.truncated and result.omitted == 7
+    tail = small.read("long.py", 8, 99)
+    assert tail.text == "8: x8\n9: x9\n10: x10\n[plik ma 10 linii]"
+    assert not tail.truncated and tail.omitted == 0
+
+
+def test_read_beyond_eof_info_is_not_a_seen_line(tmp_path: Path) -> None:
+    from anna_grep.agent.loop import SeenLines
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    result = RepoTools(repo, LIMITS).read("app.py", 1, 99)
+    seen = SeenLines()
+    assert seen.record("read", result) == {"app.py"}
+    assert seen.lines == {"app.py": {1, 2}}
 
 
 def test_read_refuses_binary_and_non_utf8(tools: RepoTools) -> None:
