@@ -1,6 +1,6 @@
 # anna-grep — tablica zadań
 
-Aktualizacja: 2026-12-22. Źródło prawdy o statusie i właścicielu pracy.
+Aktualizacja: 2026-12-23. Źródło prawdy o statusie i właścicielu pracy.
 
 Cel, architektura i decyzje: [DECISIONS.md](DECISIONS.md).
 Uruchomienie i interfejs CLI: [README.md](README.md).
@@ -50,7 +50,6 @@ Zasady wspólne:
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | 🟡 Średnie | MiniCPM5 sam pisze listę jak w Pythonie, a llama-server wymusza JSON. Wariant `--answer-format python` w kroku tylko-odpowiedź, z tym samym limitem 10 pozycji (D-041). Zostaje, jeśli nie jest gorszy, bo trening i produkt mają wtedy ten sam zapis. |
 | AG-018 | Włączyć zamrożony zestaw w `locate` | 🟢 Łatwe | Po merge PR #46. [locate.py](src/anna_grep/locate.py) tworzy `RepoTools` bez `grep_scope` i `grep_rank`, więc użytkownik nie dostaje narzędzi z D-062. Włączyć je tylko w trybie agenta; `--mode rg` (D-022) bez zmian. |
 
 ## Backlog
@@ -65,8 +64,6 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
-| AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | PR #42, commit `fa7abc8`; `end_line` za końcem pliku przycinany do ostatniej linii z `[plik ma N linii]` (bez wpływu na `SeenLines`), `start_line` poza plikiem nadal błędem; `uv run --offline pytest -q`: 710 passed, 3 skipped, 2 deselected; `ruff check`, `ruff format --check`, `pyright --warnings` OK; recenzent `peer-pr-review`: PASS (runda 1/2). |
-| AG-013 | Mądrzejsza kolejność trafień `grep` | Claude Code | PR #41; pomiar w [ag-013](eval/results/ag-013/README.md): F1 plików 0,590→0,617, linii 0,360→0,378; wariant zostaje. |
 
 ## Gotowe
 
@@ -75,8 +72,8 @@ Zasady wspólne:
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | Maciej / agenci | PR #44, squash `b075d18`; przełącznik `--grep-scope`. Na 170 zadaniach ([wyniki](eval/results/ag-017/README.md)) F1 plików +0,035 [+0,010; +0,061], F1 linii +0,013 [-0,012; +0,036]: **wchodzi do AG-015** (D-061). |
-| AG-013 | Mądrzejsza kolejność trafień `grep` | Maciej / agenci | PR #41, squash `655c42c`; przełącznik `--grep-rank`. Na 170 zadaniach ([wyniki](eval/results/ag-013/README.md)) F1 plików +0,027 [+0,002; +0,054], F1 linii +0,018 [-0,002; +0,041]: **wchodzi do AG-015**. |
-| AG-014 | `read` poza końcem pliku zwraca to, co jest | Maciej / agenci | PR #42, squash `e853c77`; działa zawsze, bez osobnego pomiaru. |
+| AG-013 | Mądrzejsza kolejność trafień `grep` | Claude Code | PR #41, squash `655c42c`; przełącznik `--grep-rank`. Na 170 zadaniach ([wyniki](eval/results/ag-013/README.md)) F1 plików +0,027 [+0,002; +0,054], F1 linii +0,018 [-0,002; +0,041]: **wchodzi do AG-015**. |
+| AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | PR #42, squash `e853c77`; działa zawsze, bez osobnego pomiaru. |
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | Claude Code | PR #40; przełącznik `--path-hints`, domyślnie wyłączony. Na 170 zadaniach ([wyniki](eval/results/ag-012/README.md)) F1 plików bez zmian, F1 linii -0,001 [-0,004; +0,000]: **nie wchodzi do AG-015**. Punktu (2) (druga próba `finish`) nie robimy. |
 | AG-010 | Diagnoza: gdzie model traci punkty | Antigravity | PR #36, squash `bec5689`; Gałąź `feat/ag-010-diagnose`; `src/anna_grep/harness/diagnose.py`, `tests/harness/test_diagnose.py`, raport [ag-010-diagnosis.md](eval/results/ag-010-diagnosis.md). Tabela dla `dev-tune` (50), `heldout` (120) i `fresh` (206, z PR #33). Kolejność: AG-011 → AG-014 → AG-013 → AG-012. |
 | AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | Maciej / agenci | PR #38, squash `c34592a`; przegląd `peer-pr-review` 2/3 rund, `PASS`; po poprawkach z rundy 1 testy zmienionych modułów: 206 passed; `ruff`, `ruff format`, `pyright` OK. |
