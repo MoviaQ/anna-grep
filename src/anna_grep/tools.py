@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -26,6 +27,7 @@ from anna_grep.globbing import (
     is_ignored,
     parse_ignore_text,
 )
+from anna_grep.harness.regions import RegionError, Span, find_spans, region_for_line
 
 
 class ToolError(Exception):
@@ -36,6 +38,7 @@ _GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
 _GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
 _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 _MAX_IGNORE_BYTES = 1_048_576
+_GREP_ROW = re.compile(r"^(.+?):(\d+):")
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,7 @@ class ToolResult:
 class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
-    def __init__(self, root: Path, limits: Limits) -> None:
+    def __init__(self, root: Path, limits: Limits, *, grep_scope: bool = False) -> None:
         try:
             resolved = Path(root).resolve(strict=True)
             is_dir = resolved.is_dir()
@@ -87,6 +90,7 @@ class RepoTools:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
+        self.grep_scope = grep_scope
 
     # --- ścieżki -------------------------------------------------------------------------
 
@@ -481,8 +485,52 @@ class RepoTools:
             out = [line.removeprefix("./") for line in out]
         shown = out[: self.limits.max_grep_matches]
         omitted = len(out) - len(shown)
-        text = "\n".join(self._clip(line) for line in shown)
+        if self.grep_scope:
+            preloaded = {target: input_data} if input_data is not None else None
+            text = "\n".join(self._annotate_grep_matches(shown, preloaded))
+        else:
+            text = "\n".join(self._clip(line) for line in shown)
         return ToolResult(text=text, truncated=omitted > 0, omitted=omitted)
+
+    def _annotate_grep_matches(
+        self, lines: list[str], preloaded: dict[str, bytes] | None = None
+    ) -> list[str]:
+        spans_cache: dict[str, list[Span] | None] = {}
+        rendered: list[str] = []
+        for raw_line in lines:
+            clipped = self._clip(raw_line)
+            match = _GREP_ROW.match(raw_line)
+            if match is None:
+                rendered.append(clipped)
+                continue
+            rel_path = match.group(1)
+            if not rel_path.endswith(".py"):
+                rendered.append(clipped)
+                continue
+            if rel_path not in spans_cache:
+                spans_cache[rel_path] = self._load_python_spans(rel_path, preloaded)
+            spans = spans_cache[rel_path]
+            span = region_for_line(spans, int(match.group(2))) if spans is not None else None
+            if span is None:
+                rendered.append(clipped)
+                continue
+            rendered.append(f"{clipped}  [{_format_scope(span)}]")
+        return rendered
+
+    def _load_python_spans(
+        self, rel_path: str, preloaded: dict[str, bytes] | None
+    ) -> list[Span] | None:
+        if preloaded is not None and rel_path in preloaded:
+            data = preloaded[rel_path]
+        else:
+            try:
+                _canonical, data = self._read_file_with_path(rel_path)
+            except ToolError:
+                return None
+        try:
+            return find_spans(data)
+        except RegionError:
+            return None
 
     def format_line(self, line_no: int, line: str) -> str:
         """Renderuje numerowaną linię z przycięciem do `limits.max_line_chars`."""
@@ -505,6 +553,12 @@ def _find_rg() -> str:
             "albo `sudo apt-get install ripgrep` (Linux)"
         )
     return rg
+
+
+def _format_scope(span: Span) -> str:
+    kind = "funkcja" if span.kind == "function" else "klasa"
+    lines = f"linia {span.start}" if span.start == span.end else f"linie {span.start}–{span.end}"
+    return f"{kind} {span.name}, {lines}"
 
 
 def _require_int(name: str, value: object) -> None:
