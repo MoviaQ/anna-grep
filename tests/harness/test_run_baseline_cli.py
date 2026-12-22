@@ -381,3 +381,14 @@ def test_path_hints_results_name_and_agent_only(capsys) -> None:
     with pytest.raises(SystemExit):
         main(["--system", "rg", "--split", "dev-tune", "--path-hints"])
     assert "--path-hints" in capsys.readouterr().err
+
+
+def test_grep_rank_results_name_is_separate() -> None:
+    name = results_name("agent", "minicpm5-2b-q4_k_s", "dev-tune", None, "none", grep_rank=True)
+    assert name == "agent-minicpm5-2b-q4_k_s-dev-tune-path-none-grep-rank"
+
+
+def test_grep_rank_only_for_agent(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--grep-rank"])
+    assert "--grep-rank" in capsys.readouterr().err
