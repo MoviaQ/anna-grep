@@ -14,6 +14,8 @@ Limit wydatków `--max-usd` jest twardy: przed każdym zapytaniem rezerwujemy je
 najwyższy możliwy koszt i odmawiamy, gdy suma przekroczyłaby limit. Wydatki są w
 `<out>.usage.jsonl`, więc limit obejmuje też wznowienia. Awaria API albo brak środków
 przerywa przebieg wyjątkiem i nie zapisuje rekordu: to nie jest porażka modelu.
+Gdy dostawca policzy więcej niż rezerwacja, kwoty nie da się cofnąć: przebieg kończy się
+błędem. Drugim zabezpieczeniem jest limit wydatków po stronie dostawcy.
 """
 
 from __future__ import annotations
@@ -85,8 +87,8 @@ class TaskRejected(Exception):
 
 def check_token(token: str) -> None:
     """Token z białym albo nieASCII znakiem trafiłby w treść błędu nagłówka, a stamtąd do logu."""
-    if not (token.isascii() and token.isprintable()) or " " in token:
-        raise ValueError("HF_TOKEN ma spację, koniec linii albo inny niedozwolony znak")
+    if not token or not (token.isascii() and token.isprintable()) or " " in token:
+        raise ValueError("HF_TOKEN jest pusty albo ma spację, koniec linii lub inny zły znak")
 
 
 @dataclass(frozen=True)
@@ -150,16 +152,18 @@ def fetch_price(model: str, provider: str, open_url: Callable[..., Any] = _OPENE
     try:
         with open_url(f"{BASE_URL}/models", timeout=60) as response:
             listing = json.loads(response.read())
-    except (OSError, http.client.HTTPException, ValueError) as exc:
+    except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
         raise TeacherAbort(f"nie pobrano listy modeli: {type(exc).__name__}: {exc}") from None
     return price_from_listing(listing, model, provider)
 
 
 def _has_tool_calls(payload: Any) -> bool:
+    """Czy odpowiedź ma listę wywołań w kształcie API; inny kształt to awaria dostawcy."""
     try:
-        return bool(payload["choices"][0]["message"]["tool_calls"])
+        calls = payload["choices"][0]["message"]["tool_calls"]
     except (KeyError, IndexError, TypeError):
         return False
+    return isinstance(calls, list) and bool(calls) and all(isinstance(c, dict) for c in calls)
 
 
 class Ledger:
@@ -274,6 +278,8 @@ class TeacherPolicy:
         # Token ma co najmniej jeden bajt, więc liczba bajtów to górna granica wejścia.
         worst_case = self.price.cost(len(body), MAX_TOKENS)
         reservation, payload = self._send(body, worst_case)
+        if isinstance(payload, dict):
+            payload.pop("timings", None)  # pole llama.cpp; tu parser nie ma czego sprawdzać
         try:
             turn = parse_response(payload)
         except PolicyError as exc:
@@ -308,6 +314,11 @@ class TeacherPolicy:
             completion_tokens=turn.completion_tokens,
             reported_usd=reported,
         )
+        # Kwota wyższa niż rezerwacja mogła przebić limit: zapisana, ale przebieg nie jest udany.
+        if self.ledger.spent > self.ledger.max_usd:
+            raise TeacherAbort(
+                f"limit {self.ledger.max_usd} USD przekroczony: wydano {self.ledger.spent:.4f}"
+            )
         return turn
 
     def _redact(self, text: str) -> str:
@@ -350,7 +361,7 @@ class TeacherPolicy:
                     raise TaskRejected(error) from None
                 if exc.code not in RETRY_STATUS:
                     raise TeacherAbort(error) from None
-            except (OSError, http.client.HTTPException, ValueError) as exc:
+            except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
                 # Odpowiedź mogła powstać i zostać policzona, więc liczymy najgorszy przypadek.
                 error = self._redact(f"{type(exc).__name__}: {exc}")
                 self.ledger.settle(reservation, worst_case, note=error)
@@ -373,6 +384,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if error := sampling_error(args.samples, args.temperature):
         parser.error(error)
+    if not (math.isfinite(args.max_usd) and args.max_usd > 0):
+        parser.error("--max-usd musi być > 0")
     token = os.environ.get("HF_TOKEN")
     if not token:
         parser.error("brak HF_TOKEN w środowisku (uv run --env-file .env ...)")

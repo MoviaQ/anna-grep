@@ -117,10 +117,12 @@ def main(argv: list[str] | None = None) -> int:
         "--cache", type=Path, default=ROOT / "eval" / "cache", help="przypięte zbiory (Verified)"
     )
     args = parser.parse_args(argv)
-    same = args.out.resolve() == args.inp.resolve()
-    # `samefile` łapie też dowiązania i inną wielkość liter na macOS.
-    if same or (args.out.exists() and args.inp.exists() and args.out.samefile(args.inp)):
-        parser.error("--out nie może nadpisać --in: surowych przebiegów nie da się odtworzyć")
+    for flag, source in (("--in", args.inp), ("--gold", args.gold)):
+        # `samefile` łapie też dowiązania i inną wielkość liter na macOS.
+        if args.out.resolve() == source.resolve() or (
+            args.out.exists() and source.exists() and args.out.samefile(source)
+        ):
+            parser.error(f"--out nie może nadpisać {flag}")
     tasks = load_training_tasks(args.gold)
     # D-005: wzorzec wolno wykorzystać tylko na zadaniach rozłącznych z Verified.
     check_no_leak(tasks, load_verified_index(args.cache))

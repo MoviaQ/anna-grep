@@ -142,3 +142,9 @@ def test_main_refuses_to_overwrite_the_input_through_a_link(tmp_path: Path) -> N
                 str(tmp_path / "out.jsonl"),
             ]
         )
+
+
+def test_main_refuses_to_overwrite_the_gold(tmp_path: Path) -> None:
+    gold = tmp_path / "gold.jsonl"
+    with pytest.raises(SystemExit):
+        trim.main(["--in", str(tmp_path / "in.jsonl"), "--gold", str(gold), "--out", str(gold)])

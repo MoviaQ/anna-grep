@@ -12,6 +12,7 @@ import pytest
 from anna_grep.agent.loop import D020, run_episode
 from anna_grep.harness.run_baseline import AGENT_LIMITS
 from anna_grep.tools import RepoTools
+from anna_grep.train import teacher
 from anna_grep.train.teacher import (
     ATTEMPTS,
     Ledger,
@@ -426,3 +427,54 @@ def test_overflowing_cost_is_recorded_as_worst_case(tmp_path: Path) -> None:
 def test_reply_with_bom_is_read(tmp_path: Path) -> None:
     body = b"\xef\xbb\xbf" + _reply().getvalue()
     assert _policy(tmp_path, FakeApi(io.BytesIO(body)))([], [], "auto").tool_calls
+
+
+def test_cost_over_the_limit_aborts_after_recording_it(tmp_path: Path) -> None:
+    usage = {"prompt_tokens": 1, "completion_tokens": 1, "cost": 2.0}
+    policy = _policy(tmp_path, FakeApi(_reply(usage=usage)))
+    with pytest.raises(TeacherAbort, match="przekroczony"):
+        policy([], [], "auto")
+    assert Ledger(tmp_path / "usage.jsonl", 1.0).spent == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("max_usd", ["0", "-1", "nan", "inf"])
+def test_main_refuses_bad_limit_before_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, max_usd: str
+) -> None:
+    def fail(*args: Any) -> None:
+        raise AssertionError("sieć")
+
+    monkeypatch.setenv("HF_TOKEN", "t")
+    monkeypatch.setattr(teacher, "fetch_price", fail)
+    monkeypatch.setattr(teacher, "load_training_tasks", fail)
+    args = ["--teacher", "qwen4-35b", "--gold", "g", "--out", str(tmp_path / "o")]
+    with pytest.raises(SystemExit):
+        main([*args, "--max-usd", max_usd])
+
+
+@pytest.mark.parametrize("tool_calls", ["to nie lista", {"a": 1}, [1]])
+def test_wrong_tool_calls_shape_is_an_api_failure(tmp_path: Path, tool_calls: Any) -> None:
+    payload = {"choices": [{"message": {"tool_calls": tool_calls}}]}
+    api = FakeApi(io.BytesIO(json.dumps(payload).encode()))
+    with pytest.raises(TeacherAbort):
+        _policy(tmp_path, api)([], [], "auto")
+
+
+def test_empty_token_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="HF_TOKEN"):
+        TeacherPolicy("m", "", PRICE, Ledger(tmp_path / "u.jsonl", 1.0), 0, 0.0)
+
+
+def test_deeply_nested_json_is_an_api_failure(tmp_path: Path) -> None:
+    deep = b"[" * 200_000
+    api = FakeApi(*[io.BytesIO(deep) for _ in range(ATTEMPTS)])
+    with pytest.raises(TeacherAbort):
+        _policy(tmp_path, api)([], [], "auto")
+    with pytest.raises(TeacherAbort, match="listy modeli"):
+        fetch_price("m", "a", open_url=lambda url, timeout: io.BytesIO(deep))
+
+
+def test_llama_timings_in_reply_are_ignored(tmp_path: Path) -> None:
+    payload = {**json.loads(_reply().getvalue()), "timings": {"inne": "pole"}}
+    api = FakeApi(io.BytesIO(json.dumps(payload).encode()))
+    assert _policy(tmp_path, api)([], [], "auto").tool_calls
