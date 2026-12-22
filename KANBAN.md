@@ -48,14 +48,15 @@ Cel: model bez treningu częściej trafia we właściwe pliki i linie, bo narzę
 
 Zasady wspólne:
 
-- **Kolejność:** najpierw AG-010. Jego wynik ustala, które z AG-011–AG-014 robimy pierwsze i których nie robimy wcale. Dopiero potem AG-015.
+- **Kolejność:** najpierw AG-016 (wybór modelu bazowego), potem AG-010. Wynik AG-010 ustala, które z AG-011–AG-014 robimy pierwsze i których nie robimy wcale. Dopiero potem AG-015.
 - **Jedna zmiana na wariant**, za przełącznikiem domyślnie wyłączonym. Baseline `rg` (D-022) używa tego samego `RepoTools.grep`, więc jego wyniki muszą zostać identyczne.
-- **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015.
+- **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-010 | Diagnoza: gdzie model traci punkty | 🟢 Łatwe | Czeka na przebieg modelu bez treningu na `fresh`. Skrypt, który z zapisanych przebiegów liczy udział zadań: pliku nie było w żadnym wyniku; plik był, ale nie trafił do odpowiedzi; plik dobry, linie złe; ścieżka nie istnieje. Osobno: ile razy właściwy plik wypadł przez limit 50 trafień. Gotowe, gdy jest tabela i zalecana kolejność AG-011–AG-014. |
+| AG-016 | Dogrywka konkursu D-023: LFM3-1.7B i Qwen3.5-4B | 🟡 Średnie | Do zrobienia przed AG-010, bo zmiana modelu po treningu oznacza jego powtórkę. **Czeka na zgodę Macieja na pobranie** z Hugging Face: `LiquidAI/LFM3-1.7B-GGUF` (Q4_K_M, 1,10 GB; licencja LFM Open License v1.0 do sprawdzenia wobec D-010) i `unsloth/Qwen3.5-4B-GGUF` (Q4_K_S, 2,59 GB; ponad limit D-019, więc `reference_only`, a o limicie decyduje Maciej po wyniku). Sprawdzić, czy llama.cpp 6e782a1 obsługuje LFM3; aktualizacja wymaga powtórzenia pomiaru MiniCPM5-2B. Test dymny kroku odpowiedzi (prefill, D-038), potem `dev-select` (99 zadań) i różnica parami z MiniCPM5-2B. Zmieniamy model tylko, gdy dolna granica 95% CI różnicy F1 plików jest powyżej zera, a F1 linii nie spada. K2-Horizon-3.7B (3,16 GB) dopiero, gdy większy model okaże się wart podniesienia limitu. |
+| AG-010 | Diagnoza: gdzie model traci punkty | 🟢 Łatwe | Po AG-016 (diagnoza dotyczy wybranego modelu). Tylko `dev-tune` (50) i 120 odłożonych SWE-Gym; przebiegi MiniCPM5-2B są w `eval/results/sft-v3-v5/`. `fresh` zostaje nietknięty do AG-015. Skrypt, który z zapisanych przebiegów liczy udział zadań: pliku nie było w żadnym wyniku; plik był, ale nie trafił do odpowiedzi; plik dobry, linie złe; ścieżka nie istnieje. Osobno: ile razy właściwy plik wypadł przez limit 50 trafień. Gotowe, gdy jest tabela i zalecana kolejność AG-011–AG-014. |
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | 🟡 Średnie | Po AG-010. W [tools.py](src/anna_grep/tools.py) dla plików `.py` dopisać do trafienia nazwę i zakres linii funkcji lub klasy, np. `funkcja union, linie 920–944`. Zakresy liczy już `find_spans` w [regions.py](src/anna_grep/harness/regions.py), ale nie zmieniać tego pliku: wchodzi do odcisku D-030. Plik z błędem składni albo w innym języku: samo trafienie, jak dziś. Cel: F1 linii. |
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | 🟡 Średnie | Po AG-010. (1) `resolve` w [tools.py](src/anna_grep/tools.py): do błędu „nie ma takiej ścieżki” dodać do 3 najbliższych istniejących plików. (2) `finish` w [loop.py](src/anna_grep/agent/loop.py): gdy żadna pozycja nie jest poprawna, zwrócić powód z podpowiedzią i dać jedną próbę poprawki. Pętla nie podmienia ścieżki sama. Punkt (2) zmienia budżet D-020, więc wymaga wpisu w DECISIONS.md i **zgody Macieja**. Podpowiedzi tylko z repozytorium, bez `.git` i plików ignorowanych. |
 | AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
@@ -68,6 +69,7 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-ML-1 | Drugi trening SFT (`sft-v2`: `epochs=1`, `lr=2e-5`) i pomiar na `dev-tune` | 🟡 Średnie | Osobny tor ML (D-048). `sft-v1` (`lr=1e-4`, 2 epoki) dał regresję względem baseline; dane `c22695d` gotowe. |
 | AG-ML-2 | Trening GRPO po udanym SFT i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Czeka na zamrożenie narzędzi (AG-015). Warunek „najpierw dodatni SFT” (D-045, D-048) do ponownej decyzji Macieja. |
+| AG-ML-3 | ColGrep-Agent-2B z jego własnymi narzędziami na `fresh` | 🟡 Średnie | **Czeka na zgodę Macieja na instalację programu `colgrep`.** Dopiero to pokaże, ile dało RL firmy LightOn (D-058). W tym samym harnessie zmierzyć też zwykły MiniCPM5-2B. Pomiar tylko dla wiedzy o rywalu, bez strojenia naszych narzędzi na `fresh`. |
 | AG-INT-1 | Integracja `anna-grep locate` jako adapter `mode="enrich"` w `windup-gate` | 🟡 Średnie | Po stronie `windup-gate` (`WG-022`); kontrakt JSON `schema_version=1` gotowy w PR #14. |
 
 ## Przegląd
@@ -99,4 +101,5 @@ Zasady wspólne:
 
 ## Historia przekazania
 
+- 2026-12-22: Egzamin `fresh` i pomiar ColGrep-Agent-2B zapisane (D-058). Następny krok: AG-016, potem AG-010. Treści zgłoszeń do `fresh` (`eval/cache/fresh/problems.jsonl`, poza gitem) leżą lokalnie w głównym katalogu projektu na Macu Macieja; bez nich podział `fresh` się nie uruchomi.
 - 2026-12-20: Przeniesiono PR #16 na `main` jako PR #17 (`e299173`) oraz utworzono tablicę `KANBAN.md` w stylu `windup-gate/KANBAN.md` z 8 zadaniami rozwojowymi poza trenowaniem modelu (AG-001–AG-008) i backlogiem ML/integracji. Tylko dokumentacja; kod, dane i wagi bez zmian.

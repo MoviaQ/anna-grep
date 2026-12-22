@@ -48,6 +48,7 @@ from anna_grep.agent.loop import D020, Policy, episode_record, run_episode
 from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.answer import validate_answer
 from anna_grep.baselines.rg_baseline import run_rg_baseline
+from anna_grep.harness import fresh
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS, fetch
 from anna_grep.harness.path_example import (
@@ -63,6 +64,11 @@ log = logging.getLogger("run_baseline")
 # Systemy: rg (baseline bez modelu), agent (model przez llama.cpp) i oracle-agent
 # (sprawdzian harnessu: agent znający wzorzec, nie system do porównań).
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def gold_path(split: str) -> Path:
+    """Plik wzorca dla podziału: świeże zadania z GitHuba (`fresh`) mają osobny."""
+    return fresh.GOLD_PATH if split == fresh.SPLIT else ROOT / "eval" / "tasks" / "gold.jsonl"
 
 
 def problem_statements(dataset_key: str) -> dict[str, str]:
@@ -107,9 +113,10 @@ Body = Callable[[GoldTask, Path, str], dict[str, Any]]
 
 def run(body: Body, system: str, split: str, work_dir: Path, out: Path, max_tasks: int | None):
     """Uruchamia `body` dla zadań podziału; każdy rekord zapisuje od razu (dopisanie do pliku)."""
-    tasks = load_gold(ROOT / "eval" / "tasks" / "gold.jsonl", split)[:max_tasks]
-    statements = problem_statements("verified")
-    with (ROOT / "eval" / "tasks" / "gold.jsonl").open(encoding="utf-8") as fh:
+    gold = gold_path(split)
+    tasks = load_gold(gold, split)[:max_tasks]
+    statements = fresh.load_statements() if split == fresh.SPLIT else problem_statements("verified")
+    with gold.open(encoding="utf-8") as fh:
         base_commits = {r["instance_id"]: r["base_commit"] for r in map(json.loads, fh)}
     partial = out.with_name(out.name + ".part")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +215,9 @@ def results_name(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--system", required=True, choices=["rg", "oracle-agent", "agent"])
-    parser.add_argument("--split", required=True, choices=["dev-tune", "dev-select", "test"])
+    parser.add_argument(
+        "--split", required=True, choices=["dev-tune", "dev-select", "test", fresh.SPLIT]
+    )
     parser.add_argument("--model", choices=sorted(MODELS), help="dla --system agent")
     parser.add_argument("--llama-server", default="llama-server", help="ścieżka do llama-server")
     parser.add_argument(

@@ -18,7 +18,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from anna_grep.agent.llama import D033_CONTEXT, MODELS
+from anna_grep.agent.llama import D033_CONTEXT, PRODUCT_MODELS
 from anna_grep.agent.loop import D020, Budget
 from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.locate import (
@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     loc.add_argument(
         "--model",
         default=None,
-        help=f"Klucz przypiętego modelu ({', '.join(sorted(MODELS))}) albo własna nazwa",
+        help=f"Klucz przypiętego modelu ({', '.join(PRODUCT_MODELS)}) albo własna nazwa",
     )
     loc.add_argument(
         "--answer-prefill",
@@ -130,7 +130,12 @@ def build_parser() -> argparse.ArgumentParser:
         "serve", help="Uruchom llama-server z przypiętym modelem na 127.0.0.1 (do Ctrl+C)"
     )
     srv.set_defaults(run=_cmd_serve)
-    srv.add_argument("--model", required=True, choices=sorted(MODELS), help="Przypięty model")
+    srv.add_argument(
+        "--model",
+        required=True,
+        choices=PRODUCT_MODELS,
+        help="Przypięty model",
+    )
     srv.add_argument("--lora", type=Path, default=None, help="Adapter LoRA w GGUF")
     srv.add_argument("--lora-scale", type=float, default=1.0, help="Skala adaptera (z --lora)")
     srv.add_argument("--port", type=int, default=DEFAULT_PORT)

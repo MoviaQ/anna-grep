@@ -195,7 +195,11 @@ def test_fetch_model_refuses_pin_over_weight_limit(tmp_path: Path, monkeypatch) 
     assert not (tmp_path / "o__m").exists()
 
 
-@pytest.mark.parametrize("key", sorted(llama.MODELS))
+def test_only_the_rival_is_exempt_from_weight_limit() -> None:
+    assert [k for k, pin in llama.MODELS.items() if pin.reference_only] == ["colgrep-agent-2b-q8_0"]
+
+
+@pytest.mark.parametrize("key", sorted(k for k, p in llama.MODELS.items() if not p.reference_only))
 def test_pinned_models_fit_weight_limit(key: str) -> None:
     # D-019: limit dotyczy pliku wag; GB liczone dziesiętnie, jak w D-033 (1,107 GB).
     assert llama.MODELS[key].weights_size <= llama.MAX_WEIGHTS_BYTES

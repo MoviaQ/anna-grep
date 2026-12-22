@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from anna_grep.harness import checkout as checkout_module
 from anna_grep.harness.checkout import CheckoutError, checkout
 
 
@@ -43,3 +44,36 @@ def test_checkout_switches_commits_and_cleans(tmp_path: Path, origin) -> None:
 def test_checkout_refuses_bad_input(tmp_path: Path, repo: str, commit: str) -> None:
     with pytest.raises(CheckoutError):
         checkout(tmp_path, repo, commit)
+
+
+@pytest.mark.parametrize(("failures", "ok"), [(2, True), (3, False)])
+def test_shallow_race_is_retried_a_limited_number_of_times(monkeypatch, failures, ok) -> None:
+    calls = []
+
+    def flaky(cwd, *args, **kwargs):
+        calls.append(args)
+        if len(calls) <= failures:
+            raise checkout_module.CheckoutError(f"fatal: {checkout_module.SHALLOW_RACE}")
+        return ""
+
+    monkeypatch.setattr(checkout_module, "_git", flaky)
+    monkeypatch.setattr(checkout_module.time, "sleep", lambda _: None)
+    if ok:
+        checkout_module.fetch_commit(Path(), "a" * 40, 1)
+    else:
+        with pytest.raises(checkout_module.CheckoutError, match="shallow"):
+            checkout_module.fetch_commit(Path(), "a" * 40, 1)
+    assert len(calls) == 3
+
+
+def test_other_fetch_errors_are_not_retried(monkeypatch) -> None:
+    calls = []
+
+    def broken(cwd, *args, **kwargs):
+        calls.append(args)
+        raise checkout_module.CheckoutError("brak sieci")
+
+    monkeypatch.setattr(checkout_module, "_git", broken)
+    with pytest.raises(checkout_module.CheckoutError, match="brak sieci"):
+        checkout_module.fetch_commit(Path(), "a" * 40, 1)
+    assert len(calls) == 1

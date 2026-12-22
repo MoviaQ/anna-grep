@@ -1,0 +1,49 @@
+{
+  "system": "agent-colgrep-agent-2b-q8_0",
+  "split": "dev-tune",
+  "max_tasks": null,
+  "anna_grep_commit": "0db533b28e9969cc9f15d51f6d03328b7f17b053-dirty",
+  "host": {
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_count": 12
+  },
+  "model": {
+    "source": {
+      "repo": "lightonai/colgrep-agent-2B-GGUF",
+      "revision": "c2e69958d03af9188af9ebf89582f8887f0bf534",
+      "file": "colgrep-agent-2B-Q8_0.gguf",
+      "sha256": "f238da91e6e95b1de1aaf7fefdacd6db8eb47edb60ee038d3a6a6642e9a97ccf",
+      "size": 2679710912
+    },
+    "quantization": null,
+    "answer_prefill": "<function name=\"finish\">",
+    "note": "kwantyzacja autorów (LightOn); trenowany z innymi narzędziami niż nasze",
+    "reference_only": true
+  },
+  "llama_server_version": "version: 1.1.1-dev (build 13093, commit 6e782a1e6)\nbuilt with AppleClang 21.0.0.21000334 for Darwin arm64",
+  "server": {
+    "context": 32768,
+    "threads": 12,
+    "extra_args": []
+  },
+  "policy": {
+    "max_tokens": 1024,
+    "temperature": 0.0,
+    "seed": 0,
+    "enable_thinking": false
+  },
+  "budget": {
+    "max_tool_turns": 4,
+    "max_calls_per_turn": 8
+  },
+  "tool_limits": {
+    "max_read_lines": 200,
+    "max_grep_matches": 50,
+    "max_glob_results": 100,
+    "max_line_chars": 300,
+    "grep_timeout_s": 10.0,
+    "glob_timeout_s": 10.0
+  },
+  "path_example": "none"
+}
