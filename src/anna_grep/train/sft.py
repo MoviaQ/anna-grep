@@ -1,6 +1,8 @@
 """Trening SFT (LoRA) MiniCPM5-2B na przebiegach wybranych przez `select`.
 
-Wejście: pliki z `anna_grep.train.select` (`{"instance_id", "messages", "tools"}`).
+Wejście: pliki z `anna_grep.train.select` (`{"instance_id", "messages", "tools"}`), także
+spakowane gzipem (`.gz`). `--data-sha256` (jedna suma na plik, liczona po rozpakowaniu)
+odmawia treningu na innych danych; ta sama suma trafia do meta.
 Cała rozmowa to jedna sekwencja; strata liczy się tylko na odpowiedziach modelu
 (tury `assistant`), nie na prompcie, zgłoszeniu ani wynikach narzędzi.
 
@@ -31,7 +33,9 @@ Uruchomienie (GPU, np. Colab):
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import logging
 import statistics
@@ -61,30 +65,49 @@ class SFTDataError(Exception):
     """Dane SFT nie dają się zamienić na przykład zgodny z inferencją; odmawiamy."""
 
 
-def load_records(paths: Sequence[Path]) -> list[dict[str, Any]]:
-    """Rekordy ze wszystkich plików, w kolejności; identyczny rekord liczy się raz."""
+def load_data(
+    paths: Sequence[Path], expected: Sequence[str] | None = None
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Rekordy ze wszystkich plików i suma SHA-256 treści każdego (po rozpakowaniu `.gz`).
+
+    Identyczny rekord liczy się raz. `expected` to sumy w kolejności `paths`; inna suma to odmowa.
+    """
+    if expected is not None and len(expected) != len(paths):
+        raise SFTDataError(f"{len(expected)} sum SHA-256 na {len(paths)} plików danych")
     records: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for path in paths:
-        with path.open(encoding="utf-8") as fh:
-            for number, line in enumerate(fh, 1):
-                if not line.strip():
-                    continue
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    raise SFTDataError(f"{path}:{number}: zły JSON: {exc.msg}") from None
-                if not isinstance(record, dict):
-                    raise SFTDataError(f"{path}:{number}: rekord nie jest obiektem")
-                for key in REQUIRED:
-                    if key not in record:
-                        raise SFTDataError(f"{path}:{number}: brak pola {key!r}")
-                identity = json.dumps(record, sort_keys=True)
-                if identity in seen:
-                    continue
-                seen.add(identity)
-                records.append(record)
-    return records
+    hashes: dict[str, str] = {}
+    for index, path in enumerate(paths):
+        content = path.read_bytes()
+        if path.suffix == ".gz":
+            content = gzip.decompress(content)
+        digest = hashlib.sha256(content).hexdigest()
+        if expected is not None and digest != expected[index]:
+            raise SFTDataError(f"{path}: suma SHA-256 {digest}, oczekiwana {expected[index]}")
+        hashes[str(path)] = digest
+        for number, line in enumerate(io.StringIO(content.decode("utf-8"), newline=None), 1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise SFTDataError(f"{path}:{number}: zły JSON: {exc.msg}") from None
+            if not isinstance(record, dict):
+                raise SFTDataError(f"{path}:{number}: rekord nie jest obiektem")
+            for key in REQUIRED:
+                if key not in record:
+                    raise SFTDataError(f"{path}:{number}: brak pola {key!r}")
+            identity = json.dumps(record, sort_keys=True)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            records.append(record)
+    return records, hashes
+
+
+def load_records(paths: Sequence[Path]) -> list[dict[str, Any]]:
+    """Same rekordy z `load_data`."""
+    return load_data(paths)[0]
 
 
 def _target_split(text: str) -> tuple[str, str]:
@@ -170,7 +193,7 @@ def build_masked_example(
     return example, len(turns), n_tokens
 
 
-def _renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
+def chat_renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
     """Szablon czatu jak w llama-server (D033: `enable_thinking=False`)."""
 
     def render(messages: list[dict[str, Any]], add_generation_prompt: bool) -> str:
@@ -185,8 +208,9 @@ def _renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
     return render
 
 
-def _sha256(paths: Sequence[Path]) -> dict[str, str]:
-    return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+# `notebooks/sft_colab.ipynb` importuje starą nazwę i jest przypięty do commita sprzed zmiany;
+# alias sprawia, że podniesienie `COMMIT` go nie zepsuje.
+_renderer = chat_renderer
 
 
 def _versions() -> dict[str, str]:
@@ -202,6 +226,9 @@ def _write_meta(path: Path, meta: Mapping[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--data", required=True, nargs="+", type=Path, help="pliki z `select`")
+    parser.add_argument(
+        "--data-sha256", nargs="+", help="oczekiwane sumy plików z --data, po rozpakowaniu"
+    )
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--max-tokens", type=int, default=16384)
     parser.add_argument("--epochs", type=float, default=2.0)
@@ -216,17 +243,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
+    records, data_hashes = load_data(args.data, args.data_sha256)
+
     from transformers import AutoTokenizer  # pyright: ignore[reportMissingImports]
 
     tokenizer = AutoTokenizer.from_pretrained(HF_REPO, revision=HF_REVISION)
-
-    records = load_records(args.data)
 
     def encode(text: str) -> list[int]:
         return tokenizer(text, add_special_tokens=False)["input_ids"]
 
     built = [
-        build_masked_example(r["messages"], _renderer(tokenizer, r["tools"]), encode)
+        build_masked_example(r["messages"], chat_renderer(tokenizer, r["tools"]), encode)
         for r in records
     ]
     kept_built = [item for item in built if len(item[0]["input_ids"]) <= args.max_tokens]
@@ -254,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     meta: dict[str, Any] = {
         "base": {"repo": HF_REPO, "revision": HF_REVISION},
-        "data": _sha256(args.data),
+        "data": data_hashes,
         "stats": stats,
         "hyperparameters": {
             k: getattr(args, k)
