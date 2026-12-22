@@ -2,22 +2,33 @@
 
 import contextlib
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from anna_grep.agent.loop import AssistantTurn, ToolCall, ToolChoice
+from anna_grep.answer import Location
+from anna_grep.baselines.rg_baseline import RgResult
 from anna_grep.harness import run_baseline
 from anna_grep.harness.path_example import UnknownPathExampleMode
 from anna_grep.harness.run_baseline import (
     AGENT_LIMITS,
+    _rg_record,
     agent_record,
+    git_commit,
     lora_server_args,
     main,
+    problem_statements,
     results_name,
+    run,
 )
-from anna_grep.tools import RepoTools
+from anna_grep.harness.scoring import GoldTask
+from anna_grep.limits import RG_LIMITS
+from anna_grep.tools import RepoTools, ToolError
 
 
 def test_agent_results_name_contains_the_variant() -> None:
@@ -234,3 +245,131 @@ def test_main_records_the_scale_and_passes_it_to_the_server(tmp_path: Path, monk
 def test_fresh_split_has_its_own_gold() -> None:
     assert run_baseline.gold_path("fresh").name == "gold_fresh.jsonl"
     assert run_baseline.gold_path("dev-tune").name == "gold.jsonl"
+
+
+# --- pozostałe ścieżki CLI, zapisu i obsługi błędów ----------------------------------------
+
+
+def test_problem_statements_reads_parquet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    parquet_path = tmp_path / "verified.parquet"
+    pq.write_table(
+        pa.table({"instance_id": ["a-1", "b-2"], "problem_statement": ["bug 1", "bug 2"]}),
+        parquet_path,
+    )
+    monkeypatch.setattr(run_baseline, "ROOT", tmp_path)
+    monkeypatch.setattr(run_baseline, "fetch", lambda _pin, _cache: parquet_path)
+    assert problem_statements("verified") == {"a-1": "bug 1", "b-2": "bug 2"}
+
+
+def test_rg_record_ok_empty_and_tool_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    tools = RepoTools(tmp_path, RG_LIMITS)
+
+    monkeypatch.setattr(
+        run_baseline,
+        "run_rg_baseline",
+        lambda _t, _s: RgResult(
+            locations=[Location("a.py", 1, 1)], terms=["x"], dropped_terms=[], notes=[]
+        ),
+    )
+    ok = _rg_record(tools, "bug")
+    assert ok["status"] == "ok" and ok["locations"] == [["a.py", 1, 1]]
+
+    monkeypatch.setattr(
+        run_baseline,
+        "run_rg_baseline",
+        lambda _t, _s: RgResult(locations=[], terms=[], dropped_terms=[], notes=[]),
+    )
+    empty = _rg_record(tools, "bug")
+    assert empty["status"] == "failed" and "pusta odpowiedź" in empty["reason"]
+
+    def raise_tool_error(_t: RepoTools, _s: str) -> RgResult:
+        raise ToolError("rg padło")
+
+    monkeypatch.setattr(run_baseline, "run_rg_baseline", raise_tool_error)
+    err = _rg_record(tools, "bug")
+    assert err["status"] == "failed" and err["reason"] == "rg padło"
+
+
+def test_run_writes_jsonl_and_counts_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gold_path = tmp_path / "eval" / "tasks" / "gold.jsonl"
+    gold_path.parent.mkdir(parents=True)
+    gold_path.write_text(
+        "\n".join(
+            [
+                json.dumps({"instance_id": "t-1", "repo": "o/r", "base_commit": "0" * 40}),
+                json.dumps({"instance_id": "t-2", "repo": "o/r", "base_commit": "1" * 40}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tasks = [
+        GoldTask(instance_id="t-1", repo="o/r", split="dev-tune", files=()),
+        GoldTask(instance_id="t-2", repo="o/r", split="dev-tune", files=()),
+    ]
+    monkeypatch.setattr(run_baseline, "ROOT", tmp_path)
+    monkeypatch.setattr(run_baseline, "load_gold", lambda _p, _s: tasks)
+    monkeypatch.setattr(
+        run_baseline, "problem_statements", lambda _k: {"t-1": "opis 1", "t-2": "opis 2"}
+    )
+    monkeypatch.setattr(run_baseline, "checkout", lambda work, _repo, commit: work / commit)
+
+    out = tmp_path / "eval" / "results" / "rg-dev-tune.predictions.jsonl"
+    responses = {"opis 1": {"status": "ok", "locations": []}, "opis 2": {"status": "failed"}}
+    run(lambda _t, _tree, st: responses[st], "rg", "dev-tune", tmp_path / "work", out, None)
+
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["status"] for r in rows] == ["ok", "failed"]
+    assert not out.with_name(out.name + ".part").exists()
+
+
+def test_git_commit_clean_and_dirty(monkeypatch: pytest.MonkeyPatch) -> None:
+    outputs = iter(["deadbeef\n", ""])
+    monkeypatch.setattr(
+        run_baseline.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, stdout=next(outputs), stderr=""),
+    )
+    assert git_commit() == "deadbeef"
+
+    outputs_dirty = iter(["deadbeef\n", " M file.py\n"])
+    monkeypatch.setattr(
+        run_baseline.subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(
+            [], 0, stdout=next(outputs_dirty), stderr=""
+        ),
+    )
+    assert git_commit() == "deadbeef-dirty"
+
+
+def test_main_refuses_closed_test_split_and_model_mismatch(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "test"])
+    assert "D-026" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--model", "minicpm5-2b-q4_k_s"])
+    assert "--model" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("system", ["rg", "oracle-agent"])
+def test_main_runs_rg_and_oracle_and_writes_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    (tmp_path / "eval" / "results").mkdir(parents=True)
+    seen: list[str] = []
+
+    monkeypatch.setattr(run_baseline, "ROOT", tmp_path)
+    monkeypatch.setattr(run_baseline, "git_commit", lambda: "abc123")
+    monkeypatch.setattr(run_baseline, "run", lambda _body, name, *_rest: seen.append(name))
+
+    assert main(["--system", system, "--split", "dev-tune"]) == 0
+    assert seen == [system]
+    meta_path = tmp_path / "eval" / "results" / f"{system}-dev-tune.meta.json"
+    assert json.loads(meta_path.read_text(encoding="utf-8"))["system"] == system
