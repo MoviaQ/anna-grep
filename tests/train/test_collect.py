@@ -147,7 +147,7 @@ def test_zbieranie_zapisuje_pelny_rekord(tmp_path: Path) -> None:
     tasks = _tasks()
     out = tmp_path / "samples.jsonl"
     calls, result = _run_collect(tasks, _repo(tmp_path), out, samples=2)
-    assert result == {"new": 4, "skipped": 0}
+    assert result == {"new": 4, "skipped": 0, "rejected": 0}
     assert calls == [(7, 0.0), (8, 0.8), (7, 0.0), (8, 0.8)]
     records = _read_lines(out)
     assert [(r["instance_id"], r["sample"]) for r in records] == [
@@ -192,7 +192,7 @@ def test_wznowienie_pomija_zapisane_pary(tmp_path: Path) -> None:
         model=MODEL,
         checkout_fn=lambda work_dir, name, commit: repo,
     )
-    assert result == {"new": 0, "skipped": 4}
+    assert result == {"new": 0, "skipped": 4, "rejected": 0}
     assert out.read_text("utf-8") == before
 
 
@@ -203,7 +203,7 @@ def test_dopisuje_tylko_brakujaca_probe(tmp_path: Path) -> None:
     _run_collect(tasks, repo, out, samples=1)
     assert len(_read_lines(out)) == 2
     calls, result = _run_collect(tasks, repo, out, samples=2)
-    assert result == {"new": 2, "skipped": 2}
+    assert result == {"new": 2, "skipped": 2, "rejected": 0}
     assert calls == [(8, 0.8), (8, 0.8)]
     records = _read_lines(out)
     assert len(records) == 4
@@ -393,7 +393,7 @@ def test_wznowienie_po_ucietej_ostatniej_linii(tmp_path: Path) -> None:
     lines = out.read_text("utf-8").splitlines(keepends=True)
     out.write_text(lines[0] + lines[1][: len(lines[1]) // 2], "utf-8")
     _calls, result = _run_collect(tasks, repo, out, samples=1)
-    assert result == {"new": 1, "skipped": 1}
+    assert result == {"new": 1, "skipped": 1, "rejected": 0}
     assert [(r["instance_id"], r["sample"]) for r in _read_lines(out)] == [
         ("train__a-1", 0),
         ("train__b-2", 0),
@@ -506,3 +506,55 @@ def test_pusty_plik_gold_to_blad(tmp_path: Path) -> None:
     gold = _write_gold(tmp_path / "gold.jsonl", [])
     with pytest.raises(TrainingDataError, match="brak kwalifikowanych"):
         load_training_tasks(gold)
+
+
+class _Refused(Exception):
+    pass
+
+
+def _collect_refusing(tmp_path: Path, refused: set[int], count: int) -> dict[str, int]:
+    base = _tasks()[0]
+    tasks = [
+        TrainingTask(
+            gold_task_from_record(_gold_record(f"train__t-{i}", "pkg/mod.py", 5, 6, 5)),
+            base.base_commit,
+        )
+        for i in range(count)
+    ]
+    started: list[int] = []
+
+    def checkout_fn(work_dir: Path, name: str, commit: str) -> Path:
+        started.append(len(started))
+        return tmp_path
+
+    def policy_for(seed: int, temperature: float):
+        def policy(messages, tools, tool_choice) -> AssistantTurn:
+            if started[-1] in refused:
+                raise _Refused("HTTP 400")
+            return AssistantTurn(content="nie wiem", tool_calls=[])
+
+        return policy
+
+    return collect(
+        tasks,
+        _statements(tasks),
+        policy_for,
+        tmp_path,
+        tmp_path / "out.jsonl",
+        1,
+        0.0,
+        0,
+        model=MODEL,
+        checkout_fn=checkout_fn,
+        task_errors=(_Refused,),
+    )
+
+
+def test_refused_task_is_skipped_without_a_record(tmp_path: Path) -> None:
+    assert _collect_refusing(tmp_path, {0}, 2) == {"new": 1, "skipped": 0, "rejected": 1}
+    assert [r["instance_id"] for r in _read_lines(tmp_path / "out.jsonl")] == ["train__t-1"]
+
+
+def test_refusals_in_a_row_stop_the_run(tmp_path: Path) -> None:
+    with pytest.raises(_Refused):
+        _collect_refusing(tmp_path, {0, 1, 2}, 5)

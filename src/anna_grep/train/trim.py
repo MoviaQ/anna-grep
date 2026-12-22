@@ -117,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         "--cache", type=Path, default=ROOT / "eval" / "cache", help="przypięte zbiory (Verified)"
     )
     args = parser.parse_args(argv)
+    if args.out.resolve() == args.inp.resolve():
+        parser.error("--out nie może nadpisać --in: surowych przebiegów nie da się odtworzyć")
     tasks = load_training_tasks(args.gold)
     # D-005: wzorzec wolno wykorzystać tylko na zadaniach rozłącznych z Verified.
     check_no_leak(tasks, load_verified_index(args.cache))

@@ -63,6 +63,10 @@ PROVIDER = "deepinfra"
 MAX_TOKENS = 8192  # razem z rozumowaniem, które nie trafia do historii
 ATTEMPTS = 4
 RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+# Odrzucone jest samo zapytanie (np. za długi kontekst): dotyczy zadania, nie całego API.
+REJECTED_STATUS = frozenset({400, 413, 422})
+# Dostawca kończy odpowiedź 200 tak, gdy zawiódł albo ją zablokował: to nie błąd modelu.
+PROVIDER_FAILURE_REASONS = frozenset({"error", "content_filter"})
 # Przekierowanie wysłałoby token pod inny adres, więc 3xx to błąd.
 _OPENER = urllib.request.build_opener(NoRedirectHandler)
 
@@ -72,6 +76,16 @@ class TeacherAbort(Exception):
 
     Celowo nie dziedziczy po `PolicyError`: pętla zapisałaby awarię API jako porażkę modelu.
     """
+
+
+class TaskRejected(Exception):
+    """API odrzuciło zapytanie tego zadania. Zadanie zostaje bez rekordu, przebieg idzie dalej."""
+
+
+def check_token(token: str) -> None:
+    """Token z białym albo nieASCII znakiem trafiłby w treść błędu nagłówka, a stamtąd do logu."""
+    if not (token.isascii() and token.isprintable()) or " " in token:
+        raise ValueError("HF_TOKEN ma spację, koniec linii albo inny niedozwolony znak")
 
 
 @dataclass(frozen=True)
@@ -215,6 +229,9 @@ class TeacherPolicy:
     sleep: Callable[[float], None] = time.sleep
     timeout: float = 300.0
 
+    def __post_init__(self) -> None:
+        check_token(self.token)
+
     def __call__(
         self,
         messages: list[dict[str, Any]],
@@ -241,6 +258,10 @@ class TeacherPolicy:
             # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
             self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {exc}")
             raise TeacherAbort(f"nieoczekiwana odpowiedź API: {exc}") from None
+        if turn.finish_reason in PROVIDER_FAILURE_REASONS:
+            note = f"dostawca zakończył odpowiedź: {turn.finish_reason}"
+            self.ledger.settle(reservation, worst_case, note=note)
+            raise TeacherAbort(note)
         if turn.prompt_tokens is None or turn.completion_tokens is None:
             self.ledger.settle(reservation, worst_case, note="brak usage")
             raise TeacherAbort("odpowiedź bez liczby tokenów, nie da się policzyć kosztu")
@@ -272,9 +293,17 @@ class TeacherPolicy:
                 with self.open_url(request, timeout=self.timeout) as response:
                     return reservation, json.loads(response.read())
             except urllib.error.HTTPError as exc:
-                # Odmowa serwera: nic nie wygenerował, więc zwalniamy rezerwację.
-                self.ledger.settle(reservation, 0.0, note=f"HTTP {exc.code}")
-                error = f"HTTP {exc.code}: {exc.read()[:300].decode('utf-8', 'replace')}"
+                # 4xx to odmowa przed generowaniem. Przy 408 i 5xx dostawca mógł już policzyć
+                # odpowiedź, więc zostaje najgorszy przypadek.
+                billed = worst_case if exc.code == 408 or exc.code >= 500 else 0.0
+                self.ledger.settle(reservation, billed, note=f"HTTP {exc.code}")
+                try:
+                    detail = exc.read()[:300].decode("utf-8", "replace")
+                except (OSError, http.client.HTTPException) as read_error:
+                    detail = f"treść błędu nieczytelna ({type(read_error).__name__})"
+                error = f"HTTP {exc.code}: {detail}"
+                if exc.code in REJECTED_STATUS:
+                    raise TaskRejected(error) from None
                 if exc.code not in RETRY_STATUS:
                     raise TeacherAbort(error) from None
             except (OSError, http.client.HTTPException, ValueError) as exc:
@@ -303,6 +332,10 @@ def main(argv: list[str] | None = None) -> int:
     token = os.environ.get("HF_TOKEN")
     if not token:
         parser.error("brak HF_TOKEN w środowisku (uv run --env-file .env ...)")
+    try:
+        check_token(token)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     tasks = load_training_tasks(args.gold)
     check_no_leak(tasks, load_verified_index(args.cache))
@@ -327,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         return TeacherPolicy(model, token, price, ledger, seed, temperature)
 
     try:
-        collect(
+        result = collect(
             tasks,
             statements,
             policy_for,
@@ -337,13 +370,14 @@ def main(argv: list[str] | None = None) -> int:
             args.temperature,
             args.seed_base,
             model=model,
+            task_errors=(TaskRejected,),
         )
-    except TeacherAbort as exc:
+    except (TeacherAbort, TaskRejected) as exc:
         log.error("przerwano: %s", exc)
         return 1
     finally:
         log.info("wydano najwyżej %.4f USD z %.2f", ledger.spent, ledger.max_usd)
-    return 0
+    return 1 if result["rejected"] else 0
 
 
 if __name__ == "__main__":

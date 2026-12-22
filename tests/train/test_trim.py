@@ -120,3 +120,9 @@ def test_broken_record_is_a_data_error_with_position(
     _write(tmp_path / "in.jsonl", {**_record([["a.py", 4, 6]]), **broken})
     with pytest.raises(TrainingDataError, match=r"in\.jsonl.*rekord 1"):
         trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl")
+
+
+def test_main_refuses_to_overwrite_the_input(tmp_path: Path) -> None:
+    path = str(tmp_path / "in.jsonl")
+    with pytest.raises(SystemExit):
+        trim.main(["--in", path, "--gold", "g", "--out", path])

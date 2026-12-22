@@ -16,6 +16,7 @@ from anna_grep.train.teacher import (
     ATTEMPTS,
     Ledger,
     Price,
+    TaskRejected,
     TeacherAbort,
     TeacherPolicy,
     fetch_price,
@@ -90,7 +91,7 @@ def test_retries_transient_error(tmp_path: Path) -> None:
     assert len(api.requests) == 2
 
 
-@pytest.mark.parametrize("code", [302, 401, 402, 400])
+@pytest.mark.parametrize("code", [302, 401, 402])
 def test_permanent_error_aborts_without_retry(tmp_path: Path, code: int) -> None:
     api = FakeApi(_http_error(code))
     with pytest.raises(TeacherAbort, match=str(code)):
@@ -273,3 +274,59 @@ def test_ledger_reads_entries_without_reservation_id(tmp_path: Path) -> None:
     path = tmp_path / "usage.jsonl"
     path.write_text('{"usd": 0.1}\n{"usd": 0.2, "note": "stary format"}\n', "utf-8")
     assert Ledger(path, 1.0).spent == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize("code", [408, 500, 503, 504])
+def test_server_error_keeps_worst_case(tmp_path: Path, code: int) -> None:
+    policy = _policy(tmp_path, FakeApi(*[_http_error(code) for _ in range(ATTEMPTS)]))
+    with pytest.raises(TeacherAbort):
+        policy([], [], "auto")
+    assert policy.ledger.spent >= ATTEMPTS * PRICE.cost(0, 8192)
+
+
+def test_rate_limit_is_not_charged(tmp_path: Path) -> None:
+    policy = _policy(tmp_path, FakeApi(*[_http_error(429) for _ in range(ATTEMPTS)]))
+    with pytest.raises(TeacherAbort):
+        policy([], [], "auto")
+    assert policy.ledger.spent == 0
+
+
+def test_unreadable_error_body_is_still_handled(tmp_path: Path) -> None:
+    class Broken(io.BytesIO):
+        def read(self, *args: Any) -> bytes:
+            raise ConnectionResetError
+
+    errors = [
+        urllib.error.HTTPError("https://x", 503, "err", Message(), Broken())
+        for _ in range(ATTEMPTS)
+    ]
+    with pytest.raises(TeacherAbort, match="503"):
+        _policy(tmp_path, FakeApi(*errors))([], [], "auto")
+
+
+@pytest.mark.parametrize("token", ["tajne\r", "ta jne", "tajne\n", "tąjne"])
+def test_token_with_bad_characters_is_refused_without_echo(tmp_path: Path, token: str) -> None:
+    ledger = Ledger(tmp_path / "usage.jsonl", 1.0)
+    with pytest.raises(ValueError, match="HF_TOKEN") as info:
+        TeacherPolicy("m", token, PRICE, ledger, 0, 0.0)
+    assert "jne" not in str(info.value)
+
+
+@pytest.mark.parametrize("reason", ["error", "content_filter"])
+def test_provider_failure_in_200_aborts(tmp_path: Path, reason: str) -> None:
+    payload = {
+        "choices": [{"message": {"content": None}, "finish_reason": reason}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 0},
+    }
+    policy = _policy(tmp_path, FakeApi(io.BytesIO(json.dumps(payload).encode())))
+    with pytest.raises(TeacherAbort, match=reason):
+        policy([], [], "auto")
+    assert policy.ledger.spent > 0
+
+
+@pytest.mark.parametrize("code", [400, 413, 422])
+def test_rejected_request_concerns_only_the_task(tmp_path: Path, code: int) -> None:
+    api = FakeApi(_http_error(code))
+    with pytest.raises(TaskRejected, match=str(code)):
+        _policy(tmp_path, api)([], [], "auto")
+    assert len(api.requests) == 1

@@ -295,6 +295,8 @@ def sample_record(
     }
 
 
+# Tyle odrzuconych zadań z rzędu znaczy, że zawodzi konfiguracja, a nie pojedyncze zadanie.
+MAX_REJECTED_IN_A_ROW = 3
 PolicyFor = Callable[[int, float], Policy]
 CheckoutFn = Callable[[Path, str, str], Path]
 
@@ -312,18 +314,21 @@ def collect(
     model: str,
     limits: Limits = AGENT_LIMITS,
     checkout_fn: CheckoutFn = checkout,
+    task_errors: tuple[type[Exception], ...] = (),
 ) -> dict[str, int]:
     """Przebiegi na wszystkich parach (zadanie, próba), które nie są jeszcze w `out`.
 
     Każdy rekord jest dopisywany i wypychany na dysk od razu, więc przerwany przebieg
     wznawia się bez powtarzania policzonych par. `policy_for(seed, temperature)` buduje
     politykę próby (`seed = seed_base + k`). Treść zgłoszenia pochodzi z `statements`;
-    brak wpisu dla zadania to błąd danych. Zwraca liczbę nowych i pominiętych par.
+    brak wpisu dla zadania to błąd danych. Wyjątek z `task_errors` zostawia parę bez
+    rekordu (wznowienie spróbuje jeszcze raz), a `MAX_REJECTED_IN_A_ROW` z rzędu przerywa.
+    Zwraca liczbę nowych, pominiętych i odrzuconych par.
     """
     if error := sampling_error(samples, temperature):
         raise ValueError(error)
     done = _resume_pairs(out, model)
-    new = skipped = 0
+    new = skipped = rejected = in_a_row = 0
     for task in tasks:
         statement = statements.get(task.instance_id)
         if not isinstance(statement, str) or not statement.strip():
@@ -341,7 +346,16 @@ def collect(
             seed = seed_base + sample
             temp = _sample_temperature(sample, temperature)
             policy = policy_for(seed, temp)
-            episode = run_episode(policy, tools, statement, D020)
+            try:
+                episode = run_episode(policy, tools, statement, D020)
+            except task_errors as exc:
+                rejected += 1
+                in_a_row += 1
+                log.error("%s sample=%d: odrzucone, bez rekordu: %s", task.instance_id, sample, exc)
+                if in_a_row >= MAX_REJECTED_IN_A_ROW:
+                    raise
+                continue
+            in_a_row = 0
             record = sample_record(episode, task, sample, seed, temp, model)
             _append(out, record)
             new += 1
@@ -356,8 +370,14 @@ def collect(
                 record["tool_turns"],
                 record["file_f1"],
             )
-    log.info("zapisano %s: %d nowych przebiegów, %d pominięto (już były)", out, new, skipped)
-    return {"new": new, "skipped": skipped}
+    log.info(
+        "zapisano %s: %d nowych przebiegów, %d pominięto (już były), %d odrzucono",
+        out,
+        new,
+        skipped,
+        rejected,
+    )
+    return {"new": new, "skipped": skipped, "rejected": rejected}
 
 
 def llama_policies(base_url: str, model_key: str) -> PolicyFor:
