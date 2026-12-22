@@ -1,5 +1,10 @@
 """CLI pakietu `anna-grep`: czysty JSON na `stdout`, błędy konfiguracji na `stderr`.
 
+`serve` wystawia przypięty model na lokalnym `llama-server` (moduł `serve`).
+
+Kody wyjścia dla `serve`: `0` po zatrzymaniu sygnałem, `1` po awarii pobierania albo serwera,
+`2` przy błędnych argumentach.
+
 Kody wyjścia dla `locate`:
 - `0`: poprawny wynik JSON (`status` to `ok` albo `abstained`),
 - `1`: awaria wykonania (`status` to `failed`, JSON nadal na `stdout`),
@@ -13,7 +18,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from anna_grep.agent.llama import MODELS
+from anna_grep.agent.llama import D033_CONTEXT, MODELS
 from anna_grep.agent.loop import D020, Budget
 from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.locate import (
@@ -23,6 +28,7 @@ from anna_grep.locate import (
     LocateOptions,
     locate,
 )
+from anna_grep.serve import DEFAULT_MODELS_DIR, DEFAULT_PORT, serve
 from anna_grep.tools import ToolError
 
 
@@ -58,6 +64,21 @@ def _cmd_locate(args: argparse.Namespace) -> int:
     return 1 if result.status == "failed" else 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    return serve(
+        args.model,
+        lora=args.lora,
+        lora_scale=args.lora_scale,
+        port=args.port,
+        llama_server=args.llama_server,
+        llama_quantize=args.llama_quantize,
+        models_dir=args.models_dir,
+        context=args.context,
+        threads=args.threads,
+        log_path=args.log,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="anna-grep")
     commands = root.add_subparsers(dest="command", required=True)
@@ -65,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     loc = commands.add_parser(
         "locate", help="Znajdź pliki i zakresy linii dla jednego zapytania (JSON na stdout)"
     )
+    loc.set_defaults(run=_cmd_locate)
     loc.add_argument("--workspace", type=Path, required=True, help="Ścieżka do repozytorium")
     loc.add_argument("--query", required=True, help="Opis zadania albo `-` aby wczytać ze stdin")
     loc.add_argument("--mode", choices=("agent", "rg"), default="agent")
@@ -96,6 +118,29 @@ def build_parser() -> argparse.ArgumentParser:
     loc.add_argument("--max-calls-per-turn", type=int, default=D020.max_calls_per_turn)
     loc.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     loc.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT_S)
+
+    srv = commands.add_parser(
+        "serve", help="Uruchom llama-server z przypiętym modelem na 127.0.0.1 (do Ctrl+C)"
+    )
+    srv.set_defaults(run=_cmd_serve)
+    srv.add_argument("--model", required=True, choices=sorted(MODELS), help="Przypięty model")
+    srv.add_argument("--lora", type=Path, default=None, help="Adapter LoRA w GGUF")
+    srv.add_argument("--lora-scale", type=float, default=1.0, help="Skala adaptera (z --lora)")
+    srv.add_argument("--port", type=int, default=DEFAULT_PORT)
+    srv.add_argument(
+        "--llama-server", default="llama-server", help="Program llama-server (ścieżka albo nazwa)"
+    )
+    srv.add_argument(
+        "--llama-quantize",
+        default=None,
+        help="Program llama-quantize; potrzebny tylko przy pierwszym pobraniu niektórych modeli",
+    )
+    srv.add_argument(
+        "--models-dir", type=Path, default=DEFAULT_MODELS_DIR, help="Katalog na pliki GGUF"
+    )
+    srv.add_argument("--context", type=int, default=D033_CONTEXT)
+    srv.add_argument("--threads", type=int, default=None, help="Domyślnie wszystkie rdzenie")
+    srv.add_argument("--log", type=Path, default=None, help="Plik logu llama-server")
     return root
 
 
@@ -103,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        return _cmd_locate(args)
+        return args.run(args)
     except (ValueError, ToolError) as exc:
         print(f"anna-grep error: {exc}", file=sys.stderr)
         return 2
