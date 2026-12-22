@@ -556,12 +556,8 @@ def test_locate_fallback_rg_validation(tmp_path: Path) -> None:
         )
 
 
-def test_locate_fallback_rg_triggers_on_failed_and_abstained(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_locate_fallback_rg_triggers_on_failed(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
-
-    # 1. Awaria llama-server -> fallback uruchamia rg i jawnie to raportuje.
     failed = locate(
         repo,
         "Bug in `compute_invoice_total`",
@@ -592,7 +588,11 @@ def test_locate_fallback_rg_triggers_on_failed_and_abstained(
         "trigger_model_version": "anna-grep:qwen3-1.7b-q4_k_m",
     }
 
-    # 2. `abstained` z agenta -> fallback uruchamia rg.
+
+def test_locate_fallback_rg_triggers_on_abstained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
     monkeypatch.setattr(
         locate_mod,
         "_run_agent",
@@ -620,7 +620,21 @@ def test_locate_fallback_rg_triggers_on_failed_and_abstained(
     assert abstained.fallback.trigger_status == "abstained"
     assert abstained.fallback.trigger_reason == "no_matches"
 
-    # 3. Gdy rg też nic nie znajdzie, zwraca `abstained` ale z jawną informacją o fallbacku.
+
+def test_locate_fallback_rg_reports_fallback_when_rg_abstains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(
+        locate_mod,
+        "_run_agent",
+        lambda *_args, **_kwargs: locate_mod.LocateResult(
+            status="abstained",
+            reason="no_matches",
+            mode="agent",
+            model_version="anna-grep:qwen3-1.7b-q4_k_m",
+        ),
+    )
     both_empty = locate(
         repo,
         "no identifiers here at all",
@@ -635,6 +649,42 @@ def test_locate_fallback_rg_triggers_on_failed_and_abstained(
     assert both_empty.fallback_used is True
     assert both_empty.fallback is not None
     assert both_empty.fallback.trigger_status == "abstained"
+
+
+def test_locate_fallback_rg_reports_fallback_when_rg_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(
+        locate_mod,
+        "_run_agent",
+        lambda *_args, **_kwargs: locate_mod.LocateResult(
+            status="failed",
+            reason="serwer padł",
+            mode="agent",
+            model_version="anna-grep:qwen3-1.7b-q4_k_m",
+        ),
+    )
+
+    def _boom(_tools: RepoTools, _query: str) -> object:
+        raise ToolError("błąd rg")
+
+    monkeypatch.setattr(locate_mod, "run_rg_baseline", _boom)
+    result = locate(
+        repo,
+        "Bug in `compute_invoice_total`",
+        mode="agent",
+        llama_url="http://127.0.0.1:8080",
+        model="qwen3-1.7b-q4_k_m",
+        fallback="rg",
+    )
+    assert result.status == "failed"
+    assert result.reason == "błąd rg"
+    assert result.mode == "rg"
+    assert result.fallback_used is True
+    assert result.fallback is not None
+    assert result.fallback.trigger_status == "failed"
+    assert result.fallback.trigger_reason == "serwer padł"
 
 
 def test_locate_fallback_rg_skipped_when_agent_succeeds(

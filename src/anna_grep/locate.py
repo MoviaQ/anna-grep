@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -110,11 +110,11 @@ class LocateStats:
 class FallbackInfo:
     """Jawny ślad przełączenia z trybu głównego na tryb zapasowy."""
 
-    from_mode: LocateMode
-    to_mode: LocateMode
-    trigger_status: LocateStatus
+    trigger_status: Literal["failed", "abstained"]
     trigger_reason: str | None
     trigger_model_version: str
+    from_mode: Literal["agent"] = "agent"
+    to_mode: Literal["rg"] = "rg"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -296,7 +296,6 @@ def _finalize_result(
     options: LocateOptions,
     started: float,
     stats: LocateStats,
-    fallback: FallbackInfo | None = None,
 ) -> LocateResult:
     clipped = truncate(locations, max_files=options.max_files, max_lines=options.max_lines)
     try:
@@ -317,7 +316,6 @@ def _finalize_result(
             omitted_lines=clipped.omitted_lines,
             latency_ms=(time.perf_counter() - started) * 1000,
             stats=stats,
-            fallback=fallback,
         )
     latency_ms = (time.perf_counter() - started) * 1000
     if not items:
@@ -334,7 +332,6 @@ def _finalize_result(
             omitted_chars=omitted_chars,
             latency_ms=latency_ms,
             stats=stats,
-            fallback=fallback,
         )
     return LocateResult(
         status="ok",
@@ -349,7 +346,6 @@ def _finalize_result(
         omitted_chars=omitted_chars,
         latency_ms=latency_ms,
         stats=stats,
-        fallback=fallback,
     )
 
 
@@ -419,8 +415,6 @@ def _run_rg(
     query: str,
     opts: LocateOptions,
     started: float,
-    *,
-    fallback: FallbackInfo | None = None,
 ) -> LocateResult:
     try:
         tools = RepoTools(root, opts.limits or RG_LIMITS)
@@ -432,7 +426,6 @@ def _run_rg(
             mode="rg",
             model_version="rg-baseline",
             latency_ms=(time.perf_counter() - started) * 1000,
-            fallback=fallback,
         )
     return _finalize_result(
         mode="rg",
@@ -443,7 +436,6 @@ def _run_rg(
         options=opts,
         started=started,
         stats=LocateStats(answer_lines_total=sum(loc.n_lines for loc in rg_result.locations)),
-        fallback=fallback,
     )
 
 
@@ -493,14 +485,10 @@ def locate(
     )
     result = _run_agent(root, query, policy, model_version, opts, started)
     if fallback == "rg" and result.status in ("failed", "abstained"):
-        return _run_rg(
-            root,
-            query,
-            opts,
-            started,
+        rg_result = _run_rg(root, query, opts, started)
+        return replace(
+            rg_result,
             fallback=FallbackInfo(
-                from_mode="agent",
-                to_mode="rg",
                 trigger_status=result.status,
                 trigger_reason=result.reason,
                 trigger_model_version=result.model_version,
