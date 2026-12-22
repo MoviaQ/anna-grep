@@ -10,6 +10,7 @@ Wartości limitów nie mają wartości domyślnych, bo D-015 każe je wyznaczyć
 
 from __future__ import annotations
 
+import difflib
 import math
 import os
 import shutil
@@ -36,6 +37,8 @@ _GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
 _GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
 _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 _MAX_IGNORE_BYTES = 1_048_576
+_MAX_PATH_HINTS = 3
+_MIN_HINT_SIMILARITY = 0.6  # poniżej tego nazwa pliku nie przypomina szukanej
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,7 @@ class ToolResult:
 class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
-    def __init__(self, root: Path, limits: Limits) -> None:
+    def __init__(self, root: Path, limits: Limits, *, path_hints: bool = False) -> None:
         try:
             resolved = Path(root).resolve(strict=True)
             is_dir = resolved.is_dir()
@@ -87,11 +90,20 @@ class RepoTools:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
+        self.path_hints = path_hints  # AG-012: domyślnie wyłączone (baseline D-022 bez zmian)
 
     # --- ścieżki -------------------------------------------------------------------------
 
     def resolve(self, rel_path: str) -> Path:
         """Zamienia ścieżkę względną na realpath w repozytorium albo zgłasza ToolError."""
+        try:
+            return self._resolve(rel_path)
+        except _MissingPath as exc:
+            hint = self._path_hint(rel_path) if self.path_hints else ""
+            raise ToolError(f"{exc}{hint}") from None
+
+    def _resolve(self, rel_path: str) -> Path:
+        """Jak `resolve`, bez podpowiedzi (dla ścieżek, których nie podał model)."""
         if not isinstance(rel_path, str) or rel_path == "":
             raise ToolError("ścieżka musi być niepustym napisem")
         if "\x00" in rel_path:
@@ -104,7 +116,7 @@ class RepoTools:
         try:
             real = candidate.resolve(strict=True)
         except FileNotFoundError:
-            raise ToolError(f"nie ma takiej ścieżki: {rel_path}") from None
+            raise _MissingPath(f"nie ma takiej ścieżki: {rel_path}") from None
         except (OSError, RuntimeError) as exc:  # pętla dowiązań, brak uprawnień
             raise ToolError(f"nie można rozwiązać ścieżki {rel_path}: {exc}") from None
         if not real.is_relative_to(self.root):
@@ -112,6 +124,32 @@ class RepoTools:
         if self._is_in_git_dir(real):
             raise ToolError(f"katalog .git nie jest dostępny: {rel_path}")
         return real
+
+    def _path_hint(self, missing: str) -> str:
+        """Do 3 istniejących, nieignorowanych plików o nazwie najbliższej brakującej (AG-012)."""
+        wanted = PurePosixPath(missing)
+        try:
+            deadline = time.monotonic() + self.limits.glob_timeout_s
+            ranked: list[tuple[float, float, str]] = []
+            for rel in self._walk_glob_entries(("**",)):
+                self._check_glob_deadline(deadline)
+                name = PurePosixPath(rel).name
+                similarity = _similarity(wanted.name, name)
+                if similarity >= _MIN_HINT_SIMILARITY:
+                    ranked.append((-similarity, -_similarity(str(wanted), rel), rel))
+            found: list[str] = []
+            for _name_score, _path_score, rel in sorted(ranked):
+                try:
+                    real = self._resolve(rel)
+                except ToolError:
+                    continue  # dowiązanie poza repozytorium, do .git albo zepsute: nie proponujemy
+                if real.is_file():
+                    found.append(rel)
+                if len(found) == _MAX_PATH_HINTS:
+                    break
+        except ToolError as exc:
+            return f" (podpowiedź niedostępna: {exc})"
+        return f" (najbliższe istniejące pliki: {', '.join(found)})" if found else ""
 
     def _is_in_git_dir(self, real: Path) -> bool:
         return any(part.casefold() == ".git" for part in real.relative_to(self.root).parts)
@@ -248,7 +286,7 @@ class RepoTools:
             if not glob_matches(rel_parts, pure.parts):
                 continue
             try:
-                real = self.resolve(rel)
+                real = self._resolve(rel)
             except ToolError:
                 rejected += 1
                 continue
@@ -486,6 +524,14 @@ class RepoTools:
         if len(line) <= limit:
             return line
         return f"{line[:limit]}… [+{len(line) - limit} znaków]"
+
+
+class _MissingPath(ToolError):
+    """Ścieżka nie istnieje: jedyny błąd `resolve`, do którego dodajemy podpowiedź."""
+
+
+def _similarity(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a.casefold(), b.casefold(), autojunk=False).ratio()
 
 
 def _find_rg() -> str:

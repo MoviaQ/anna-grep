@@ -537,3 +537,83 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
     monkeypatch.setattr(RepoTools, "resolve", _swap_after_resolve)
     with pytest.raises(ToolError, match=r"to nie jest plik|nie można odczytać pliku"):
         t.read_lines("app.py")
+
+
+# --- AG-012: podpowiedź przy nieistniejącej ścieżce --------------------------------------
+
+
+@pytest.fixture
+def hint_repo(tmp_path: Path) -> Path:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "helpers.py").write_text("")
+    repo = tmp_path / "repo"
+    for name in ("src/pkg", "docs", ".git", "build", "node_modules"):
+        (repo / name).mkdir(parents=True)
+    for name in (
+        "src/pkg/helpers.py",
+        "src/pkg/helper.py",
+        "src/pkg/core.py",
+        "docs/helpers.md",
+        ".git/helpers.py",
+        "build/helpers.py",
+        "node_modules/helpers.py",
+    ):
+        (repo / name).write_text("x = 1\n")
+    (repo / ".gitignore").write_text("build/\n")
+    os.symlink(outside / "helpers.py", repo / "helpers_link.py")
+    return repo
+
+
+def _missing_message(tools: RepoTools, path: str) -> str:
+    with pytest.raises(ToolError) as info:
+        tools.resolve(path)
+    return str(info.value)
+
+
+def test_path_hints_off_by_default(hint_repo: Path) -> None:
+    message = _missing_message(RepoTools(hint_repo, LIMITS), "pkg/helpers.py")
+    assert message == "nie ma takiej ścieżki: pkg/helpers.py"
+
+
+def test_path_hints_suggest_up_to_three_closest_repo_files(hint_repo: Path) -> None:
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+    assert _missing_message(tools, "pkg/helpers.py") == (
+        "nie ma takiej ścieżki: pkg/helpers.py (najbliższe istniejące pliki: "
+        "src/pkg/helpers.py, src/pkg/helper.py, docs/helpers.md)"
+    )
+
+
+def test_path_hints_skip_unrelated_names(hint_repo: Path) -> None:
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+    assert _missing_message(tools, "zzz/qqqqqqqq") == "nie ma takiej ścieżki: zzz/qqqqqqqq"
+
+
+@pytest.mark.parametrize("call", ["read", "grep"])
+def test_path_hints_reach_the_tools(hint_repo: Path, call: str) -> None:
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+    with pytest.raises(ToolError, match=r"src/pkg/core\.py"):
+        if call == "read":
+            tools.read("core.py")
+        else:
+            tools.grep("x", "core.py")
+
+
+def test_path_hints_failure_keeps_the_original_error(hint_repo: Path) -> None:
+    (hint_repo / ".gitignore").write_bytes(b"\xff\n")
+    message = _missing_message(RepoTools(hint_repo, LIMITS, path_hints=True), "core.py")
+    assert message.startswith("nie ma takiej ścieżki: core.py (podpowiedź niedostępna: ")
+    assert ".gitignore" in message
+
+
+def test_path_hints_not_computed_for_broken_links_in_glob(
+    hint_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.symlink(hint_repo / "nowhere", hint_repo / "broken")
+
+    def _fail(self: RepoTools, rel_path: str) -> str:
+        raise AssertionError(rel_path)
+
+    monkeypatch.setattr(RepoTools, "_path_hint", _fail)
+    result = RepoTools(hint_repo, LIMITS, path_hints=True).glob("**/*")
+    assert "pominięto" in result.text

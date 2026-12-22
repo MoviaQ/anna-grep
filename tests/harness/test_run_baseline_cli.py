@@ -373,3 +373,11 @@ def test_main_runs_rg_and_oracle_and_writes_meta(
     assert seen == [system]
     meta_path = tmp_path / "eval" / "results" / f"{system}-dev-tune.meta.json"
     assert json.loads(meta_path.read_text(encoding="utf-8"))["system"] == system
+
+
+def test_path_hints_results_name_and_agent_only(capsys) -> None:
+    name = results_name("agent", "m", "dev-tune", 2, "none", path_hints=True)
+    assert name == "agent-m-dev-tune-path-none-hints-first2"
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--path-hints"])
+    assert "--path-hints" in capsys.readouterr().err
