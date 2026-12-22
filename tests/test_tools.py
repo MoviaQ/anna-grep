@@ -617,3 +617,38 @@ def test_path_hints_not_computed_for_broken_links_in_glob(
     monkeypatch.setattr(RepoTools, "_path_hint", _fail)
     result = RepoTools(hint_repo, LIMITS, path_hints=True).glob("**/*")
     assert "pominięto" in result.text
+
+
+@pytest.mark.parametrize("ignore_file", [".gitignore", ".ignore", "src/.rgignore"])
+def test_path_hints_not_computed_for_broken_ignore_file(hint_repo: Path, ignore_file: str) -> None:
+    (hint_repo / ignore_file).unlink(missing_ok=True)
+    os.symlink(hint_repo / "nowhere", hint_repo / ignore_file)
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+
+    message = _missing_message(tools, "core.py")
+
+    assert message == (
+        "nie ma takiej ścieżki: core.py "
+        f"(podpowiedź niedostępna: nie ma takiej ścieżki: {ignore_file})"
+    )
+
+
+def test_path_hints_deadline_covers_candidate_resolution(
+    hint_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr("anna_grep.tools.time.monotonic", lambda: clock[0])
+    resolved: list[str] = []
+    orig = RepoTools._resolve
+
+    def _slow(self: RepoTools, rel_path: str) -> Path:
+        if rel_path != "pkg/helpers.py" and rel_path.endswith((".py", ".md")):
+            resolved.append(rel_path)
+            clock[0] += LIMITS.glob_timeout_s + 1
+        return orig(self, rel_path)
+
+    monkeypatch.setattr(RepoTools, "_resolve", _slow)
+    message = _missing_message(RepoTools(hint_repo, LIMITS, path_hints=True), "pkg/helpers.py")
+
+    assert "podpowiedź niedostępna: glob przekroczył limit czasu" in message
+    assert len(resolved) == 1

@@ -139,6 +139,7 @@ class RepoTools:
                     ranked.append((-similarity, -_similarity(str(wanted), rel), rel))
             found: list[str] = []
             for _name_score, _path_score, rel in sorted(ranked):
+                self._check_glob_deadline(deadline)
                 try:
                     real = self._resolve(rel)
                 except ToolError:
@@ -160,10 +161,13 @@ class RepoTools:
     # --- read ----------------------------------------------------------------------------
 
     def _read_file_with_path(
-        self, rel_path: str, *, max_bytes: int | None = None
+        self, rel_path: str, *, max_bytes: int | None = None, hints: bool = True
     ) -> tuple[str, bytes]:
-        """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU)."""
-        real = self.resolve(rel_path)
+        """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU).
+
+        `hints=False` dla ścieżek, których nie podał model (pliki ignorowania).
+        """
+        real = self.resolve(rel_path) if hints else self._resolve(rel_path)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
             before = os.lstat(real)
@@ -354,7 +358,9 @@ class RepoTools:
             rel_path = (rel_dir / name).as_posix()
             if not os.path.lexists(self.root / rel_path):
                 continue
-            _canonical, data = self._read_file_with_path(rel_path, max_bytes=_MAX_IGNORE_BYTES)
+            _canonical, data = self._read_file_with_path(
+                rel_path, max_bytes=_MAX_IGNORE_BYTES, hints=False
+            )
             self._check_glob_deadline(deadline)
             try:
                 text = data.decode("utf-8")
