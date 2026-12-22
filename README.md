@@ -111,7 +111,7 @@ Dane i repozytoria zadań można sprawdzić bez GPU:
 
 ```bash
 uv run python -m anna_grep.train.grpo --tasks eval/tasks/rl_train.jsonl \
-    --tasks-sha256 889d873abf88ca17891a0a19f957eb056c6bece7f1c70604b49db88b50d5c05d \
+    --tasks-sha256 e63569d2e0defb5fff4b721ad8c17a3b94f66f2569446c7f9ebb5542e597447b \
     --out eval/work/grpo-dry --max-steps 2 --prepare-only
 ```
 
