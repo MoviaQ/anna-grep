@@ -55,6 +55,7 @@ def _cmd_locate(args: argparse.Namespace) -> int:
         args.workspace,
         query,
         mode=args.mode,
+        fallback=args.fallback,
         llama_url=args.llama_url,
         model=args.model,
         answer_prefill=args.answer_prefill,
@@ -90,6 +91,12 @@ def build_parser() -> argparse.ArgumentParser:
     loc.add_argument("--workspace", type=Path, required=True, help="Ścieżka do repozytorium")
     loc.add_argument("--query", required=True, help="Opis zadania albo `-` aby wczytać ze stdin")
     loc.add_argument("--mode", choices=("agent", "rg"), default="agent")
+    loc.add_argument(
+        "--fallback",
+        choices=("rg",),
+        default=None,
+        help="Jawny tryb zapasowy dla --mode agent przy awarii, timeoucie lub abstained",
+    )
     loc.add_argument(
         "--llama-url",
         default=None,

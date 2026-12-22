@@ -67,9 +67,11 @@ Each item in `"items"` has:
 - `"source"`: `"anna-grep"`.
 - `"path"`, `"start_line"`, `"end_line"`, `"content"`.
 
-Check `"truncated"` / `"omitted_lines"` and `"truncated_snippets"` / `"omitted_chars"` — truncation is explicit, never silent.
+Check `"truncated"` / `"omitted_lines"` and `"truncated_snippets"` / `"omitted_chars"` — truncation is explicit, never silent. When `--fallback rg` is passed with `--mode agent`, a `failed` or `abstained` agent run retries with `rg` and sets `"fallback_used": true` plus `"fallback"` (`from_mode`, `to_mode`, `trigger_status`, `trigger_reason`, `trigger_model_version`).
 
 ## Common Options
+
+- `--fallback rg` (opt-in fallback from `--mode agent` to `rg` on failure, timeout, or `abstained`)
 
 - `--max-files` (default `5`), `--max-lines` (default `200`), `--no-line-limit`
 - `--include-snippets` (attach code from disk), `--max-snippet-chars` (default `12000`)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ DEFAULT_MAX_TOKENS = 1024  # D-033
 DEFAULT_REQUEST_TIMEOUT_S = 120.0
 
 LocateMode = Literal["agent", "rg"]
+FallbackMode = Literal["rg"]
 LocateStatus = Literal["ok", "abstained", "failed"]
 ItemKind = Literal["file_path", "file_slice"]
 
@@ -106,6 +107,26 @@ class LocateStats:
 
 
 @dataclass(frozen=True)
+class FallbackInfo:
+    """Jawny ślad przełączenia z trybu głównego na tryb zapasowy."""
+
+    trigger_status: Literal["failed", "abstained"]
+    trigger_reason: str | None
+    trigger_model_version: str
+    from_mode: Literal["agent"] = "agent"
+    to_mode: Literal["rg"] = "rg"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "from_mode": self.from_mode,
+            "to_mode": self.to_mode,
+            "trigger_status": self.trigger_status,
+            "trigger_reason": self.trigger_reason,
+            "trigger_model_version": self.trigger_model_version,
+        }
+
+
+@dataclass(frozen=True)
 class LocateResult:
     status: LocateStatus
     reason: str | None
@@ -119,7 +140,12 @@ class LocateResult:
     omitted_chars: int = 0
     latency_ms: float = 0.0
     stats: LocateStats = field(default_factory=LocateStats)
+    fallback: FallbackInfo | None = None
     schema_version: int = SCHEMA_VERSION
+
+    @property
+    def fallback_used(self) -> bool:
+        return self.fallback is not None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +162,8 @@ class LocateResult:
             "omitted_chars": self.omitted_chars,
             "latency_ms": round(self.latency_ms, 3),
             "stats": self.stats.to_dict(),
+            "fallback_used": self.fallback_used,
+            "fallback": self.fallback.to_dict() if self.fallback is not None else None,
         }
 
     def to_json(self) -> str:
@@ -382,11 +410,41 @@ def _run_agent(
     )
 
 
+def _run_rg(
+    root: Path,
+    query: str,
+    opts: LocateOptions,
+    started: float,
+) -> LocateResult:
+    try:
+        tools = RepoTools(root, opts.limits or RG_LIMITS)
+        rg_result = run_rg_baseline(tools, query)
+    except ToolError as exc:
+        return LocateResult(
+            status="failed",
+            reason=str(exc),
+            mode="rg",
+            model_version="rg-baseline",
+            latency_ms=(time.perf_counter() - started) * 1000,
+        )
+    return _finalize_result(
+        mode="rg",
+        model_version="rg-baseline",
+        locations=rg_result.locations,
+        rejected=[],
+        tools=tools,
+        options=opts,
+        started=started,
+        stats=LocateStats(answer_lines_total=sum(loc.n_lines for loc in rg_result.locations)),
+    )
+
+
 def locate(
     workspace: Path,
     query: str,
     *,
     mode: LocateMode = "agent",
+    fallback: FallbackMode | None = None,
     llama_url: str | None = None,
     model: str | None = None,
     answer_prefill: str | None = None,
@@ -397,6 +455,10 @@ def locate(
         raise ValueError("query musi być niepustym napisem")
     if mode not in ("agent", "rg"):
         raise ValueError(f"nieznany tryb {mode!r}; dozwolone: 'agent', 'rg'")
+    if fallback is not None and fallback != "rg":
+        raise ValueError(f"nieznany fallback {fallback!r}; dozwolone: 'rg' albo None")
+    if mode == "rg" and fallback is not None:
+        raise ValueError("fallback='rg' jest dozwolony tylko dla mode='agent'")
 
     root = Path(workspace)
     if not root.is_dir():
@@ -406,27 +468,7 @@ def locate(
     started = time.perf_counter()
 
     if mode == "rg":
-        try:
-            tools = RepoTools(root, opts.limits or RG_LIMITS)
-            rg_result = run_rg_baseline(tools, query)
-        except ToolError as exc:
-            return LocateResult(
-                status="failed",
-                reason=str(exc),
-                mode="rg",
-                model_version="rg-baseline",
-                latency_ms=(time.perf_counter() - started) * 1000,
-            )
-        return _finalize_result(
-            mode="rg",
-            model_version="rg-baseline",
-            locations=rg_result.locations,
-            rejected=[],
-            tools=tools,
-            options=opts,
-            started=started,
-            stats=LocateStats(answer_lines_total=sum(loc.n_lines for loc in rg_result.locations)),
-        )
+        return _run_rg(root, query, opts, started)
 
     if llama_url is None:
         raise ValueError("tryb 'agent' wymaga llama_url (adres lokalnego llama-server)")
@@ -441,4 +483,15 @@ def locate(
         answer_prefill=resolved_prefill,
         timeout=opts.timeout_s,
     )
-    return _run_agent(root, query, policy, model_version, opts, started)
+    result = _run_agent(root, query, policy, model_version, opts, started)
+    if fallback == "rg" and result.status in ("failed", "abstained"):
+        rg_result = _run_rg(root, query, opts, started)
+        return replace(
+            rg_result,
+            fallback=FallbackInfo(
+                trigger_status=result.status,
+                trigger_reason=result.reason,
+                trigger_model_version=result.model_version,
+            ),
+        )
+    return result
