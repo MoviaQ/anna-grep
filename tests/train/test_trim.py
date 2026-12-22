@@ -96,6 +96,28 @@ def test_preserves_models_own_finish_entries_and_extra_fields() -> None:
     }
 
 
+def test_matches_relative_dot_slash_path_in_finish() -> None:
+    record = _record([["a.py", 4, 6], ["b.py", 1, 9]])
+    args = {
+        "locations": [
+            {"path": "./a.py", "start_line": 4, "end_line": 6},
+            {"path": "b.py", "start_line": 1, "end_line": 9},
+        ]
+    }
+    record["messages"][0]["tool_calls"][0]["function"]["arguments"] = json.dumps(args)
+    out = trim_record(record, GOLD, _recount)
+    finish = json.loads(out["messages"][0]["tool_calls"][0]["function"]["arguments"])
+    assert finish == {"locations": [{"path": "./a.py", "start_line": 4, "end_line": 6}]}
+
+
+def test_non_object_finish_arguments_is_a_data_error(tmp_path: Path) -> None:
+    record = _record([["a.py", 4, 6]])
+    record["messages"][0]["tool_calls"][0]["function"]["arguments"] = "[]"
+    _write(tmp_path / "in.jsonl", record)
+    with pytest.raises(TrainingDataError, match=r"in\.jsonl.*rekord 1"):
+        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl", lambda _: _recount)
+
+
 def _write(path: Path, *records: dict[str, Any]) -> None:
     path.write_text("".join(json.dumps(r) + "\n" for r in records), "utf-8")
 

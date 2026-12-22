@@ -22,6 +22,7 @@ import argparse
 import copy
 import json
 import logging
+import posixpath
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -80,9 +81,11 @@ def trim_record(record: Mapping[str, Any], gold: GoldTask, recount: Recount) -> 
         )
         return out
     raw_args = json.loads(calls[0]["function"]["arguments"])
+    if not isinstance(raw_args, dict):
+        raise ValueError("finish.arguments musi być obiektem JSON")
     raw_locations = raw_args.get("locations")
     if not isinstance(raw_locations, list):
-        return out
+        raise ValueError("finish.arguments.locations musi być listą")
     kept_set = set(kept)
     kept_entries: list[dict[str, Any]] = []
     for entry in raw_locations:
@@ -95,7 +98,7 @@ def trim_record(record: Mapping[str, Any], gold: GoldTask, recount: Recount) -> 
             and not isinstance(start, bool)
             and isinstance(end, int)
             and not isinstance(end, bool)
-            and Location(path, start, end) in kept_set
+            and Location(posixpath.normpath(path), start, end) in kept_set
         ):
             kept_entries.append(entry)
     if len(kept_entries) != len(kept):
