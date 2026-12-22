@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import os
 import platform
 import subprocess
@@ -195,7 +196,9 @@ def results_name(
     variant = f"-path-{example_mode}" if system == "agent" else ""
     adapter = f"-lora-{lora[:8]}" if lora else ""
     if lora and lora_scale != 1.0:
-        adapter += f"-x{lora_scale:g}"
+        # Pełna precyzja (`repr`), żeby różne skale nie dzieliły nazwy; całkowite bez `.0`.
+        short = int(lora_scale) if lora_scale.is_integer() else lora_scale
+        adapter += f"-x{short}"
     suffix = f"-first{max_tasks}" if max_tasks else ""
     return f"{name}-{split}{variant}{adapter}{suffix}"
 
@@ -250,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--path-example dotyczy tylko --system agent")
     if args.lora is not None and args.system != "agent":
         parser.error("--lora dotyczy tylko --system agent")
+    if not math.isfinite(args.lora_scale):
+        parser.error("--lora-scale musi być skończoną liczbą")
     if args.lora_scale != 1.0 and args.lora is None:
         parser.error("--lora-scale wymaga --lora")
     if args.lora is not None and not args.lora.is_file():
