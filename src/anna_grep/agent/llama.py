@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import re
 import socket
 import subprocess
@@ -19,11 +20,12 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.chat import NoRedirectHandler, parse_response
+from anna_grep.agent.chat import NoRedirectHandler
+from anna_grep.agent.chat import parse_response as parse_chat_response
 from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, ToolChoice
 
 # Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
@@ -447,6 +449,39 @@ def running_llama_server(
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+
+
+def _parse_timings(payload: Any) -> dict[str, Any] | None:
+    """Waliduje pole `timings` specyficzne dla llama.cpp (prefill, dekodowanie)."""
+    timings = payload.get("timings")
+    if timings is None:
+        return None
+    if not isinstance(timings, dict):
+        raise PolicyError("niepoprawne pole timings w odpowiedzi serwera")
+    for key in ("prompt_n", "predicted_n", "cache_n"):
+        if key in timings:
+            value = timings[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+    for key in ("prompt_ms", "predicted_ms"):
+        if key in timings:
+            value = timings[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+            if isinstance(value, float) and (not math.isfinite(value) or value < 0):
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+            if isinstance(value, int) and value < 0:
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+    for key in ("prompt_n", "prompt_ms", "predicted_ms"):
+        if key not in timings:
+            raise PolicyError(f"brak pola timings.{key} w odpowiedzi serwera")
+    return timings
+
+
+def parse_response(payload: Any) -> AssistantTurn:
+    """Parsuje odpowiedź czatu OpenAI i sprawdza pole `timings` z llama.cpp."""
+    turn = parse_chat_response(payload)
+    return replace(turn, timings=_parse_timings(payload))
 
 
 @dataclass
