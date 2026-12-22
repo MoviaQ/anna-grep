@@ -537,3 +537,94 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
     monkeypatch.setattr(RepoTools, "resolve", _swap_after_resolve)
     with pytest.raises(ToolError, match=r"to nie jest plik|nie można odczytać pliku"):
         t.read_lines("app.py")
+
+
+# --- AG-013: kolejność trafień grep --------------------------------------------------------
+
+
+def _rank_repo(tmp_path: Path, files: dict[str, int]) -> Path:
+    repo = tmp_path / "repo"
+    for name, hits in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("needle\n" * hits, encoding="utf-8")
+    return repo
+
+
+def _rows(text: str) -> list[str]:
+    return [line.rsplit(":", 1)[0] for line in text.split("\n") if not line.startswith("[")]
+
+
+def test_grep_rank_off_by_default(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {"README.md": 1, "tests/test_a.py": 1, "z.py": 1})
+    text = RepoTools(repo, LIMITS).grep("needle").text
+    assert _rows(text) == ["README.md:1", "tests/test_a.py:1", "z.py:1"]
+
+
+def test_grep_rank_puts_code_before_tests_and_docs(tmp_path: Path) -> None:
+    repo = _rank_repo(
+        tmp_path,
+        {
+            "README.md": 1,
+            "a_test.py": 1,
+            "conftest.py": 1,
+            "docs/conf.py": 1,
+            "pkg/test/client.py": 1,
+            "tests/helpers.py": 1,
+            "test_b.py": 1,
+            "z.py": 1,
+        },
+    )
+    result = RepoTools(repo, LIMITS, grep_rank=True).grep("needle")
+    assert _rows(result.text) == [
+        "pkg/test/client.py:1",
+        "z.py:1",
+        "a_test.py:1",
+        "conftest.py:1",
+        "test_b.py:1",
+        "tests/helpers.py:1",
+        "README.md:1",
+        "docs/conf.py:1",
+    ]
+    assert not result.truncated
+
+
+def test_grep_rank_keeps_all_hits_of_one_file_when_nothing_is_cut(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {"a.py": 30})
+    result = RepoTools(repo, LIMITS, grep_rank=True).grep("needle")
+    assert _rows(result.text) == [f"a.py:{i}" for i in range(1, 31)]
+
+
+def test_grep_rank_caps_one_file_and_counts_hidden_hits(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {"a.py": 100, "b.py": 12, "c.py": 3})
+    limits = Limits(10, 25, 50, 200, 10.0, 10.0)
+    result = RepoTools(repo, limits, grep_rank=True).grep("needle")
+    rows = _rows(result.text)
+    assert rows == (
+        [f"a.py:{i}" for i in range(1, 13)]
+        + [f"b.py:{i}" for i in range(1, 11)]
+        + [f"c.py:{i}" for i in range(1, 4)]
+    )
+    assert result.truncated
+    assert result.omitted == 90
+    assert result.text.split("\n")[-1] == "[pominięte trafienia: a.py (+88), b.py (+2)]"
+
+
+def test_grep_rank_bounds_the_list_of_hidden_files(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {f"f{i:02d}.py": 2 for i in range(15)})
+    limits = Limits(10, 3, 50, 200, 10.0, 10.0)
+    result = RepoTools(repo, limits, grep_rank=True).grep("needle")
+    footer = result.text.split("\n")[-1]
+    assert _rows(result.text) == ["f00.py:1", "f00.py:2", "f01.py:1"]
+    assert footer.startswith("[pominięte trafienia: f01.py (+1), f02.py (+2), ")
+    assert footer.endswith("f10.py (+2) i 4 inne pliki (8 trafień)]")
+
+
+def test_grep_rank_footer_is_not_counted_as_seen(tmp_path: Path) -> None:
+    from anna_grep.agent.loop import SeenLines
+
+    repo = _rank_repo(tmp_path, {"a.py": 5, "b.py": 5})
+    limits = Limits(10, 5, 50, 200, 10.0, 10.0)
+    seen = SeenLines()
+    files = seen.record("grep", RepoTools(repo, limits, grep_rank=True).grep("needle"))
+    assert files == {"a.py"}

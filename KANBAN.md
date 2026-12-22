@@ -17,7 +17,9 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Brak.
+| ID | Zadanie | Właściciel | Gałąź |
+|---|---|---|---|
+| AG-013 | Mądrzejsza kolejność trafień `grep` (przełącznik `grep_rank`, `--grep-rank`) | Claude Code | `feat/ag-013-grep-rank` |
 
 ## Gotowe do wzięcia
 
@@ -57,7 +59,6 @@ Zasady wspólne:
 | AG-016 | Dogrywka konkursu D-023: LFM3-1.7B i Qwen3.5-4B | 🟡 Średnie | Do zrobienia przed AG-010, bo zmiana modelu po treningu oznacza jego powtórkę. **Czeka na zgodę Macieja na pobranie** z Hugging Face: `LiquidAI/LFM3-1.7B-GGUF` (Q4_K_M, 1,10 GB; licencja LFM Open License v1.0 do sprawdzenia wobec D-010) i `unsloth/Qwen3.5-4B-GGUF` (Q4_K_S, 2,59 GB; ponad limit D-019, więc `reference_only`, a o limicie decyduje Maciej po wyniku). Sprawdzić, czy llama.cpp 6e782a1 obsługuje LFM3; aktualizacja wymaga powtórzenia pomiaru MiniCPM5-2B. Test dymny kroku odpowiedzi (prefill, D-038), potem `dev-select` (99 zadań) i różnica parami z MiniCPM5-2B. Zmieniamy model tylko, gdy dolna granica 95% CI różnicy F1 plików jest powyżej zera, a F1 linii nie spada. K2-Horizon-3.7B (3,16 GB) dopiero, gdy większy model okaże się wart podniesienia limitu. |
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | 🟡 Średnie | Po AG-010. W [tools.py](src/anna_grep/tools.py) dla plików `.py` dopisać do trafienia nazwę i zakres linii funkcji lub klasy, np. `funkcja union, linie 920–944`. Zakresy liczy już `find_spans` w [regions.py](src/anna_grep/harness/regions.py), ale nie zmieniać tego pliku: wchodzi do odcisku D-030. Plik z błędem składni albo w innym języku: samo trafienie, jak dziś. Cel: F1 linii. |
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | 🟡 Średnie | Po AG-010. (1) `resolve` w [tools.py](src/anna_grep/tools.py): do błędu „nie ma takiej ścieżki” dodać do 3 najbliższych istniejących plików. (2) `finish` w [loop.py](src/anna_grep/agent/loop.py): gdy żadna pozycja nie jest poprawna, zwrócić powód z podpowiedzią i dać jedną próbę poprawki. Pętla nie podmienia ścieżki sama. Punkt (2) zmienia budżet D-020, więc wymaga wpisu w DECISIONS.md i **zgody Macieja**. Podpowiedzi tylko z repozytorium, bez `.git` i plików ignorowanych. |
-| AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
 | AG-014 | `read` poza końcem pliku zwraca to, co jest | 🟢 Łatwe | Po AG-010. Dziś `end_line 420` w pliku o 417 liniach to błąd i stracone wywołanie. Zwrócić linie do końca z jawną informacją „plik ma 417 linii”. `start_line` poza plikiem dalej jest błędem. |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
 

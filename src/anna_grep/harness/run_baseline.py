@@ -195,6 +195,7 @@ def results_name(
     example_mode: str,
     lora: str | None = None,
     lora_scale: float = 1.0,
+    grep_rank: bool = False,
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
 
@@ -209,7 +210,8 @@ def results_name(
         short = int(lora_scale) if lora_scale.is_integer() else lora_scale
         adapter += f"-x{short}"
     suffix = f"-first{max_tasks}" if max_tasks else ""
-    return f"{name}-{split}{variant}{adapter}{suffix}"
+    ranked = "-grep-rank" if grep_rank else ""
+    return f"{name}-{split}{variant}{adapter}{ranked}{suffix}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -246,6 +248,11 @@ def main(argv: list[str] | None = None) -> int:
         help="skala adaptera w llama-server (domyślnie 1; 0 = kontrola: adapter wczytany, "
         "bez wpływu na wynik)",
     )
+    parser.add_argument(
+        "--grep-rank",
+        action="store_true",
+        help="kolejność trafień grep z AG-013 (tylko --system agent)",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -257,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--path-example dotyczy tylko --system agent")
     if args.lora is not None and args.system != "agent":
         parser.error("--lora dotyczy tylko --system agent")
+    if args.grep_rank and args.system != "agent":
+        parser.error("--grep-rank dotyczy tylko --system agent")
     if not math.isfinite(args.lora_scale):
         parser.error("--lora-scale musi być skończoną liczbą")
     if args.lora_scale != 1.0 and args.lora is None:
@@ -275,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         args.path_example,
         lora_sha,
         args.lora_scale,
+        args.grep_rank,
     )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
@@ -330,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
             tool_limits=asdict(AGENT_LIMITS),
             # Tryb (`none`/`fixed`/`repo`); sam przykład jest w każdym rekordzie.
             path_example=args.path_example,
+            grep_rank=args.grep_rank,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
         with llama_server(args.llama_server, model, config, log_path) as base_url:
@@ -340,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
-                tools = RepoTools(tree, AGENT_LIMITS)
+                tools = RepoTools(tree, AGENT_LIMITS, grep_rank=args.grep_rank)
                 return agent_record(policy, tools, statement, args.path_example)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)

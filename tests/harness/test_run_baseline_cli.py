@@ -373,3 +373,14 @@ def test_main_runs_rg_and_oracle_and_writes_meta(
     assert seen == [system]
     meta_path = tmp_path / "eval" / "results" / f"{system}-dev-tune.meta.json"
     assert json.loads(meta_path.read_text(encoding="utf-8"))["system"] == system
+
+
+def test_grep_rank_results_name_is_separate() -> None:
+    name = results_name("agent", "minicpm5-2b-q4_k_s", "dev-tune", None, "none", grep_rank=True)
+    assert name == "agent-minicpm5-2b-q4_k_s-dev-tune-path-none-grep-rank"
+
+
+def test_grep_rank_only_for_agent(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--grep-rank"])
+    assert "--grep-rank" in capsys.readouterr().err
