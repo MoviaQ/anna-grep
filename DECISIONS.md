@@ -772,3 +772,29 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Dlaczego:** kolejka maszyn macOS u GitHuba blokowała merge (PR #27: job nie dostał maszyny po 15 minutach).
 - **Koszt:** błąd tylko na macOS widać dopiero po merge. Sprawdzaj przebieg CI na `main`.
 
+## D-058: Egzamin `fresh` i pomiar ColGrep-Agent-2B w naszym harnessie
+
+- **Data:** 2026-12-22
+- **Status:** Wynik pomiaru
+- **Uzupełnia:** D-004, D-019, D-022, D-027, D-043
+- **Egzamin:** `eval/tasks/gold_fresh.jsonl`, 206 zadań z 81 projektów Pythona na GitHubie. Zgłoszenie i poprawka scalona od 2026-10-12, czyli po ostatniej zmianie wag ColGrepa. Najwyżej 5 zadań z projektu, bez projektów z SWE-bench Verified i SWE-Gym (także po zmianie nazwy). Zbiera je `harness/fresh.py`; treści zgłoszeń są poza gitem.
+- **Po co:** 50 zadań `dev-tune` dawało niepewność około ±0,1, czyli tyle, ile wynosi szukana poprawa.
+- **Ręczna poprawka:** po zebraniu usunięto `firewalld__firewalld-1639` (dwa pliki różnią się tylko wielkością liter, więc macOS nie odtworzy drzewa). Reguła `dirty_checkout` odrzuca teraz takie zadania sama.
+- **Model rywala:** ColGrep-Agent-2B w Q8 (2,68 GB) ma `reference_only`: limit D-019 go nie dotyczy, a `anna-grep serve` go nie oferuje.
+- **Wyniki** (nasze narzędzia, budżet D-020, `temperature=0`; Δ parami do MiniCPM5-2B, 95% CI z losowania całych projektów):
+
+  | system | F1 plików | F1 linii | awarie | Δ plików [CI] | Δ linii [CI] |
+  |---|---|---|---|---|---|
+  | MiniCPM5-2B `Q4_K_S` bez treningu | 0,673 | 0,484 | 5 | – | – |
+  | ColGrep-Agent-2B `Q8_0` | 0,659 | 0,346 | 17 | −0,013 [−0,061; +0,032] | −0,138 [−0,186; −0,093] |
+  | `rg` | 0,289 | 0,116 | 7 | −0,384 [−0,438; −0,326] | −0,367 [−0,426; −0,307] |
+
+- **Ustalenia:**
+  - W plikach remis, w liniach ColGrep jest gorszy. Podaje krótkie zakresy (mediana 4 linie w odpowiedzi wobec 31,5): precyzja linii 0,62 wobec 0,57, kompletność 0,31 wobec 0,51.
+  - MiniCPM5-2B jest najsłabszy w zadaniach z 2–5 plikami (F1 plików 0,51 wobec 0,75 przy jednym) i bez ścieżki w opisie (0,57 wobec 0,85).
+  - `oracle-agent` ma 1,0 w 182 zadaniach. W 24 wzorzec ma ponad 10 pozycji i nie mieści się w limicie `finish`; bez nich wniosek jest ten sam.
+  - `dev-tune` (50 zadań): ColGrep 0,621 / 0,337, 9 awarii; MiniCPM5-2B 0,701 / 0,397, 1 awaria.
+- **Czego to nie mówi:** nie ocenia RL firmy LightOn. ColGrep był uczony z własnym narzędziem `colgrep` i 10 turami, u nas miał inne narzędzia i 4 tury. Kompresja też była różna (Q8 i Q4).
+- **Zasada:** `fresh` nie służy do strojenia. Następny raz używamy go w AG-015.
+- **Korekta D-043:** zdanie, że przedział F1 plików MiniCPM5-2B nie zachodzi na żaden inny model, jest błędne: [0,738; 0,855] zachodzi na [0,448; 0,787] modelu Qwen3.5-2B. Średnie (0,777 i 0,535), linie i awarie (0 i 21) dalej wskazują MiniCPM5-2B. Różnicy parami nie policzono.
+- **Nie sprawdzone:** ColGrep z własnymi narzędziami; nowsze modele bazowe (AG-016); powtarzalność przy innym `seed`; czasy.

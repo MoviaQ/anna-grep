@@ -226,3 +226,9 @@ def test_serve_rejects_bad_arguments(
     assert cli.main(_argv(tmp_path, _free_port(), *extra)) == 2
     assert message in capsys.readouterr().err
     assert not state.exists()
+
+
+def test_serve_does_not_offer_reference_only_models() -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(["serve", "--model", "colgrep-agent-2b-q8_0"])
+    assert exc.value.code == 2

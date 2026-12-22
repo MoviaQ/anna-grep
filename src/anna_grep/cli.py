@@ -123,7 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
         "serve", help="Uruchom llama-server z przypiętym modelem na 127.0.0.1 (do Ctrl+C)"
     )
     srv.set_defaults(run=_cmd_serve)
-    srv.add_argument("--model", required=True, choices=sorted(MODELS), help="Przypięty model")
+    srv.add_argument(
+        "--model",
+        required=True,
+        choices=sorted(key for key, pin in MODELS.items() if not pin.reference_only),
+        help="Przypięty model",
+    )
     srv.add_argument("--lora", type=Path, default=None, help="Adapter LoRA w GGUF")
     srv.add_argument("--lora-scale", type=float, default=1.0, help="Skala adaptera (z --lora)")
     srv.add_argument("--port", type=int, default=DEFAULT_PORT)
