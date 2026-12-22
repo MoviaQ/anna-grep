@@ -19,6 +19,7 @@ przerywa przebieg wyjątkiem i nie zapisuje rekordu: to nie jest porażka modelu
 from __future__ import annotations
 
 import argparse
+import fcntl
 import http.client
 import json
 import logging
@@ -158,10 +159,13 @@ class Ledger:
             raise ValueError("--max-usd musi być > 0")
         self.path = path
         self.max_usd = max_usd
+        self._load()
+
+    def _load(self) -> None:
         self.spent = 0.0
         self._amounts: dict[str, float] = {}
-        if path.exists():
-            for number, line in enumerate(path.read_text("utf-8").splitlines(), start=1):
+        if self.path.exists():
+            for number, line in enumerate(self.path.read_text("utf-8").splitlines(), start=1):
                 if line.strip():
                     self._count(*self._entry(line, number))
 
@@ -201,14 +205,22 @@ class Ledger:
         self._count(usd, entry_id)
 
     def reserve(self, worst_case_usd: float) -> str:
-        """Odmawia ponad limit, inaczej zapisuje rezerwację i zwraca jej `id`."""
-        if self.spent + worst_case_usd > self.max_usd:
-            raise TeacherAbort(
-                f"limit {self.max_usd} USD: wydano {self.spent:.4f}, "
-                f"następne zapytanie to najwyżej {worst_case_usd:.4f}"
-            )
-        entry_id = uuid.uuid4().hex
-        self._write(worst_case_usd, entry_id)
+        """Odmawia ponad limit, inaczej zapisuje rezerwację i zwraca jej `id`.
+
+        Pod blokadą pliku czyta wydatki od nowa, więc dwa przebiegi na jednym `--out` dzielą
+        jeden limit.
+        """
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self._load()
+            if self.spent + worst_case_usd > self.max_usd:
+                raise TeacherAbort(
+                    f"limit {self.max_usd} USD: wydano {self.spent:.4f}, "
+                    f"następne zapytanie to najwyżej {worst_case_usd:.4f}"
+                )
+            entry_id = uuid.uuid4().hex
+            self._write(worst_case_usd, entry_id)
         return entry_id
 
     def settle(self, entry_id: str, usd: float, **details: Any) -> None:
@@ -256,8 +268,9 @@ class TeacherPolicy:
             turn = parse_response(payload)
         except PolicyError as exc:
             # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
-            self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {exc}")
-            raise TeacherAbort(f"nieoczekiwana odpowiedź API: {exc}") from None
+            reason = self._redact(str(exc))
+            self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {reason}")
+            raise TeacherAbort(f"nieoczekiwana odpowiedź API: {reason}") from None
         if turn.finish_reason in PROVIDER_FAILURE_REASONS:
             note = f"dostawca zakończył odpowiedź: {turn.finish_reason}"
             self.ledger.settle(reservation, worst_case, note=note)
@@ -265,14 +278,23 @@ class TeacherPolicy:
         if turn.prompt_tokens is None or turn.completion_tokens is None:
             self.ledger.settle(reservation, worst_case, note="brak usage")
             raise TeacherAbort("odpowiedź bez liczby tokenów, nie da się policzyć kosztu")
+        cost = self.price.cost(turn.prompt_tokens, turn.completion_tokens)
+        reported = payload["usage"].get("cost")
+        # Gdy dostawca podaje wyższą kwotę niż wynika z tokenów, liczymy jego.
+        if isinstance(reported, int | float) and math.isfinite(reported):
+            cost = max(cost, reported)
         self.ledger.settle(
             reservation,
-            self.price.cost(turn.prompt_tokens, turn.completion_tokens),
+            cost,
             prompt_tokens=turn.prompt_tokens,
             completion_tokens=turn.completion_tokens,
-            reported_usd=payload["usage"].get("cost"),
+            reported_usd=reported,
         )
         return turn
+
+    def _redact(self, text: str) -> str:
+        """Serwer może odesłać nagłówek w treści błędu, a ta trafia do logu i rejestru."""
+        return text.replace(self.token, "***")
 
     def _send(self, body: bytes, worst_case: float) -> tuple[str, Any]:
         """Odpowiedź API i `id` otwartej rezerwacji, którą rozlicza wywołujący."""
@@ -298,7 +320,7 @@ class TeacherPolicy:
                 billed = worst_case if exc.code == 408 or exc.code >= 500 else 0.0
                 self.ledger.settle(reservation, billed, note=f"HTTP {exc.code}")
                 try:
-                    detail = exc.read()[:300].decode("utf-8", "replace")
+                    detail = self._redact(exc.read().decode("utf-8", "replace"))[:300]
                 except (OSError, http.client.HTTPException) as read_error:
                     detail = f"treść błędu nieczytelna ({type(read_error).__name__})"
                 error = f"HTTP {exc.code}: {detail}"
@@ -308,7 +330,7 @@ class TeacherPolicy:
                     raise TeacherAbort(error) from None
             except (OSError, http.client.HTTPException, ValueError) as exc:
                 # Odpowiedź mogła powstać i zostać policzona, więc liczymy najgorszy przypadek.
-                error = f"{type(exc).__name__}: {exc}"
+                error = self._redact(f"{type(exc).__name__}: {exc}")
                 self.ledger.settle(reservation, worst_case, note=error)
             log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
         raise TeacherAbort(f"API nie odpowiada po {ATTEMPTS} próbach: {error}")

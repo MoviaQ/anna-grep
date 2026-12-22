@@ -126,3 +126,19 @@ def test_main_refuses_to_overwrite_the_input(tmp_path: Path) -> None:
     path = str(tmp_path / "in.jsonl")
     with pytest.raises(SystemExit):
         trim.main(["--in", path, "--gold", "g", "--out", path])
+
+
+def test_main_refuses_to_overwrite_the_input_through_a_link(tmp_path: Path) -> None:
+    (tmp_path / "in.jsonl").write_text("x", "utf-8")
+    (tmp_path / "out.jsonl").hardlink_to(tmp_path / "in.jsonl")
+    with pytest.raises(SystemExit):
+        trim.main(
+            [
+                "--in",
+                str(tmp_path / "in.jsonl"),
+                "--gold",
+                "g",
+                "--out",
+                str(tmp_path / "out.jsonl"),
+            ]
+        )

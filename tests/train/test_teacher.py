@@ -330,3 +330,33 @@ def test_rejected_request_concerns_only_the_task(tmp_path: Path, code: int) -> N
     with pytest.raises(TaskRejected, match=str(code)):
         _policy(tmp_path, api)([], [], "auto")
     assert len(api.requests) == 1
+
+
+def test_two_ledgers_on_one_file_share_the_limit(tmp_path: Path) -> None:
+    first = Ledger(tmp_path / "usage.jsonl", 1.0)
+    second = Ledger(tmp_path / "usage.jsonl", 1.0)
+    first.reserve(0.9)
+    with pytest.raises(TeacherAbort, match="limit"):
+        second.reserve(0.9)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        urllib.error.HTTPError("https://x", 401, "err", Message(), io.BytesIO(b"bad Bearer tajne")),
+        io.BytesIO(b'{"error": "bad Bearer tajne"}'),
+    ],
+)
+def test_echoed_token_is_redacted(tmp_path: Path, outcome: Any) -> None:
+    policy = _policy(tmp_path, FakeApi(outcome))
+    with pytest.raises(TeacherAbort) as info:
+        policy([], [], "auto")
+    assert "tajne" not in str(info.value)
+    assert "tajne" not in (tmp_path / "usage.jsonl").read_text("utf-8")
+
+
+def test_higher_reported_cost_is_counted(tmp_path: Path) -> None:
+    usage = {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.5}
+    policy = _policy(tmp_path, FakeApi(_reply(usage=usage)))
+    policy([], [], "auto")
+    assert policy.ledger.spent == pytest.approx(0.5)
