@@ -28,21 +28,23 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from anna_grep.agent.llama import NoRedirectHandler, parse_response
-from anna_grep.agent.loop import D020, AssistantTurn, Policy, PolicyError, ToolChoice
-from anna_grep.harness.run_baseline import AGENT_LIMITS, git_commit, problem_statements
+from anna_grep.agent.loop import AssistantTurn, Policy, PolicyError, ToolChoice
+from anna_grep.harness.run_baseline import problem_statements
 from anna_grep.train.collect import (
     ROOT,
     TRAIN_DATASET,
     check_no_leak,
     collect,
+    common_meta,
     load_training_tasks,
-    meta_temperatures,
+    sampling_error,
     write_or_check_meta,
 )
 from anna_grep.train.tasks import load_verified_index
@@ -130,7 +132,12 @@ def fetch_price(model: str, provider: str, open_url: Callable[..., Any] = _OPENE
 
 
 class Ledger:
-    """Wydatki przebiegu zapisywane na dysk; pilnuje limitu także po wznowieniu."""
+    """Wydatki przebiegu zapisywane na dysk; pilnuje limitu także po wznowieniu.
+
+    Przed wysłaniem zapytania `reserve` zapisuje najwyższy możliwy koszt, a `settle` z tym
+    samym `id` zastępuje go faktycznym. Proces zabity w środku zostawia rezerwację, która
+    liczy się jako wydatek. Wpisy bez `id` (starszy format) liczą się każdy osobno.
+    """
 
     def __init__(self, path: Path, max_usd: float) -> None:
         if not (math.isfinite(max_usd) and max_usd > 0):
@@ -138,38 +145,60 @@ class Ledger:
         self.path = path
         self.max_usd = max_usd
         self.spent = 0.0
+        self._amounts: dict[str, float] = {}
         if path.exists():
             for number, line in enumerate(path.read_text("utf-8").splitlines(), start=1):
                 if line.strip():
-                    self.spent += self._usd(line, number)
+                    self._count(*self._entry(line, number))
 
-    def _usd(self, line: str, number: int) -> float:
-        """Kwota z wpisu; uszkodzony wpis to błąd, bo nie znamy faktycznych wydatków."""
+    def _entry(self, line: str, number: int) -> tuple[float, str | None]:
+        """Kwota i `id` z wpisu; uszkodzony wpis to błąd, bo nie znamy faktycznych wydatków."""
+        usd = entry_id = None
         try:
-            usd = json.loads(line)["usd"]
+            entry = json.loads(line)
+            usd = entry["usd"]
+            entry_id = entry.get("id")
         except (ValueError, KeyError, TypeError):
-            usd = None
-        if not isinstance(usd, (int, float)) or isinstance(usd, bool):
-            usd = None
-        if usd is None or not math.isfinite(usd) or usd < 0:
+            pass
+        if (
+            not isinstance(usd, (int, float))
+            or isinstance(usd, bool)
+            or not math.isfinite(usd)
+            or usd < 0
+            or not isinstance(entry_id, str | None)
+        ):
             raise TeacherAbort(
                 f"{self.path}:{number}: uszkodzony wpis wydatków; limit nie ma na czym się "
-                "oprzeć, sprawdź plik ręcznie (np. ucięty zapis w trakcie `charge`)"
+                "oprzeć, sprawdź plik ręcznie (np. ucięty zapis)"
             )
-        return float(usd)
+        return float(usd), entry_id
 
-    def check(self, worst_case_usd: float) -> None:
+    def _count(self, usd: float, entry_id: str | None) -> None:
+        if entry_id is None:
+            self.spent += usd
+            return
+        self.spent += usd - self._amounts.get(entry_id, 0.0)
+        self._amounts[entry_id] = usd
+
+    def _write(self, usd: float, entry_id: str, **details: Any) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"usd": usd, "id": entry_id, **details}) + "\n")
+        self._count(usd, entry_id)
+
+    def reserve(self, worst_case_usd: float) -> str:
+        """Odmawia ponad limit, inaczej zapisuje rezerwację i zwraca jej `id`."""
         if self.spent + worst_case_usd > self.max_usd:
             raise TeacherAbort(
                 f"limit {self.max_usd} USD: wydano {self.spent:.4f}, "
                 f"następne zapytanie to najwyżej {worst_case_usd:.4f}"
             )
+        entry_id = uuid.uuid4().hex
+        self._write(worst_case_usd, entry_id)
+        return entry_id
 
-    def charge(self, usd: float, **details: Any) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"usd": usd, **details}) + "\n")
-        self.spent += usd
+    def settle(self, entry_id: str, usd: float, **details: Any) -> None:
+        self._write(usd, entry_id, **details)
 
 
 @dataclass
@@ -205,17 +234,18 @@ class TeacherPolicy:
         ).encode()
         # Token ma co najmniej jeden bajt, więc liczba bajtów to górna granica wejścia.
         worst_case = self.price.cost(len(body), MAX_TOKENS)
-        payload = self._send(body, worst_case)
+        reservation, payload = self._send(body, worst_case)
         try:
             turn = parse_response(payload)
         except PolicyError as exc:
             # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
-            self.ledger.charge(worst_case, note=f"zła odpowiedź: {exc}")
+            self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {exc}")
             raise TeacherAbort(f"nieoczekiwana odpowiedź API: {exc}") from None
         if turn.prompt_tokens is None or turn.completion_tokens is None:
-            self.ledger.charge(worst_case, note="brak usage")
+            self.ledger.settle(reservation, worst_case, note="brak usage")
             raise TeacherAbort("odpowiedź bez liczby tokenów, nie da się policzyć kosztu")
-        self.ledger.charge(
+        self.ledger.settle(
+            reservation,
             self.price.cost(turn.prompt_tokens, turn.completion_tokens),
             prompt_tokens=turn.prompt_tokens,
             completion_tokens=turn.completion_tokens,
@@ -223,12 +253,12 @@ class TeacherPolicy:
         )
         return turn
 
-    def _send(self, body: bytes, worst_case: float) -> Any:
+    def _send(self, body: bytes, worst_case: float) -> tuple[str, Any]:
+        """Odpowiedź API i `id` otwartej rezerwacji, którą rozlicza wywołujący."""
         error = ""
         for attempt in range(ATTEMPTS):
             if attempt:
                 self.sleep(5.0 * 2 ** (attempt - 1))
-            self.ledger.check(worst_case)
             request = urllib.request.Request(
                 f"{BASE_URL}/chat/completions",
                 data=body,
@@ -237,17 +267,20 @@ class TeacherPolicy:
                     "Content-Type": "application/json",
                 },
             )
+            reservation = self.ledger.reserve(worst_case)
             try:
                 with self.open_url(request, timeout=self.timeout) as response:
-                    return json.loads(response.read())
+                    return reservation, json.loads(response.read())
             except urllib.error.HTTPError as exc:
+                # Odmowa serwera: nic nie wygenerował, więc zwalniamy rezerwację.
+                self.ledger.settle(reservation, 0.0, note=f"HTTP {exc.code}")
                 error = f"HTTP {exc.code}: {exc.read()[:300].decode('utf-8', 'replace')}"
                 if exc.code not in RETRY_STATUS:
                     raise TeacherAbort(error) from None
             except (OSError, http.client.HTTPException, ValueError) as exc:
                 # Odpowiedź mogła powstać i zostać policzona, więc liczymy najgorszy przypadek.
                 error = f"{type(exc).__name__}: {exc}"
-                self.ledger.charge(worst_case, note=error)
+                self.ledger.settle(reservation, worst_case, note=error)
             log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
         raise TeacherAbort(f"API nie odpowiada po {ATTEMPTS} próbach: {error}")
 
@@ -265,10 +298,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache", type=Path, default=ROOT / "eval" / "cache")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if args.samples < 1:
-        parser.error("--samples musi być >= 1")
-    if args.samples > 1 and args.temperature <= 0:
-        parser.error("przy --samples > 1 potrzebna jest temperatura > 0")
+    if error := sampling_error(args.samples, args.temperature):
+        parser.error(error)
     token = os.environ.get("HF_TOKEN")
     if not token:
         parser.error("brak HF_TOKEN w środowisku (uv run --env-file .env ...)")
@@ -285,16 +316,9 @@ def main(argv: list[str] | None = None) -> int:
     model = f"{TEACHERS[args.teacher]}:{PROVIDER}"
     meta = {
         "model": model,
-        "gold": str(args.gold),
-        "problems_dataset": TRAIN_DATASET,
-        "samples": args.samples,
-        **meta_temperatures(args.samples, args.temperature),
-        "seed_base": args.seed_base,
-        "anna_grep_commit": git_commit(),
+        **common_meta(args.gold, TRAIN_DATASET, args.samples, args.temperature, args.seed_base),
         "server": {"base_url": BASE_URL},
         "policy": {"max_tokens": MAX_TOKENS},
-        "budget": asdict(D020),
-        "tool_limits": asdict(AGENT_LIMITS),
         "price_usd_per_mtok": asdict(price),
     }
     write_or_check_meta(args.out.with_name(args.out.name + ".meta.json"), meta)

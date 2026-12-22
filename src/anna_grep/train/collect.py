@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -205,14 +206,7 @@ def write_or_check_meta(path: Path, meta: Mapping[str, Any]) -> None:
     if path.exists():
         previous = json.loads(path.read_text("utf-8"))
         current = json.loads(json.dumps(meta))  # krotki jak w pliku: jako listy
-        changed = [
-            key
-            for key in META_IDENTITY
-            if previous.get(key) != current.get(key)
-            # `temperature` to None przy jednej próbie (próba 0 ma zawsze 0.0): nie ma czego
-            # porównywać, więc dopisanie prób jest dozwolone.
-            and not (key == "temperature" and None in (previous.get(key), current.get(key)))
-        ]
+        changed = [key for key in META_IDENTITY if previous.get(key) != current.get(key)]
         if changed:
             raise TrainingDataError(
                 f"{path}: wznowienie z innymi ustawieniami ({', '.join(changed)}); "
@@ -228,15 +222,34 @@ def _sample_temperature(sample: int, temperature: float) -> float:
     return 0.0 if sample == 0 else temperature
 
 
-def meta_temperatures(samples: int, temperature: float) -> dict[str, float | None]:
-    """Temperatury faktycznie użyte w przebiegu, do `.meta.json`.
+def sampling_error(samples: int, temperature: float) -> str | None:
+    """Powód odmowy dla `--samples`/`--temperature` albo None."""
+    if samples < 1:
+        return "--samples musi być >= 1"
+    if not math.isfinite(temperature):
+        return "--temperature musi być skończoną liczbą"
+    if samples > 1 and temperature <= 0:
+        return "przy --samples > 1 potrzebna jest temperatura > 0"
+    return None
 
-    `--temperature` dotyczy prób k >= 1; przy jednej próbie nie jest użyta (None), a próba 0
-    ma zawsze 0.0.
+
+def common_meta(
+    gold: Path, problems_dataset: str, samples: int, temperature: float, seed_base: int
+) -> dict[str, Any]:
+    """Pola `.meta.json` wspólne dla `collect` i `teacher`.
+
+    `temperature` to ustawienie prób k >= 1; próba 0 ma zawsze `temperature_sample0`.
     """
     return {
-        "temperature": temperature if samples > 1 else None,
+        "gold": str(gold),
+        "problems_dataset": problems_dataset,
+        "samples": samples,
+        "temperature": temperature,
         "temperature_sample0": _sample_temperature(0, temperature),
+        "seed_base": seed_base,
+        "anna_grep_commit": git_commit(),
+        "budget": asdict(D020),
+        "tool_limits": asdict(AGENT_LIMITS),
     }
 
 
@@ -307,10 +320,8 @@ def collect(
     politykę próby (`seed = seed_base + k`). Treść zgłoszenia pochodzi z `statements`;
     brak wpisu dla zadania to błąd danych. Zwraca liczbę nowych i pominiętych par.
     """
-    if samples < 1:
-        raise ValueError("--samples musi być >= 1")
-    if samples > 1 and temperature <= 0:
-        raise ValueError("przy --samples > 1 potrzebna jest temperatura > 0")
+    if error := sampling_error(samples, temperature):
+        raise ValueError(error)
     done = _resume_pairs(out, model)
     new = skipped = 0
     for task in tasks:
@@ -392,10 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if args.samples < 1:
-        parser.error("--samples musi być >= 1")
-    if args.samples > 1 and args.temperature <= 0:
-        parser.error("przy --samples > 1 potrzebna jest temperatura > 0")
+    if error := sampling_error(args.samples, args.temperature):
+        parser.error(error)
 
     tasks = load_training_tasks(args.gold)
     # Przeciek sprawdzamy PRZED pobraniem wag i startem serwera.
@@ -407,18 +416,13 @@ def main(argv: list[str] | None = None) -> int:
     config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
     meta = {
         "model": asdict(MODELS[args.model]),
-        "gold": str(args.gold),
-        "problems_dataset": args.problems_dataset,
-        "samples": args.samples,
-        **meta_temperatures(args.samples, args.temperature),
-        "seed_base": args.seed_base,
+        **common_meta(
+            args.gold, args.problems_dataset, args.samples, args.temperature, args.seed_base
+        ),
         "max_tasks": args.max_tasks,
-        "anna_grep_commit": git_commit(),
         "llama_server_version": server_version(args.llama_server),
         "server": asdict(config),
         "policy": POLICY_PARAMS,
-        "budget": asdict(D020),
-        "tool_limits": asdict(AGENT_LIMITS),
     }
     # Zgodność wznowienia sprawdzamy przed pobraniem wag i startem serwera.
     write_or_check_meta(args.out.with_name(args.out.name + ".meta.json"), meta)

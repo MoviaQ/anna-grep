@@ -3,7 +3,7 @@
   "gold": "eval/cache/teacher-pilot30-0.gold.jsonl",
   "problems_dataset": "swegym",
   "samples": 1,
-  "temperature": null,
+  "temperature": 0.8,
   "temperature_sample0": 0.0,
   "seed_base": 0,
   "anna_grep_commit": "d808b24f2c52f1df44c560da0f61a2f0ec4715ec",

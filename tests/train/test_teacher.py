@@ -77,7 +77,7 @@ def test_limit_refuses_before_sending(tmp_path: Path) -> None:
 
 
 def test_limit_counts_spending_from_previous_run(tmp_path: Path) -> None:
-    Ledger(tmp_path / "usage.jsonl", 1.0).charge(0.9999)
+    Ledger(tmp_path / "usage.jsonl", 1.0).reserve(0.9999)
     api = FakeApi(_reply())
     with pytest.raises(TeacherAbort, match="limit"):
         _policy(tmp_path, api)([], [], "auto")
@@ -216,7 +216,18 @@ def test_fetch_price_turns_network_errors_into_abort() -> None:
         fetch_price("m", "a", open_url=lambda url, timeout: io.BytesIO(b"nie json"))
 
 
-@pytest.mark.parametrize("content", ['{"usd": 0.1}\n{"us', "nie json\n", '{"usd": "x"}\n', "{}\n"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"usd": 0.1}\n{"us',
+        "nie json\n",
+        '{"usd": "x"}\n',
+        "{}\n",
+        '{"usd": NaN}\n',
+        '{"usd": -1}\n',
+        '{"usd": 1, "id": 5}\n',
+    ],
+)
 def test_damaged_ledger_is_a_controlled_error(tmp_path: Path, content: str) -> None:
     path = tmp_path / "usage.jsonl"
     path.write_text(content, "utf-8")
@@ -233,3 +244,32 @@ def test_main_refuses_bad_samples_before_network(
     with pytest.raises(SystemExit):
         main([*args, "--samples", "2", "--temperature", "0"])
     assert not (tmp_path / "o.meta.json").exists()
+
+
+def test_interrupt_after_send_leaves_spending_on_disk(tmp_path: Path) -> None:
+    def interrupted(request: Any, timeout: float) -> Any:
+        raise KeyboardInterrupt
+
+    policy = _policy(tmp_path, FakeApi())
+    policy.open_url = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        policy([], [], "auto")
+    assert Ledger(tmp_path / "usage.jsonl", 1.0).spent >= PRICE.cost(0, 8192)
+
+
+@pytest.mark.parametrize(
+    "outcomes", [[_reply()], [_http_error(429), _reply()], [TimeoutError("t"), _reply()]]
+)
+def test_reloaded_ledger_matches_memory(tmp_path: Path, outcomes: list[Any]) -> None:
+    for outcome in outcomes:
+        if hasattr(outcome, "seek"):
+            outcome.seek(0)
+    policy = _policy(tmp_path, FakeApi(*outcomes))
+    policy([], [], "auto")
+    assert Ledger(tmp_path / "usage.jsonl", 1.0).spent == pytest.approx(policy.ledger.spent)
+
+
+def test_ledger_reads_entries_without_reservation_id(tmp_path: Path) -> None:
+    path = tmp_path / "usage.jsonl"
+    path.write_text('{"usd": 0.1}\n{"usd": 0.2, "note": "stary format"}\n', "utf-8")
+    assert Ledger(path, 1.0).spent == pytest.approx(0.3)

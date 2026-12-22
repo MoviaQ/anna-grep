@@ -20,9 +20,10 @@ from anna_grep.train.collect import (
     TrainingTask,
     check_no_leak,
     collect,
+    common_meta,
     load_training_tasks,
     main,
-    meta_temperatures,
+    sampling_error,
     write_or_check_meta,
 )
 from anna_grep.train.tasks import OverlapError, VerifiedIndex
@@ -459,23 +460,28 @@ def test_meta_wznowienie_z_innymi_ustawieniami_to_blad(
     assert path.read_text("utf-8") == before
 
 
-def test_meta_records_effective_temperature() -> None:
-    # Próba 0 ma zawsze 0.0; `--temperature` działa dopiero od próby 1.
-    assert meta_temperatures(1, 0.8) == {"temperature": None, "temperature_sample0": 0.0}
-    assert meta_temperatures(4, 0.8) == {"temperature": 0.8, "temperature_sample0": 0.0}
+def _common(samples: int, temperature: float) -> dict[str, Any]:
+    return common_meta(Path("g.jsonl"), "swegym", samples, temperature, 0)
 
 
-def test_meta_resume_from_one_sample_to_more_is_allowed(tmp_path: Path) -> None:
+def test_meta_records_temperature_of_sample_zero() -> None:
+    meta = _common(4, 0.8)
+    assert (meta["temperature"], meta["temperature_sample0"]) == (0.8, 0.0)
+
+
+def test_meta_keeps_temperature_from_the_first_run(tmp_path: Path) -> None:
     path = tmp_path / "s.jsonl.meta.json"
-    write_or_check_meta(path, _meta(samples=1, **meta_temperatures(1, 0.8)))
-    write_or_check_meta(path, _meta(samples=4, **meta_temperatures(4, 0.8)))
-
-
-def test_meta_resume_with_different_temperature_is_refused(tmp_path: Path) -> None:
-    path = tmp_path / "s.jsonl.meta.json"
-    write_or_check_meta(path, _meta(samples=4, **meta_temperatures(4, 0.8)))
+    write_or_check_meta(path, _common(1, 0.8))
+    write_or_check_meta(path, _common(3, 0.8))
     with pytest.raises(TrainingDataError, match="temperature"):
-        write_or_check_meta(path, _meta(samples=4, **meta_temperatures(4, 0.5)))
+        write_or_check_meta(path, _common(5, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("samples", "temperature"), [(0, 0.8), (2, 0.0), (2, float("nan")), (1, float("inf"))]
+)
+def test_sampling_error(samples: int, temperature: float) -> None:
+    assert sampling_error(samples, temperature)
 
 
 # --- dane treningowe ----------------------------------------------------------------------

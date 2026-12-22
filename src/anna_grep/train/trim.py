@@ -93,7 +93,12 @@ def trim_file(inp: Path, gold: Mapping[str, GoldTask], out: Path) -> int:
             raise TrainingDataError(
                 f"{inp}: rekord {number}: instance_id {instance_id!r} nie ma w zadaniach --gold"
             )
-        records.append(trim_record(record, gold[instance_id]))
+        try:
+            records.append(trim_record(record, gold[instance_id]))
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise TrainingDataError(
+                f"{inp}: rekord {number}: zły format przebiegu ({type(exc).__name__}: {exc})"
+            ) from None
     out.parent.mkdir(parents=True, exist_ok=True)
     partial = out.with_name(out.name + ".part")
     with partial.open("w", encoding="utf-8") as fh:

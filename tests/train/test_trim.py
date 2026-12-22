@@ -102,3 +102,21 @@ def test_main_checks_leak_before_using_the_pattern(
     with pytest.raises(Leak):
         trim.main(["--in", "i", "--gold", "g", "--out", str(tmp_path / "o"), "--cache", "c"])
     assert not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"locations": None},
+        {"locations": [["a.py"]]},
+        {"messages": []},
+        {"messages": [{"role": "assistant"}]},
+        {"status": None, "locations": 5},
+    ],
+)
+def test_broken_record_is_a_data_error_with_position(
+    tmp_path: Path, broken: dict[str, Any]
+) -> None:
+    _write(tmp_path / "in.jsonl", {**_record([["a.py", 4, 6]]), **broken})
+    with pytest.raises(TrainingDataError, match=r"in\.jsonl.*rekord 1"):
+        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl")
