@@ -101,18 +101,21 @@ def _param_value(text: str, pos: int) -> tuple[str, int]:
     return text[start:end], after
 
 
-def _literal(where: str, raw: str) -> Any:
-    """Wartość zapisana jako JSON albo literał Pythona (tak pisze szablon MiniCPM5)."""
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
+def _python_literal(where: str, raw: str) -> Any:
     try:
         value = ast.literal_eval(raw.strip())
         json.dumps(value)  # np. zbiór albo bajty: literał Pythona, ale nie argument narzędzia
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError) as exc:
         raise MalformedReply(f"{where}: ani JSON, ani literał Pythona ({exc})") from None
     return value
+
+
+def _literal(where: str, raw: str) -> Any:
+    """Wartość zapisana jako JSON albo literał Pythona (tak pisze szablon MiniCPM5)."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return _python_literal(where, raw)
 
 
 def parse_reply(text: str, tools: Sequence[dict[str, Any]]) -> tuple[str, list[ToolCall]]:
