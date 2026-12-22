@@ -1,18 +1,27 @@
 """Przycinanie odpowiedzi do pozycji trafiających we wzorzec."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from anna_grep.harness.scoring import GoldFile, GoldTask
+from anna_grep.limits import AGENT_LIMITS
+from anna_grep.tools import RepoTools
 from anna_grep.train import trim
 from anna_grep.train.collect import TrainingDataError
+from anna_grep.train.migrate_seen import count_seen
 from anna_grep.train.select import select
 from anna_grep.train.trim import trim_file, trim_record
 
 GOLD = GoldTask("t-1", "o/r", "train", (GoldFile("a.py", True, (5,), (), ((4, 6),)),))
+
+
+def _recount(record: Mapping[str, Any]) -> tuple[int, int]:
+    total = sum(end - start + 1 for _, start, end in record["locations"])
+    return total, total
 
 
 def _record(locations: list[list[Any]]) -> dict[str, Any]:
@@ -27,6 +36,8 @@ def _record(locations: list[list[Any]]) -> dict[str, Any]:
         "file_f1": 0.5,
         "line_f1": 0.1,
         "locations": locations,
+        "answer_lines_seen": 999,  # liczniki pełnej odpowiedzi, po przycięciu nieaktualne
+        "answer_lines_total": 999,
         "rejected": [{"index": 3, "reason": "x"}],
         "messages": [{"role": "assistant", "content": "", "tool_calls": [call]}],
     }
@@ -34,7 +45,7 @@ def _record(locations: list[list[Any]]) -> dict[str, Any]:
 
 def test_drops_other_files_and_ranges_that_miss_the_change() -> None:
     record = _record([["a.py", 4, 6], ["b.py", 1, 9], ["a.py", 50, 90]])
-    out = trim_record(record, GOLD)
+    out = trim_record(record, GOLD, _recount)
     finish = json.loads(out["messages"][0]["tool_calls"][0]["function"]["arguments"])
     assert finish == {"locations": [{"path": "a.py", "start_line": 4, "end_line": 6}]}
     assert (out["file_f1"], out["line_f1"], out["rejected"]) == (1.0, 1.0, [])
@@ -44,19 +55,19 @@ def test_drops_other_files_and_ranges_that_miss_the_change() -> None:
 
 def test_run_without_hits_is_unchanged() -> None:
     record = _record([["b.py", 1, 9]])
-    assert trim_record(record, GOLD) == record
+    assert trim_record(record, GOLD, _recount) == record
 
 
 def test_missing_gold_file_still_fails_selection() -> None:
     gold = GoldTask("t-1", "o/r", "train", (*GOLD.files, GoldFile("c.py", False, (), (), ())))
-    out = trim_record(_record([["a.py", 4, 6]]), gold)
+    out = trim_record(_record([["a.py", 4, 6]]), gold, _recount)
     assert out["file_f1"] < 1
     assert select([out]).kept == []
 
 
 def test_file_without_line_scoring_is_kept() -> None:
     gold = GoldTask("t-1", "o/r", "train", (GoldFile("c.py", False, (), (), ()),))
-    assert trim_record(_record([["c.py", 1, 3]]), gold)["locations"] == [["c.py", 1, 3]]
+    assert trim_record(_record([["c.py", 1, 3]]), gold, _recount)["locations"] == [["c.py", 1, 3]]
 
 
 def test_several_finish_calls_leave_the_record_unchanged() -> None:
@@ -64,7 +75,7 @@ def test_several_finish_calls_leave_the_record_unchanged() -> None:
     record["messages"][-1]["tool_calls"].append(
         {"id": "g", "function": {"name": "finish", "arguments": "{}"}}
     )
-    assert trim_record(record, GOLD) == record
+    assert trim_record(record, GOLD, _recount) == record
 
 
 def _write(path: Path, *records: dict[str, Any]) -> None:
@@ -76,13 +87,16 @@ def test_unknown_instance_is_a_data_error_with_position(tmp_path: Path) -> None:
     record["instance_id"] = "inny"
     _write(tmp_path / "in.jsonl", record)
     with pytest.raises(TrainingDataError, match=r"in\.jsonl.*rekord 1.*inny"):
-        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl")
+        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl", lambda _: _recount)
     assert not (tmp_path / "out.jsonl").exists()
 
 
 def test_trim_file_writes_atomically(tmp_path: Path) -> None:
     _write(tmp_path / "in.jsonl", _record([["a.py", 4, 6], ["b.py", 1, 9]]))
-    assert trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl") == 1
+    assert (
+        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl", lambda _: _recount)
+        == 1
+    )
     assert json.loads((tmp_path / "out.jsonl").read_text())["locations"] == [["a.py", 4, 6]]
     assert not (tmp_path / "out.jsonl.part").exists()
 
@@ -119,7 +133,7 @@ def test_broken_record_is_a_data_error_with_position(
 ) -> None:
     _write(tmp_path / "in.jsonl", {**_record([["a.py", 4, 6]]), **broken})
     with pytest.raises(TrainingDataError, match=r"in\.jsonl.*rekord 1"):
-        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl")
+        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl", lambda _: _recount)
 
 
 def test_main_refuses_to_overwrite_the_input(tmp_path: Path) -> None:
@@ -148,3 +162,17 @@ def test_main_refuses_to_overwrite_the_gold(tmp_path: Path) -> None:
     gold = tmp_path / "gold.jsonl"
     with pytest.raises(SystemExit):
         trim.main(["--in", str(tmp_path / "in.jsonl"), "--gold", str(gold), "--out", str(gold)])
+
+
+def test_trimmed_answer_gets_its_own_seen_line_counts(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x\n" * 9, "utf-8")
+    record = _record([["a.py", 4, 6], ["b.py", 1, 9]])
+    read = {"id": "r", "function": {"name": "read", "arguments": '{"path": "a.py"}'}}
+    record["messages"] = [
+        {"role": "assistant", "content": "", "tool_calls": [read]},
+        {"role": "tool", "tool_call_id": "r", "content": "4: x\n5: x"},
+        *record["messages"],
+    ]
+    tools = RepoTools(tmp_path, AGENT_LIMITS)
+    out = trim_record(record, GOLD, lambda r: count_seen(r, tools))
+    assert (out["answer_lines_seen"], out["answer_lines_total"]) == (2, 3)

@@ -4,7 +4,8 @@ Nauczyciel znajduje właściwe miejsca, ale dokłada zbędne pliki i zakresy, wi
 odrzuca prawie wszystkie jego przebiegi. Tutaj wyszukiwanie zostaje bez zmian, a z
 argumentów `finish` znikają pozycje spoza zmienionych linii wzorca. Niczego nie dopisujemy:
 każda pozostawiona pozycja jest wprost od modelu. Metryki liczymy od nowa, więc przebieg
-z brakującym plikiem dalej odpada w `select`.
+z brakującym plikiem dalej odpada w `select`. Liczniki widzianych linii (D-055) też liczymy od
+nowa dla przyciętej odpowiedzi, na drzewie zadania (`--work-dir`).
 
 Wolno tak robić tylko na zadaniach treningowych, bo przycinanie używa wzorca: `main`
 sprawdza blokadę przecieku D-005 (`--cache`) tak samo jak `collect`.
@@ -22,13 +23,16 @@ import copy
 import json
 import logging
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from anna_grep.agent.loop import FINISH
 from anna_grep.answer import Location
+from anna_grep.harness.checkout import checkout
 from anna_grep.harness.scoring import GoldTask, score_task
+from anna_grep.limits import AGENT_LIMITS
+from anna_grep.tools import RepoTools
 from anna_grep.train.collect import (
     ROOT,
     TrainingDataError,
@@ -36,6 +40,7 @@ from anna_grep.train.collect import (
     load_training_tasks,
     scored_fields,
 )
+from anna_grep.train.migrate_seen import count_seen
 from anna_grep.train.select import load_samples
 from anna_grep.train.tasks import load_verified_index
 
@@ -50,7 +55,11 @@ def hits_gold(location: Location, gold: GoldTask) -> bool:
     return False
 
 
-def trim_record(record: Mapping[str, Any], gold: GoldTask) -> dict[str, Any]:
+# (rekord z nową odpowiedzią) -> (linie widziane w narzędziach, wszystkie linie), D-055.
+Recount = Callable[[Mapping[str, Any]], tuple[int, int]]
+
+
+def trim_record(record: Mapping[str, Any], gold: GoldTask, recount: Recount) -> dict[str, Any]:
     """Kopia przebiegu z przyciętą odpowiedzią i metrykami policzonymi od nowa.
 
     Bez trafionych pozycji rekord wraca bez zmian: jego F1 i tak odrzuci `select`. Tak samo,
@@ -81,10 +90,16 @@ def trim_record(record: Mapping[str, Any], gold: GoldTask) -> dict[str, Any]:
     )
     out.update(scored_fields(kept, gold))
     out["rejected"] = []  # odrzuconych pozycji nie ma już w `finish`
+    out["answer_lines_seen"], out["answer_lines_total"] = recount(out)
     return out
 
 
-def trim_file(inp: Path, gold: Mapping[str, GoldTask], out: Path) -> int:
+def trim_file(
+    inp: Path,
+    gold: Mapping[str, GoldTask],
+    out: Path,
+    recount_for: Callable[[str], Recount],
+) -> int:
     """Przycina wszystkie przebiegi z `inp`; zapis atomowy. Zwraca liczbę rekordów."""
     records = []
     for number, record in enumerate(load_samples(inp), start=1):
@@ -94,7 +109,7 @@ def trim_file(inp: Path, gold: Mapping[str, GoldTask], out: Path) -> int:
                 f"{inp}: rekord {number}: instance_id {instance_id!r} nie ma w zadaniach --gold"
             )
         try:
-            records.append(trim_record(record, gold[instance_id]))
+            records.append(trim_record(record, gold[instance_id], recount_for(instance_id)))
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise TrainingDataError(
                 f"{inp}: rekord {number}: zły format przebiegu ({type(exc).__name__}: {exc})"
@@ -113,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--in", dest="inp", required=True, type=Path, help="przebiegi (jsonl)")
     parser.add_argument("--gold", required=True, type=Path, help="zadania treningowe (jsonl)")
     parser.add_argument("--out", required=True, type=Path, help="przycięte przebiegi (jsonl)")
+    parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     parser.add_argument(
         "--cache", type=Path, default=ROOT / "eval" / "cache", help="przypięte zbiory (Verified)"
     )
@@ -126,7 +142,22 @@ def main(argv: list[str] | None = None) -> int:
     tasks = load_training_tasks(args.gold)
     # D-005: wzorzec wolno wykorzystać tylko na zadaniach rozłącznych z Verified.
     check_no_leak(tasks, load_verified_index(args.cache))
-    count = trim_file(args.inp, {task.instance_id: task.gold for task in tasks}, args.out)
+    by_id = {task.instance_id: task for task in tasks}
+    trees: dict[str, RepoTools] = {}
+
+    def recount_for(instance_id: str) -> Recount:
+        def recount(record: Mapping[str, Any]) -> tuple[int, int]:
+            # Drzewo zadania tylko dla rekordów, które faktycznie przycinamy.
+            if instance_id not in trees:
+                task = by_id[instance_id]
+                tree = checkout(args.work_dir, task.gold.repo, task.base_commit)
+                trees[instance_id] = RepoTools(tree, AGENT_LIMITS)
+            return count_seen(record, trees[instance_id])
+
+        return recount
+
+    gold = {task.instance_id: task.gold for task in tasks}
+    count = trim_file(args.inp, gold, args.out, recount_for)
     print(f"zapisano: {args.out} ({count} przebiegów)")
     return 0
 
