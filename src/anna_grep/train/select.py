@@ -32,8 +32,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.loop import D020, REQUIRED_ARGS, SAME_CALL_PREFIX
+from anna_grep.agent.loop import D020, REQUIRED_ARGS, SAME_CALL_PREFIX, answer_lines
 from anna_grep.agent.prompts import tool_specs
+from anna_grep.answer import Location
 
 # Powody odrzucenia w kolejności sprawdzania; pierwszy pasujący wygrywa i trafia do statystyki.
 REASONS = (
@@ -222,6 +223,25 @@ def _locations(raw: Any, where: str) -> tuple[tuple[str, int, int], ...]:
     return tuple(out)
 
 
+def _line_counts(
+    record: Mapping[str, Any], locations: tuple[tuple[str, int, int], ...], where: str
+) -> tuple[int, int]:
+    """Liczniki z rekordu; `total` niezgodne z `locations` znaczy, że są nieaktualne."""
+    seen, total = (record[key] for key in _MIGRATED_FIELDS)
+    expected = len(answer_lines([Location(*location) for location in locations]))
+    if (
+        type(seen) is not int
+        or type(total) is not int
+        or total != expected
+        or not 0 <= seen <= total
+    ):
+        raise SelectError(
+            f"{where}: złe albo nieaktualne liczniki linii ({seen!r}/{total!r}, odpowiedź ma "
+            f"{expected}); przelicz plik przez `python -m anna_grep.train.migrate_seen`"
+        )
+    return seen, total
+
+
 def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
     """Kandydat na trening albo odrzucenie z powodem (pierwszy pasujący w `REASONS`)."""
     for key in REQUIRED_FIELDS:
@@ -240,16 +260,19 @@ def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
     if not isinstance(line_f1, (int, float)) or isinstance(line_f1, bool):
         # Brak metryki linii to zadanie bez jednostek linii; nie da się go porównać z progiem.
         return Rejection(instance_id, sample, "line_f1")
-    messages = sft_messages(record["messages"], f"{instance_id} sample={sample}")
+    where = f"{instance_id} sample={sample}"
+    messages = sft_messages(record["messages"], where)
+    locations = _locations(record["locations"], where)
+    lines_seen, lines_total = _line_counts(record, locations, where)
     return Candidate(
         instance_id=instance_id,
         sample=sample,
         line_f1=float(line_f1),
         tool_turns=int(record["tool_turns"]),
-        locations=_locations(record["locations"], f"{instance_id} sample={sample}"),
+        locations=locations,
         messages=messages,
-        lines_seen=int(record["answer_lines_seen"]),
-        lines_total=int(record["answer_lines_total"]),
+        lines_seen=lines_seen,
+        lines_total=lines_total,
     )
 
 

@@ -34,7 +34,13 @@ def _episode(tools: RepoTools, *calls: ToolCall, answer: list[tuple[str, int, in
             AssistantTurn(content=None, tool_calls=[_call("finish", "f", locations=locations)]),
         ]
     )
-    return run_episode(lambda *_: next(turns), tools, "bug", D020)
+
+    def policy(
+        messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: str | dict
+    ) -> AssistantTurn:
+        return next(turns)
+
+    return run_episode(policy, tools, "bug", D020)
 
 
 def _record(episode: Episode) -> dict[str, Any]:
@@ -84,3 +90,10 @@ def test_odczyt_przez_dowiazanie_przechodzi_selekcje(tools: RepoTools) -> None:
         "answer_lines_total": episode.answer_lines_total,
     }
     assert len(select([record]).kept) == 1
+
+
+def test_powtorzone_zakresy_licza_sie_raz(tools: RepoTools) -> None:
+    answer = [("real.py", 1, 4)] * 3 + [("real.py", 5, 6)]
+    episode = _episode(tools, _call("read", "r", path="real.py", end_line=4), answer=answer)
+    assert (episode.answer_lines_seen, episode.answer_lines_total) == (4, 6)
+    assert count_seen(_record(episode), tools) == (4, 6)

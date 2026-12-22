@@ -53,7 +53,7 @@ def count_seen(record: Mapping[str, Any], tools: RepoTools) -> tuple[int, int]:
                 continue
             seen.record(name, ToolResult(text, truncated=False, omitted=0, resolved_path=path))
     locations = [Location(path, start, end) for path, start, end in record["locations"]]
-    return seen.count(locations), sum(location.n_lines for location in locations)
+    return seen.count(locations)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,8 +63,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="nowy plik przebiegów")
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
-    if args.out.resolve() == args.inp.resolve():
-        parser.error("--out musi być innym plikiem niż --in")
+    if args.out.resolve() in {path.resolve() for path in (args.inp, *args.gold)}:
+        parser.error("--out musi być innym plikiem niż --in i --gold")
+    # Przed pobieraniem repozytoriów, żeby brak katalogu nie zmarnował całej pracy.
+    args.out.parent.mkdir(parents=True, exist_ok=True)
 
     tasks = {t.instance_id: t for path in args.gold for t in load_training_tasks(path)}
     by_task: dict[str, list[dict[str, Any]]] = {}

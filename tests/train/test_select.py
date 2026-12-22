@@ -62,11 +62,13 @@ def _record(**overrides: Any) -> dict[str, Any]:
         "line_f1": 1.0,
         "locations": [["a.py", 1, 2]],
         "rejected": [],
-        "answer_lines_seen": 2,
-        "answer_lines_total": 2,
         "messages": json.loads(json.dumps(MESSAGES)),
     }
     record.update(overrides)
+    # Domyślnie model widział wszystkie linie, które podaje.
+    total = len({(path, n) for path, a, b in record["locations"] for n in range(a, b + 1)})
+    record.setdefault("answer_lines_seen", total)
+    record.setdefault("answer_lines_total", total)
     return record
 
 
@@ -486,7 +488,10 @@ def test_raport_zawiera_nowe_powody() -> None:
 
 @pytest.mark.parametrize(("seen", "total", "kept"), [(8, 10, 1), (7, 10, 0), (6, 7, 1), (5, 7, 0)])
 def test_prog_widzianych_linii(seen: int, total: int, kept: int) -> None:
-    selection = select([_record(answer_lines_seen=seen, answer_lines_total=total)])
+    record = _record(
+        locations=[["a.py", 1, total]], answer_lines_seen=seen, answer_lines_total=total
+    )
+    selection = select([record])
     assert len(selection.kept) == kept
     assert selection.counts.get("unseen_lines", 0) == 1 - kept
 
@@ -497,6 +502,16 @@ def test_stary_rekord_bez_licznikow_linii_wskazuje_migracje(missing: str) -> Non
     del record[missing]
     with pytest.raises(SelectError, match="migrate_seen"):
         select([record])
+
+
+@pytest.mark.parametrize(
+    ("seen", "total"),
+    [(0, 0), (None, 2), ("2", 2), (1.5, 2), (True, 2), (-1, 2), (3, 2), (2, 10)],
+)
+def test_zle_albo_nieaktualne_liczniki_to_blad(seen: Any, total: Any) -> None:
+    # (2, 10): liczniki sprzed przycięcia odpowiedzi nie pasują do `locations`.
+    with pytest.raises(SelectError, match="migrate_seen"):
+        select([_record(answer_lines_seen=seen, answer_lines_total=total)])
 
 
 def test_zgadujacy_przebieg_nie_zajmuje_miejsca_dobremu() -> None:

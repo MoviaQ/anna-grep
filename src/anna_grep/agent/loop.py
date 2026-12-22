@@ -180,11 +180,16 @@ class SeenLines:
             files.update(p for p in result.text.split("\n") if p and not p.startswith("["))
         return files
 
-    def count(self, locations: list[Location]) -> int:
-        return sum(
-            len(set(range(loc.start_line, loc.end_line + 1)) & self.lines.get(loc.path, set()))
-            for loc in locations
-        )
+    def count(self, locations: list[Location]) -> tuple[int, int]:
+        """(widziane, wszystkie) linie odpowiedzi; powtórzone zakresy liczą się raz."""
+        answer = answer_lines(locations)
+        return sum(line in self.lines.get(path, ()) for path, line in answer), len(answer)
+
+
+def answer_lines(locations: list[Location]) -> set[tuple[str, int]]:
+    return {
+        (loc.path, line) for loc in locations for line in range(loc.start_line, loc.end_line + 1)
+    }
 
 
 _ARGS: dict[str, dict[str, type | tuple[type, ...]]] = {
@@ -279,14 +284,15 @@ def run_episode(
                 "odpowiedź bez poprawnych pozycji",
                 NO_VALID_LOCATIONS,
             )
+        lines_seen, lines_total = seen.count(locations)
         return Episode(
             status=status,
             reason=reason,
             locations=locations,
             rejected=[{"index": r.index, "reason": r.reason} for r in checked.rejected],
             turns=turns,
-            answer_lines_seen=seen.count(locations),
-            answer_lines_total=sum(loc.n_lines for loc in locations),
+            answer_lines_seen=lines_seen,
+            answer_lines_total=lines_total,
             messages=messages,
             reason_code=reason_code,
         )
