@@ -74,8 +74,8 @@ def load_verified_index(cache_dir: Path) -> VerifiedIndex:
     if not rows:
         raise TrainingBuildError(f"zbiór Verified w {path} jest pusty")
     return VerifiedIndex(
-        instance_ids=frozenset(row["instance_id"] for row in rows),
-        repos=frozenset(row["repo"] for row in rows),
+        instance_ids=frozenset(row["instance_id"].casefold() for row in rows),
+        repos=frozenset(row["repo"].casefold() for row in rows),
     )
 
 
@@ -88,10 +88,12 @@ def _identity(task: Identified) -> tuple[str, str]:
 def overlap_reason(task: Identified, verified: VerifiedIndex) -> str | None:
     """Powód przecieku albo None, gdy zadanie jest rozłączne ze zbiorem Verified."""
     instance_id, repo = _identity(task)
+    verified_ids = {item.casefold() for item in verified.instance_ids}
+    verified_repos = {item.casefold() for item in verified.repos}
     hits = []
-    if instance_id in verified.instance_ids:
+    if instance_id.casefold() in verified_ids:
         hits.append("instance_id")
-    if repo in verified.repos:
+    if repo.casefold() in verified_repos:
         hits.append("repo")
     return f"{' i '.join(hits)} w SWE-bench Verified" if hits else None
 

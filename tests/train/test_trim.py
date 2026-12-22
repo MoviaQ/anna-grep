@@ -78,6 +78,24 @@ def test_several_finish_calls_leave_the_record_unchanged() -> None:
     assert trim_record(record, GOLD, _recount) == record
 
 
+def test_preserves_models_own_finish_entries_and_extra_fields() -> None:
+    record = _record([["a.py", 4, 6], ["b.py", 1, 9]])
+    args = {
+        "note": "kept-note",
+        "locations": [
+            {"path": "a.py", "start_line": 4, "end_line": 6, "reason": "hit"},
+            {"path": "b.py", "start_line": 1, "end_line": 9, "reason": "miss"},
+        ],
+    }
+    record["messages"][0]["tool_calls"][0]["function"]["arguments"] = json.dumps(args)
+    out = trim_record(record, GOLD, _recount)
+    finish = json.loads(out["messages"][0]["tool_calls"][0]["function"]["arguments"])
+    assert finish == {
+        "note": "kept-note",
+        "locations": [{"path": "a.py", "start_line": 4, "end_line": 6, "reason": "hit"}],
+    }
+
+
 def _write(path: Path, *records: dict[str, Any]) -> None:
     path.write_text("".join(json.dumps(r) + "\n" for r in records), "utf-8")
 

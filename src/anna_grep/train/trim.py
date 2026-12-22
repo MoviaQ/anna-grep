@@ -33,7 +33,7 @@ from anna_grep.harness.checkout import checkout
 from anna_grep.harness.scoring import GoldTask, score_task
 from anna_grep.limits import AGENT_LIMITS
 from anna_grep.tools import RepoTools
-from anna_grep.train.collect import (
+from anna_grep.train.common import (
     ROOT,
     TrainingDataError,
     check_no_leak,
@@ -79,15 +79,29 @@ def trim_record(record: Mapping[str, Any], gold: GoldTask, recount: Recount) -> 
             len(calls),
         )
         return out
-    calls[0]["function"]["arguments"] = json.dumps(
-        {
-            "locations": [
-                {"path": loc.path, "start_line": loc.start_line, "end_line": loc.end_line}
-                for loc in kept
-            ]
-        },
-        ensure_ascii=False,
-    )
+    raw_args = json.loads(calls[0]["function"]["arguments"])
+    raw_locations = raw_args.get("locations")
+    if not isinstance(raw_locations, list):
+        return out
+    kept_set = set(kept)
+    kept_entries: list[dict[str, Any]] = []
+    for entry in raw_locations:
+        if not isinstance(entry, dict):
+            continue
+        path, start, end = entry.get("path"), entry.get("start_line"), entry.get("end_line")
+        if (
+            isinstance(path, str)
+            and isinstance(start, int)
+            and not isinstance(start, bool)
+            and isinstance(end, int)
+            and not isinstance(end, bool)
+            and Location(path, start, end) in kept_set
+        ):
+            kept_entries.append(entry)
+    if len(kept_entries) != len(kept):
+        return out
+    raw_args["locations"] = kept_entries
+    calls[0]["function"]["arguments"] = json.dumps(raw_args, ensure_ascii=False)
     out.update(scored_fields(kept, gold))
     out["rejected"] = []  # odrzuconych pozycji nie ma już w `finish`
     out["answer_lines_seen"], out["answer_lines_total"] = recount(out)
