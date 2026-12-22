@@ -20,9 +20,17 @@ def test_grep_zwraca_trafienie_z_numerem_linii(tmp_path: Path) -> None:
     assert "src/app.py:3:def main():" in out
 
 
-def test_read_poza_plikiem_to_komunikat_o_bledzie(tmp_path: Path) -> None:
+def test_read_poza_koncem_pliku_zwraca_linie_do_konca_z_informacja(tmp_path: Path) -> None:
     env, _ = _env(tmp_path)
     out = env.read("src/app.py", 1, 999)
+    assert not out.startswith("Błąd:")
+    assert "3: def main():" in out
+    assert out.endswith("[plik ma 8 linii]")
+
+
+def test_read_start_line_poza_plikiem_to_komunikat_o_bledzie(tmp_path: Path) -> None:
+    env, _ = _env(tmp_path)
+    out = env.read("src/app.py", 999)
     assert out.startswith("Błąd:")
 
 

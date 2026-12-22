@@ -48,6 +48,13 @@ def test_blokada_lapie_wspolne_repo() -> None:
         assert_no_overlap(tasks, VERIFIED)
 
 
+def test_blokada_nie_rozroznia_wielkosci_liter() -> None:
+    with pytest.raises(OverlapError, match="instance_id"):
+        assert_no_overlap([_task("Django__Django-11099", "pandas-dev/pandas")], VERIFIED)
+    with pytest.raises(OverlapError, match="repo"):
+        assert_no_overlap([_task("other__other-1", "DJANGO/Django")], VERIFIED)
+
+
 def test_blokada_przepuszcza_rozladczne() -> None:
     tasks = [
         _task("pandas-dev__pandas-1", "pandas-dev/pandas"),

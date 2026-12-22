@@ -57,6 +57,10 @@ class VerifiedIndex:
     instance_ids: frozenset[str]
     repos: frozenset[str]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "instance_ids", frozenset(i.casefold() for i in self.instance_ids))
+        object.__setattr__(self, "repos", frozenset(r.casefold() for r in self.repos))
+
 
 @dataclass(frozen=True)
 class Skip:
@@ -89,9 +93,9 @@ def overlap_reason(task: Identified, verified: VerifiedIndex) -> str | None:
     """Powód przecieku albo None, gdy zadanie jest rozłączne ze zbiorem Verified."""
     instance_id, repo = _identity(task)
     hits = []
-    if instance_id in verified.instance_ids:
+    if instance_id.casefold() in verified.instance_ids:
         hits.append("instance_id")
-    if repo in verified.repos:
+    if repo.casefold() in verified.repos:
         hits.append("repo")
     return f"{' i '.join(hits)} w SWE-bench Verified" if hits else None
 
