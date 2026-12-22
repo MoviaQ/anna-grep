@@ -22,7 +22,7 @@ Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
 | AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46; zmierzone, nie wchodzi do AG-015 (D-061) |
-| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | `--grep-scope` razem z `--grep-rank`, najpierw 170 zadań |
+| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | PR #46; zestaw `--grep-scope --grep-rank` zamrożony (D-062) |
 
 ## Gotowe do wzięcia
 
@@ -43,7 +43,7 @@ Do AG-015 wchodzą AG-011 (`--grep-scope`, D-061) i AG-013 (`--grep-rank`); AG-0
 
 Zasady wspólne:
 
-- **Kolejność:** AG-010–AG-014 i AG-016 zrobione, AG-017 zmierzone. Teraz AG-015.
+- **Kolejność:** AG-010–AG-014 i AG-016 zrobione, AG-015 i AG-017 zmierzone. Zestaw zamrożony (D-062).
 - **Jedna zmiana na wariant**, za przełącznikiem domyślnie wyłączonym. Baseline `rg` (D-022) używa tego samego `RepoTools.grep`, więc jego wyniki muszą zostać identyczne.
 - **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
@@ -51,7 +51,7 @@ Zasady wspólne:
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
 | AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | 🟡 Średnie | MiniCPM5 sam pisze listę jak w Pythonie, a llama-server wymusza JSON. Wariant `--answer-format python` w kroku tylko-odpowiedź, z tym samym limitem 10 pozycji (D-041). Zostaje, jeśli nie jest gorszy, bo trening i produkt mają wtedy ten sam zapis. |
-| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014 i AG-017. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
+| AG-018 | Włączyć zamrożony zestaw w `locate` | 🟢 Łatwe | Po merge PR #46. [locate.py](src/anna_grep/locate.py) tworzy `RepoTools` bez `grep_scope` i `grep_rank`, więc użytkownik nie dostaje narzędzi z D-062. Włączyć je tylko w trybie agenta; `--mode rg` (D-022) bez zmian. |
 
 ## Backlog
 

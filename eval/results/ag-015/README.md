@@ -50,3 +50,16 @@ oba zbiory
 **Werdykt: razem nie są gorsze niż osobno.** Na 170 zadaniach zestaw ma najwyższe średnie F1 plików i linii. Przewaga nad bazą jest pewna dla plików, a dla linii CI obejmuje 0. Przewaga nad każdym wariantem osobno mieści się w szumie. Koszt wobec bazy: około 9% więcej tokenów promptu i 2 s na zadanie.
 
 Zapisane przed pomiarem na `fresh`: mierzymy zestaw raz, porównujemy z przebiegiem z D-058 (ten sam model i Mac, stare narzędzia). Zestaw zamrażamy, jeśli średnie F1 plików i linii nie spadną; spadek którejkolwiek zgłaszamy Maciejowi bez dalszego strojenia na `fresh`.
+
+## Egzamin `fresh` (jeden pomiar, 206 zadań)
+
+Commit `e2e2473`, ten sam model i Mac co w D-058. Δ parami do przebiegu z D-058 (stare narzędzia), 95% CI z losowania całych projektów. Tabela z podziałem na grupy: `uv run python eval/results/fresh-exam/compare.py`. Z przebiegu usunięto teksty modelu (`content`), bo cytowały cudze zgłoszenia.
+
+| | stare narzędzia | nowe narzędzia | Δ [CI] | lepiej / gorzej |
+|---|---|---|---|---|
+| F1 plików | 0,673 | 0,687 | +0,015 [−0,008; +0,041] | 16 / 12 |
+| F1 linii | 0,484 | 0,499 | +0,015 [−0,005; +0,036] | 37 / 22 |
+| awarie | 5 | 6 | | |
+| tokeny promptu / zadanie | 25 566 | 27 183 | | |
+
+**Werdykt: zestaw zamrożony** według reguły zapisanej przed pomiarem (obie średnie nie spadły). Zysk na `fresh` jest mniejszy niż na 170 zadaniach do strojenia i oba CI obejmują 0, więc poprawa nie jest potwierdzona. Porównanie obejmuje też AG-014 i inne zmiany w kodzie od D-058, nie tylko dwa przełączniki.

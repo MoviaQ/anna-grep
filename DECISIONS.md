@@ -835,3 +835,16 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 
 - **Decyzja:** do AG-015 wchodzą `--grep-scope` i `--grep-rank` (AG-013). Odpowiedź zostaje w JSON-ie; przełącznik `--answer-format python` zostaje w kodzie, domyślnie wyłączony.
 - **Nie sprawdzone:** oba warianty razem (AG-015), inny `seed`, GPU.
+
+## D-062: Zamrożony zestaw narzędzi do końca RL (AG-015)
+
+- **Data:** 2026-12-23
+- **Status:** Przyjęte; narzędzi nie zmieniamy do końca RL
+- **Uzupełnia:** D-058, D-060, D-061
+- **Zestaw:** `--grep-scope --grep-rank`, `read` z AG-014, odpowiedź w JSON-ie, bez `--path-hints`.
+- **170 zadań** (`dev-tune` + odłożone), Δ parami do bazy: F1 plików 0,589 → 0,629, +0,040 [+0,008; +0,071]; F1 linii 0,361 → 0,388, +0,027 [−0,010; +0,063]. Zestaw nie jest gorszy od żadnego wariantu osobno.
+- **`fresh`** (206 zadań, jeden pomiar), Δ parami do D-058: F1 plików 0,673 → 0,687, +0,015 [−0,008; +0,041]; F1 linii 0,484 → 0,499, +0,015 [−0,005; +0,036]; awarie 5 → 6. Średnie rosną, ale poprawa na świeżych zadaniach **nie jest potwierdzona**. Reguła zapisana przed pomiarem wymagała tylko, żeby nie spadły.
+- **Dowody:** [eval/results/ag-015](eval/results/ag-015/README.md).
+- **Uwaga do pilota (D-060):** nagroda odniesienia 0,486 pochodzi ze starych narzędzi, więc z nowymi może być trochę inna.
+- **Otwarte:** `locate` (produkt) nie włącza jeszcze tych przełączników; zadanie AG-018.
+- **Nie sprawdzone:** inny `seed`, GPU.
