@@ -307,6 +307,16 @@ def fetch_model(key: str, models_dir: Path, llama_quantize: str | None = None) -
     return target
 
 
+D033_CONTEXT = 32768  # D-033
+
+
+def lora_server_args(adapter: Path, scale: float) -> tuple[str, ...]:
+    """Flagi llama-server: `--lora` przy skali 1, inaczej `--lora-scaled PLIK:SKALA`."""
+    if scale == 1.0:
+        return ("--lora", str(adapter))
+    return ("--lora-scaled", f"{adapter}:{scale}")
+
+
 @dataclass(frozen=True)
 class ServerConfig:
     """Ustawienia serwera zapisywane razem z wynikami (D-033)."""
@@ -346,8 +356,26 @@ def _free_port() -> int:
 def llama_server(
     binary: str, model: Path, config: ServerConfig, log_path: Path, start_timeout: float = 300
 ) -> Iterator[str]:
-    """Uruchamia `llama-server` tylko na 127.0.0.1 i zwraca bazowy URL. Zatrzymuje go na końcu."""
-    port = _free_port()
+    """Jak `running_llama_server` na wolnym porcie, ale zwraca tylko bazowy URL."""
+    with running_llama_server(binary, model, config, log_path, start_timeout=start_timeout) as (
+        url,
+        _,
+    ):
+        yield url
+
+
+@contextmanager
+def running_llama_server(
+    binary: str,
+    model: Path,
+    config: ServerConfig,
+    log_path: Path,
+    *,
+    port: int | None = None,
+    start_timeout: float = 300,
+) -> Iterator[tuple[str, subprocess.Popen[bytes]]]:
+    """Uruchamia `llama-server` tylko na 127.0.0.1; zwraca URL i proces. Zatrzymuje go na końcu."""
+    port = port if port is not None else _free_port()
     cmd = [binary, "--model", str(model), "--host", "127.0.0.1", "--port", str(port)]
     cmd += config.args()
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -378,14 +406,18 @@ def llama_server(
                         f"llama-server nie wstał w {start_timeout} s ({last_error}); {log_path}"
                     )
                 time.sleep(1)
-            yield base
+            yield base, proc
         finally:
             proc.terminate()
             try:
                 proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+                log.write("llama-server nie zakończył się po SIGTERM; SIGKILL\n")
+            finally:
+                # Także gdy kolejny sygnał przerwie czekanie: nie zostawiamy sieroty.
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
 
 @dataclass

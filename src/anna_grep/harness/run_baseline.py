@@ -35,11 +35,13 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from anna_grep.agent.llama import (
+    D033_CONTEXT,
     MODELS,
     LlamaServerPolicy,
     ServerConfig,
     fetch_model,
     llama_server,
+    lora_server_args,
     server_version,
 )
 from anna_grep.agent.loop import D020, Policy, episode_record, run_episode
@@ -76,7 +78,7 @@ def problem_statements(dataset_key: str) -> dict[str, str]:
 
 
 # D-033: ustawienia modelu bez treningu w konkursie baz (D-023).
-D033_SERVER = ServerConfig(context=32768, threads=1)  # threads nadpisuje uruchomienie
+D033_SERVER = ServerConfig(context=D033_CONTEXT, threads=1)  # threads nadpisuje uruchomienie
 D033_POLICY: dict[str, Any] = {
     "max_tokens": 1024,
     "temperature": 0.0,
@@ -208,13 +210,6 @@ def results_name(
         adapter += f"-x{short}"
     suffix = f"-first{max_tasks}" if max_tasks else ""
     return f"{name}-{split}{variant}{adapter}{suffix}"
-
-
-def lora_server_args(adapter: Path, scale: float) -> tuple[str, ...]:
-    """Flagi llama-server: `--lora` przy skali 1, inaczej `--lora-scaled PLIK:SKALA`."""
-    if scale == 1.0:
-        return ("--lora", str(adapter))
-    return ("--lora-scaled", f"{adapter}:{scale}")
 
 
 def main(argv: list[str] | None = None) -> int:

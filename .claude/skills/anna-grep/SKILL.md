@@ -21,6 +21,8 @@ description: Use when locating relevant files and line ranges in a repository fr
 
 ## Quick Reference
 
+To start one, run `anna-grep serve --model minicpm5-2b-q4_k_s --llama-server /path/to/llama-server --llama-quantize /path/to/llama-quantize` in a separate terminal (`--llama-quantize` is only used on the first download; see README; blocks until Ctrl+C).
+
 With a running local `llama-server` (loopback only: `http://127.0.0.1` or `http://localhost`):
 
 ```bash

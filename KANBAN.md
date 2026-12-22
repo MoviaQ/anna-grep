@@ -1,6 +1,6 @@
 # anna-grep — tablica zadań
 
-Aktualizacja: 2026-12-20. Źródło prawdy o statusie i właścicielu pracy.
+Aktualizacja: 2026-12-22. Źródło prawdy o statusie i właścicielu pracy.
 
 Cel, architektura i decyzje: [DECISIONS.md](DECISIONS.md).
 Uruchomienie i interfejs CLI: [README.md](README.md).
@@ -33,7 +33,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
 | AG-004 | Opcjonalny fallback `agent → rg` w `locate` | 🟡 Średnie | Brak blokad. W [locate.py](src/anna_grep/locate.py) i [cli.py](src/anna_grep/cli.py) dodać jawną flagę (np. `--fallback rg`), która przy awarii `llama-server`, timeoucie albo `abstained` uruchamia tryb `rg` i jawnie raportuje użycie fallbacku w JSON (dla `windup-gate` i agentów). |
-| AG-005 | Zarządzanie `llama-server` z CLI (`anna-grep serve` + `--lora`) | 🟡 Średnie | Brak blokad. Wystawić w [cli.py](src/anna_grep/cli.py) komendę `anna-grep serve --model ... [--lora ...]` nad istniejącymi `fetch_model()` i `llama_server()` z [llama.py](src/anna_grep/agent/llama.py), żeby nie trzeba było ręcznie pobierać GGUF i ręcznie stawiać serwera przed `anna-grep locate --mode agent`. |
 | AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | 🟡 Średnie | Brak blokad. Dopisać testy jednostkowe ścieżek CLI i obsługi błędów w modułach z najniższym pokryciem: `trl_check.py` (36%), `run_baseline.py` (51%), `tasks.py` (53%), `sft.py` (59%). |
 | AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | 🟡 Średnie | Brak blokad. Jedno miejsce rozliczania rezerwacji w `teacher.py` (context manager); reguły `timings` z `agent/chat.py` z powrotem do `llama.py`; wspólne pomocnicze z `collect.py` do neutralnego modułu; D-005 bez rozróżniania wielkości liter; `trim` filtruje własne pozycje modelu zamiast budować `finish` od nowa; blokada zmiany ceny przy wznowieniu. |
 
@@ -44,12 +43,32 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 | AG-007 | Wsparcie innych języków niż Python w `--mode rg` | 🔴 Trudne | Brak blokad (nie ruszać zamrożonego benchmarku D-022 dla SWE-bench). Rozszerzyć `--mode rg` w [locate.py](src/anna_grep/locate.py) / [rg_baseline.py](src/anna_grep/baselines/rg_baseline.py) poza `*.py` (TS/JS, Go, Swift itd.) z oknami linii tam, gdzie nie ma Pythonowego `ast`. |
 | AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | 🔴 Trudne | Decyzja Macieja, czy zostajemy przy serwerze MCP (jak w [README.md](README.md)), czy CLI `locate` + skill wystarczą. Jeśli tak: cienki serwer MCP po `stdio` wystawiający narzędzie `locate` nad `anna_grep.locate.locate` (najlepiej po AG-004 i AG-005). |
 
+### 🔧 Nakładka na `grep`: lepsze wyniki narzędzi dla modelu
+
+Cel: model bez treningu częściej trafia we właściwe pliki i linie, bo narzędzia pokazują mu więcej. Wyszukiwanie dalej robi `rg`; bez indeksu i bez drugiego modelu. **Te zadania zamykamy przed treningiem RL (AG-ML-2)**, bo model przyzwyczaja się w treningu do swoich narzędzi.
+
+Zasady wspólne:
+
+- **Kolejność:** najpierw AG-010. Jego wynik ustala, które z AG-011–AG-014 robimy pierwsze i których nie robimy wcale. Dopiero potem AG-015.
+- **Jedna zmiana na wariant**, za przełącznikiem domyślnie wyłączonym. Baseline `rg` (D-022) używa tego samego `RepoTools.grep`, więc jego wyniki muszą zostać identyczne.
+- **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015.
+- **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
+
+| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
+|---|---|---|---|
+| AG-010 | Diagnoza: gdzie model traci punkty | 🟢 Łatwe | Czeka na przebieg modelu bez treningu na `fresh`. Skrypt, który z zapisanych przebiegów liczy udział zadań: pliku nie było w żadnym wyniku; plik był, ale nie trafił do odpowiedzi; plik dobry, linie złe; ścieżka nie istnieje. Osobno: ile razy właściwy plik wypadł przez limit 50 trafień. Gotowe, gdy jest tabela i zalecana kolejność AG-011–AG-014. |
+| AG-011 | Pokazać funkcję wokół trafienia `grep` | 🟡 Średnie | Po AG-010. W [tools.py](src/anna_grep/tools.py) dla plików `.py` dopisać do trafienia nazwę i zakres linii funkcji lub klasy, np. `funkcja union, linie 920–944`. Zakresy liczy już `find_spans` w [regions.py](src/anna_grep/harness/regions.py), ale nie zmieniać tego pliku: wchodzi do odcisku D-030. Plik z błędem składni albo w innym języku: samo trafienie, jak dziś. Cel: F1 linii. |
+| AG-012 | Podpowiedź przy nieistniejącej ścieżce | 🟡 Średnie | Po AG-010. (1) `resolve` w [tools.py](src/anna_grep/tools.py): do błędu „nie ma takiej ścieżki” dodać do 3 najbliższych istniejących plików. (2) `finish` w [loop.py](src/anna_grep/agent/loop.py): gdy żadna pozycja nie jest poprawna, zwrócić powód z podpowiedzią i dać jedną próbę poprawki. Pętla nie podmienia ścieżki sama. Punkt (2) zmienia budżet D-020, więc wymaga wpisu w DECISIONS.md i **zgody Macieja**. Podpowiedzi tylko z repozytorium, bez `.git` i plików ignorowanych. |
+| AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
+| AG-014 | `read` poza końcem pliku zwraca to, co jest | 🟢 Łatwe | Po AG-010. Dziś `end_line 420` w pliku o 417 liniach to błąd i stracone wywołanie. Zwrócić linie do końca z jawną informacją „plik ma 417 linii”. `start_line` poza plikiem dalej jest błędem. |
+| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
+
 ## Backlog
 
 | ID | Zadanie | Trudność | Warunek startu / status |
 |---|---|---|---|
 | AG-ML-1 | Drugi trening SFT (`sft-v2`: `epochs=1`, `lr=2e-5`) i pomiar na `dev-tune` | 🟡 Średnie | Osobny tor ML (D-048). `sft-v1` (`lr=1e-4`, 2 epoki) dał regresję względem baseline; dane `c22695d` gotowe. |
-| AG-ML-2 | Trening GRPO po udanym SFT i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Czeka na dodatni wynik `sft-v2` (D-045, D-048). |
+| AG-ML-2 | Trening GRPO po udanym SFT i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Czeka na zamrożenie narzędzi (AG-015). Warunek „najpierw dodatni SFT” (D-045, D-048) do ponownej decyzji Macieja. |
 | AG-INT-1 | Integracja `anna-grep locate` jako adapter `mode="enrich"` w `windup-gate` | 🟡 Średnie | Po stronie `windup-gate` (`WG-022`); kontrakt JSON `schema_version=1` gotowy w PR #14. |
 
 ## Przegląd
@@ -57,6 +76,7 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
+| AG-005 | `anna-grep serve --model ... [--lora ...]` | Claude Code | PR #31, commit `3ac6f70`; `uv run pytest -m 'not data'`: 617 passed, 3 skipped; `ruff`, `ruff format`, `pyright --warnings` OK; próba na M2 Pro: `serve` z adapterem `sft-v3` → `locate` `status: ok` → SIGTERM, kod 0, bez osieroconego `llama-server`. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
 
 ## Gotowe
