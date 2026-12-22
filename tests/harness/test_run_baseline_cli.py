@@ -397,3 +397,22 @@ def test_python_answer_format_refuses_other_models(capsys) -> None:
 
 def test_heldout_gold_has_120_tasks() -> None:
     assert len(load_gold(run_baseline.gold_path("heldout"))) == 120
+
+
+def test_path_hints_results_name_and_agent_only(capsys) -> None:
+    name = results_name("agent", "m", "dev-tune", 2, "none", path_hints=True)
+    assert name == "agent-m-dev-tune-path-none-hints-first2"
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--path-hints"])
+    assert "--path-hints" in capsys.readouterr().err
+
+
+def test_grep_rank_results_name_is_separate() -> None:
+    name = results_name("agent", "minicpm5-2b-q4_k_s", "dev-tune", None, "none", grep_rank=True)
+    assert name == "agent-minicpm5-2b-q4_k_s-dev-tune-path-none-grep-rank"
+
+
+def test_grep_rank_only_for_agent(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--grep-rank"])
+    assert "--grep-rank" in capsys.readouterr().err

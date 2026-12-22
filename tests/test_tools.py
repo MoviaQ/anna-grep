@@ -582,6 +582,212 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
         t.read_lines("app.py")
 
 
+# --- AG-012: podpowiedź przy nieistniejącej ścieżce --------------------------------------
+
+
+@pytest.fixture
+def hint_repo(tmp_path: Path) -> Path:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "helpers.py").write_text("")
+    repo = tmp_path / "repo"
+    for name in ("src/pkg", "docs", ".git", "build", "node_modules"):
+        (repo / name).mkdir(parents=True)
+    for name in (
+        "src/pkg/helpers.py",
+        "src/pkg/helper.py",
+        "src/pkg/core.py",
+        "docs/helpers.md",
+        ".git/helpers.py",
+        "build/helpers.py",
+        "node_modules/helpers.py",
+    ):
+        (repo / name).write_text("x = 1\n")
+    (repo / ".gitignore").write_text("build/\n")
+    os.symlink(outside / "helpers.py", repo / "helpers_link.py")
+    return repo
+
+
+def _missing_message(tools: RepoTools, path: str) -> str:
+    with pytest.raises(ToolError) as info:
+        tools.resolve(path)
+    return str(info.value)
+
+
+def test_path_hints_off_by_default(hint_repo: Path) -> None:
+    message = _missing_message(RepoTools(hint_repo, LIMITS), "pkg/helpers.py")
+    assert message == "nie ma takiej ścieżki: pkg/helpers.py"
+
+
+def test_path_hints_suggest_up_to_three_closest_repo_files(hint_repo: Path) -> None:
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+    assert _missing_message(tools, "pkg/helpers.py") == (
+        "nie ma takiej ścieżki: pkg/helpers.py (najbliższe istniejące pliki: "
+        "src/pkg/helpers.py, src/pkg/helper.py, docs/helpers.md)"
+    )
+
+
+def test_path_hints_skip_unrelated_names(hint_repo: Path) -> None:
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+    assert _missing_message(tools, "zzz/qqqqqqqq") == "nie ma takiej ścieżki: zzz/qqqqqqqq"
+
+
+@pytest.mark.parametrize("call", ["read", "grep"])
+def test_path_hints_reach_the_tools(hint_repo: Path, call: str) -> None:
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+    with pytest.raises(ToolError, match=r"src/pkg/core\.py"):
+        if call == "read":
+            tools.read("core.py")
+        else:
+            tools.grep("x", "core.py")
+
+
+def test_path_hints_failure_keeps_the_original_error(hint_repo: Path) -> None:
+    (hint_repo / ".gitignore").write_bytes(b"\xff\n")
+    message = _missing_message(RepoTools(hint_repo, LIMITS, path_hints=True), "core.py")
+    assert message.startswith("nie ma takiej ścieżki: core.py (podpowiedź niedostępna: ")
+    assert ".gitignore" in message
+
+
+def test_path_hints_not_computed_for_broken_links_in_glob(
+    hint_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.symlink(hint_repo / "nowhere", hint_repo / "broken")
+
+    def _fail(self: RepoTools, rel_path: str) -> str:
+        raise AssertionError(rel_path)
+
+    monkeypatch.setattr(RepoTools, "_path_hint", _fail)
+    result = RepoTools(hint_repo, LIMITS, path_hints=True).glob("**/*")
+    assert "pominięto" in result.text
+
+
+@pytest.mark.parametrize("ignore_file", [".gitignore", ".ignore", "src/.rgignore"])
+def test_path_hints_not_computed_for_broken_ignore_file(hint_repo: Path, ignore_file: str) -> None:
+    (hint_repo / ignore_file).unlink(missing_ok=True)
+    os.symlink(hint_repo / "nowhere", hint_repo / ignore_file)
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True)
+
+    message = _missing_message(tools, "core.py")
+
+    assert message == (
+        "nie ma takiej ścieżki: core.py "
+        f"(podpowiedź niedostępna: nie ma takiej ścieżki: {ignore_file})"
+    )
+
+
+def test_path_hints_deadline_covers_candidate_resolution(
+    hint_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr("anna_grep.tools.time.monotonic", lambda: clock[0])
+    resolved: list[str] = []
+    orig = RepoTools._resolve
+
+    def _slow(self: RepoTools, rel_path: str) -> Path:
+        if rel_path != "pkg/helpers.py" and rel_path.endswith((".py", ".md")):
+            resolved.append(rel_path)
+            clock[0] += LIMITS.glob_timeout_s + 1
+        return orig(self, rel_path)
+
+    monkeypatch.setattr(RepoTools, "_resolve", _slow)
+    message = _missing_message(RepoTools(hint_repo, LIMITS, path_hints=True), "pkg/helpers.py")
+
+    assert "podpowiedź niedostępna: glob przekroczył limit czasu" in message
+    assert len(resolved) == 1
+
+
+# --- AG-013: kolejność trafień grep --------------------------------------------------------
+
+
+def _rank_repo(tmp_path: Path, files: dict[str, int]) -> Path:
+    repo = tmp_path / "repo"
+    for name, hits in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("needle\n" * hits, encoding="utf-8")
+    return repo
+
+
+def _rows(text: str) -> list[str]:
+    return [line.rsplit(":", 1)[0] for line in text.split("\n") if not line.startswith("[")]
+
+
+def test_grep_rank_off_by_default(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {"README.md": 1, "tests/test_a.py": 1, "z.py": 1})
+    text = RepoTools(repo, LIMITS).grep("needle").text
+    assert _rows(text) == ["README.md:1", "tests/test_a.py:1", "z.py:1"]
+
+
+def test_grep_rank_puts_code_before_tests_and_docs(tmp_path: Path) -> None:
+    repo = _rank_repo(
+        tmp_path,
+        {
+            "README.md": 1,
+            "a_test.py": 1,
+            "conftest.py": 1,
+            "docs/conf.py": 1,
+            "pkg/test/client.py": 1,
+            "tests/helpers.py": 1,
+            "test_b.py": 1,
+            "z.py": 1,
+        },
+    )
+    result = RepoTools(repo, LIMITS, grep_rank=True).grep("needle")
+    assert _rows(result.text) == [
+        "pkg/test/client.py:1",
+        "z.py:1",
+        "a_test.py:1",
+        "conftest.py:1",
+        "test_b.py:1",
+        "tests/helpers.py:1",
+        "README.md:1",
+        "docs/conf.py:1",
+    ]
+    assert not result.truncated
+
+
+def test_grep_rank_keeps_all_hits_of_one_file_when_nothing_is_cut(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {"a.py": 30})
+    result = RepoTools(repo, LIMITS, grep_rank=True).grep("needle")
+    assert _rows(result.text) == [f"a.py:{i}" for i in range(1, 31)]
+
+
+def test_grep_rank_caps_one_file_and_counts_hidden_hits(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {"a.py": 100, "b.py": 12, "c.py": 3})
+    limits = Limits(10, 25, 50, 200, 10.0, 10.0)
+    result = RepoTools(repo, limits, grep_rank=True).grep("needle")
+    rows = _rows(result.text)
+    assert rows == (
+        [f"a.py:{i}" for i in range(1, 13)]
+        + [f"b.py:{i}" for i in range(1, 11)]
+        + [f"c.py:{i}" for i in range(1, 4)]
+    )
+    assert result.truncated
+    assert result.omitted == 90
+    assert result.text.split("\n")[-1] == "[pominięte trafienia: a.py (+88), b.py (+2)]"
+
+
+def test_grep_rank_bounds_the_list_of_hidden_files(tmp_path: Path) -> None:
+    repo = _rank_repo(tmp_path, {f"f{i:02d}.py": 2 for i in range(15)})
+    limits = Limits(10, 3, 50, 200, 10.0, 10.0)
+    result = RepoTools(repo, limits, grep_rank=True).grep("needle")
+    footer = result.text.split("\n")[-1]
+    assert _rows(result.text) == ["f00.py:1", "f00.py:2", "f01.py:1"]
+    assert footer.startswith("[pominięte trafienia: f01.py (+1), f02.py (+2), ")
+    assert footer.endswith("f10.py (+2) i 4 inne pliki (8 trafień)]")
+
+
+def test_grep_rank_footer_is_not_counted_as_seen(tmp_path: Path) -> None:
+    from anna_grep.agent.loop import SeenLines
+
+    repo = _rank_repo(tmp_path, {"a.py": 5, "b.py": 5})
+    limits = Limits(10, 5, 50, 200, 10.0, 10.0)
+    seen = SeenLines()
+    files = seen.record("grep", RepoTools(repo, limits, grep_rank=True).grep("needle"))
+    assert files == {"a.py"}
+
+
 # --- AG-011: zakres funkcji/klasy przy trafieniu grep -------------------------------------
 
 
@@ -645,10 +851,10 @@ def test_grep_scope_survives_line_clipping_and_caches_per_file(
     reads = 0
     orig_read = RepoTools._read_file_with_path
 
-    def _counting_read(self: RepoTools, rel_path: str, *, max_bytes: int | None = None):
+    def _counting_read(self: RepoTools, rel_path: str, **kwargs):
         nonlocal reads
         reads += 1
-        return orig_read(self, rel_path, max_bytes=max_bytes)
+        return orig_read(self, rel_path, **kwargs)
 
     monkeypatch.setattr(RepoTools, "_read_file_with_path", _counting_read)
     result = t.grep("alpha|x =|return 1")
@@ -672,3 +878,27 @@ def test_grep_scope_is_compatible_with_seen_lines(tmp_path: Path) -> None:
     files = seen.record("grep", result)
     assert files == {"pkg.py"}
     assert seen.lines == {"pkg.py": {2}}
+
+
+def test_path_hints_not_computed_for_grep_scope_reads(
+    hint_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _fail(self: RepoTools, rel_path: str) -> str:
+        raise AssertionError(rel_path)
+
+    monkeypatch.setattr(RepoTools, "_path_hint", _fail)
+    tools = RepoTools(hint_repo, LIMITS, path_hints=True, grep_scope=True)
+    # Plik z trafienia zniknął, zanim doszło do czytania zakresów.
+    assert tools._load_python_spans("gone.py", None) is None
+
+
+def test_grep_rank_and_scope_work_together(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README.md").write_text("needle\n", encoding="utf-8")
+    (repo / "z.py").write_text("def f():\n    needle = 1\n", encoding="utf-8")
+    limits = Limits(10, 1, 50, 200, 10.0, 10.0)
+    result = RepoTools(repo, limits, grep_rank=True, grep_scope=True).grep("needle")
+    assert result.text == (
+        "z.py:2:    needle = 1  [funkcja f, linie 1–2]\n[pominięte trafienia: README.md (+1)]"
+    )

@@ -10,6 +10,7 @@ Wartości limitów nie mają wartości domyślnych, bo D-015 każe je wyznaczyć
 
 from __future__ import annotations
 
+import difflib
 import math
 import os
 import re
@@ -38,7 +39,43 @@ _GLOB_SKIP_DIRS = (".git", ".venv", "node_modules")
 _GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
 _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 _MAX_IGNORE_BYTES = 1_048_576
+_MAX_PATH_HINTS = 3
+_MIN_HINT_SIMILARITY = 0.6  # poniżej tego nazwa pliku nie przypomina szukanej
 _GREP_ROW = re.compile(r"^(.+?):(\d+):")
+
+# AG-013: kolejność trafień `grep` za przełącznikiem `grep_rank`.
+_GREP_ROW_PATH = re.compile(r"^(.+?):\d+:")
+_GREP_PER_FILE = 10  # tyle trafień pliku ma pierwszeństwo, gdy wynik trzeba uciąć
+_GREP_HIDDEN_FILES = 10  # tyle pominiętych plików wymieniamy z nazwy
+_CODE_SUFFIXES = frozenset(
+    [
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cs",
+        ".go",
+        ".h",
+        ".hpp",
+        ".java",
+        ".js",
+        ".jsx",
+        ".kt",
+        ".m",
+        ".php",
+        ".py",
+        ".pyi",
+        ".pyx",
+        ".pxd",
+        ".rb",
+        ".rs",
+        ".scala",
+        ".sh",
+        ".swift",
+        ".ts",
+        ".tsx",
+    ]
+)
+_DOC_DIRS = frozenset(("doc", "docs"))
 
 
 @dataclass(frozen=True)
@@ -80,7 +117,15 @@ class ToolResult:
 class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
-    def __init__(self, root: Path, limits: Limits, *, grep_scope: bool = False) -> None:
+    def __init__(
+        self,
+        root: Path,
+        limits: Limits,
+        *,
+        path_hints: bool = False,
+        grep_rank: bool = False,
+        grep_scope: bool = False,
+    ) -> None:
         try:
             resolved = Path(root).resolve(strict=True)
             is_dir = resolved.is_dir()
@@ -90,12 +135,22 @@ class RepoTools:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
+        self.path_hints = path_hints  # AG-012: domyślnie wyłączone (baseline D-022 bez zmian)
+        self.grep_rank = grep_rank
         self.grep_scope = grep_scope
 
     # --- ścieżki -------------------------------------------------------------------------
 
     def resolve(self, rel_path: str) -> Path:
         """Zamienia ścieżkę względną na realpath w repozytorium albo zgłasza ToolError."""
+        try:
+            return self._resolve(rel_path)
+        except _MissingPath as exc:
+            hint = self._path_hint(rel_path) if self.path_hints else ""
+            raise ToolError(f"{exc}{hint}") from None
+
+    def _resolve(self, rel_path: str) -> Path:
+        """Jak `resolve`, bez podpowiedzi (dla ścieżek, których nie podał model)."""
         if not isinstance(rel_path, str) or rel_path == "":
             raise ToolError("ścieżka musi być niepustym napisem")
         if "\x00" in rel_path:
@@ -108,7 +163,7 @@ class RepoTools:
         try:
             real = candidate.resolve(strict=True)
         except FileNotFoundError:
-            raise ToolError(f"nie ma takiej ścieżki: {rel_path}") from None
+            raise _MissingPath(f"nie ma takiej ścieżki: {rel_path}") from None
         except (OSError, RuntimeError) as exc:  # pętla dowiązań, brak uprawnień
             raise ToolError(f"nie można rozwiązać ścieżki {rel_path}: {exc}") from None
         if not real.is_relative_to(self.root):
@@ -116,6 +171,33 @@ class RepoTools:
         if self._is_in_git_dir(real):
             raise ToolError(f"katalog .git nie jest dostępny: {rel_path}")
         return real
+
+    def _path_hint(self, missing: str) -> str:
+        """Do 3 istniejących, nieignorowanych plików o nazwie najbliższej brakującej (AG-012)."""
+        wanted = PurePosixPath(missing)
+        try:
+            deadline = time.monotonic() + self.limits.glob_timeout_s
+            ranked: list[tuple[float, float, str]] = []
+            for rel in self._walk_glob_entries(("**",)):
+                self._check_glob_deadline(deadline)
+                name = PurePosixPath(rel).name
+                similarity = _similarity(wanted.name, name)
+                if similarity >= _MIN_HINT_SIMILARITY:
+                    ranked.append((-similarity, -_similarity(str(wanted), rel), rel))
+            found: list[str] = []
+            for _name_score, _path_score, rel in sorted(ranked):
+                self._check_glob_deadline(deadline)
+                try:
+                    real = self._resolve(rel)
+                except ToolError:
+                    continue  # dowiązanie poza repozytorium, do .git albo zepsute: nie proponujemy
+                if real.is_file():
+                    found.append(rel)
+                if len(found) == _MAX_PATH_HINTS:
+                    break
+        except ToolError as exc:
+            return f" (podpowiedź niedostępna: {exc})"
+        return f" (najbliższe istniejące pliki: {', '.join(found)})" if found else ""
 
     def _is_in_git_dir(self, real: Path) -> bool:
         return any(part.casefold() == ".git" for part in real.relative_to(self.root).parts)
@@ -126,10 +208,13 @@ class RepoTools:
     # --- read ----------------------------------------------------------------------------
 
     def _read_file_with_path(
-        self, rel_path: str, *, max_bytes: int | None = None
+        self, rel_path: str, *, max_bytes: int | None = None, hints: bool = True
     ) -> tuple[str, bytes]:
-        """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU)."""
-        real = self.resolve(rel_path)
+        """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU).
+
+        `hints=False` dla ścieżek, których nie podał model (pliki ignorowania, zakresy `grep`).
+        """
+        real = self.resolve(rel_path) if hints else self._resolve(rel_path)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
             before = os.lstat(real)
@@ -259,7 +344,7 @@ class RepoTools:
             if not glob_matches(rel_parts, pure.parts):
                 continue
             try:
-                real = self.resolve(rel)
+                real = self._resolve(rel)
             except ToolError:
                 rejected += 1
                 continue
@@ -327,7 +412,9 @@ class RepoTools:
             rel_path = (rel_dir / name).as_posix()
             if not os.path.lexists(self.root / rel_path):
                 continue
-            _canonical, data = self._read_file_with_path(rel_path, max_bytes=_MAX_IGNORE_BYTES)
+            _canonical, data = self._read_file_with_path(
+                rel_path, max_bytes=_MAX_IGNORE_BYTES, hints=False
+            )
             self._check_glob_deadline(deadline)
             try:
                 text = data.decode("utf-8")
@@ -483,14 +570,31 @@ class RepoTools:
         elif target == ".":
             # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
             out = [line.removeprefix("./") for line in out]
-        shown = out[: self.limits.max_grep_matches]
+        limit = self.limits.max_grep_matches
+        hidden: list[tuple[str, int]] = []
+        if self.grep_rank:
+            shown, hidden = _rank_grep_rows(out, limit)
+        else:
+            shown = out[:limit]
         omitted = len(out) - len(shown)
         if self.grep_scope:
             preloaded = {target: input_data} if input_data is not None else None
-            text = "\n".join(self._annotate_grep_matches(shown, preloaded))
+            rows = self._annotate_grep_matches(shown, preloaded)
         else:
-            text = "\n".join(self._clip(line) for line in shown)
+            rows = [self._clip(line) for line in shown]
+        if hidden:
+            rows.append(self._clip_hidden(hidden))
+        text = "\n".join(rows)
         return ToolResult(text=text, truncated=omitted > 0, omitted=omitted)
+
+    def _clip_hidden(self, hidden: list[tuple[str, int]]) -> str:
+        named = hidden[:_GREP_HIDDEN_FILES]
+        text = ", ".join(f"{self._clip(path)} (+{count})" for path, count in named)
+        rest = hidden[_GREP_HIDDEN_FILES:]
+        if rest:
+            hits = sum(count for _path, count in rest)
+            text += f" i {len(rest)} inne pliki ({hits} trafień)"
+        return f"[pominięte trafienia: {text}]"
 
     def _annotate_grep_matches(
         self, lines: list[str], preloaded: dict[str, bytes] | None = None
@@ -524,7 +628,7 @@ class RepoTools:
             data = preloaded[rel_path]
         else:
             try:
-                _canonical, data = self._read_file_with_path(rel_path)
+                _canonical, data = self._read_file_with_path(rel_path, hints=False)
             except ToolError:
                 return None
         try:
@@ -543,6 +647,14 @@ class RepoTools:
         return f"{line[:limit]}… [+{len(line) - limit} znaków]"
 
 
+class _MissingPath(ToolError):
+    """Ścieżka nie istnieje: jedyny błąd `resolve`, do którego dodajemy podpowiedź."""
+
+
+def _similarity(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a.casefold(), b.casefold(), autojunk=False).ratio()
+
+
 def _find_rg() -> str:
     rg = shutil.which("rg")
     if rg is None:
@@ -553,6 +665,47 @@ def _find_rg() -> str:
             "albo `sudo apt-get install ripgrep` (Linux)"
         )
     return rg
+
+
+def _grep_file_class(path: str) -> int:
+    """0: kod, 1: testy, 2: dokumentacja i reszta."""
+    pure = PurePosixPath(path)
+    if pure.suffix not in _CODE_SUFFIXES or _DOC_DIRS.intersection(pure.parts[:-1]):
+        return 2
+    # Sam katalog `test/` to nie testy: np. `django/test/` jest kodem biblioteki.
+    if (
+        "tests" in pure.parts[:-1]
+        or pure.name == "conftest.py"
+        or pure.name.startswith("test_")
+        or pure.stem.endswith("_test")
+    ):
+        return 1
+    return 0
+
+
+def _rank_grep_rows(rows: list[str], limit: int) -> tuple[list[str], list[tuple[str, int]]]:
+    """Grupuje trafienia po plikach (kod, testy, reszta) i wybiera najwyżej `limit` linii.
+
+    Każdy plik dostaje najpierw do `_GREP_PER_FILE` miejsc; wolne miejsca wracają do plików
+    w tej samej kolejności. Zwraca też liczbę ukrytych trafień w każdym pliku.
+    """
+    files: dict[str, list[str]] = {}
+    for row in rows:
+        match = _GREP_ROW_PATH.match(row)
+        files.setdefault(match.group(1) if match else row, []).append(row)
+    order = sorted(files, key=_grep_file_class)  # sortowanie stabilne: w klasie kolejność rg
+    taken: dict[str, int] = {}
+    free = limit
+    for path in order:
+        taken[path] = min(len(files[path]), _GREP_PER_FILE, free)
+        free -= taken[path]
+    for path in order:
+        extra = min(len(files[path]) - taken[path], free)
+        taken[path] += extra
+        free -= extra
+    shown = [row for path in order for row in files[path][: taken[path]]]
+    hidden = [(path, len(files[path]) - taken[path]) for path in order]
+    return shown, [(path, count) for path, count in hidden if count]
 
 
 def _format_scope(span: Span) -> str:

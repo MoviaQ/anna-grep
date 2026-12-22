@@ -212,6 +212,8 @@ def results_name(
     lora_scale: float = 1.0,
     answer_format: str = "json",
     grep_scope: bool = False,
+    path_hints: bool = False,
+    grep_rank: bool = False,
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
 
@@ -227,8 +229,10 @@ def results_name(
         adapter += f"-x{short}"
     answer = f"-answer-{answer_format}" if answer_format != "json" else ""
     scope = "-grep-scope" if grep_scope else ""
+    hints = "-hints" if path_hints else ""
+    ranked = "-grep-rank" if grep_rank else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
-    return f"{name}-{split}{variant}{adapter}{answer}{scope}{suffix}"
+    return f"{name}-{split}{variant}{adapter}{answer}{scope}{hints}{ranked}{suffix}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -255,6 +259,11 @@ def main(argv: list[str] | None = None) -> int:
         "plik .py z katalogu głównego repozytorium",
     )
     parser.add_argument(
+        "--path-hints",
+        action="store_true",
+        help="błąd „nie ma takiej ścieżki” podaje najbliższe istniejące pliki (AG-012)",
+    )
+    parser.add_argument(
         "--lora",
         type=Path,
         help="adapter LoRA w GGUF (z treningu SFT) nakładany na przypięty model; "
@@ -278,6 +287,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="nazwa i zakres funkcji lub klasy przy trafieniu grep (AG-011)",
     )
+    parser.add_argument(
+        "--grep-rank",
+        action="store_true",
+        help="kolejność trafień grep z AG-013 (tylko --system agent)",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -291,8 +305,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--answer-format python działa tylko z modelami MiniCPM5")
     if args.grep_scope and args.system != "agent":
         parser.error("--grep-scope dotyczy tylko --system agent")
+    if args.path_hints and args.system != "agent":
+        parser.error("--path-hints dotyczy tylko --system agent")
     if args.lora is not None and args.system != "agent":
         parser.error("--lora dotyczy tylko --system agent")
+    if args.grep_rank and args.system != "agent":
+        parser.error("--grep-rank dotyczy tylko --system agent")
     if not math.isfinite(args.lora_scale):
         parser.error("--lora-scale musi być skończoną liczbą")
     if args.lora_scale != 1.0 and args.lora is None:
@@ -313,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
         args.lora_scale,
         args.answer_format,
         args.grep_scope,
+        args.path_hints,
+        args.grep_rank,
     )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
@@ -370,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
             path_example=args.path_example,
             answer_format=args.answer_format,
             grep_scope=args.grep_scope,
+            path_hints=args.path_hints,
+            grep_rank=args.grep_rank,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
         with llama_server(args.llama_server, model, config, log_path) as base_url:
@@ -381,7 +403,13 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
-                tools = RepoTools(tree, AGENT_LIMITS, grep_scope=args.grep_scope)
+                tools = RepoTools(
+                    tree,
+                    AGENT_LIMITS,
+                    path_hints=args.path_hints,
+                    grep_rank=args.grep_rank,
+                    grep_scope=args.grep_scope,
+                )
                 return agent_record(policy, tools, statement, args.path_example)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)
