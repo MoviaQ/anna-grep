@@ -32,7 +32,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -41,14 +42,16 @@ from anna_grep.agent.chat import NoRedirectHandler, parse_response
 from anna_grep.agent.loop import AssistantTurn, Policy, PolicyError, ToolChoice
 from anna_grep.harness.run_baseline import problem_statements
 from anna_grep.train.collect import (
+    collect,
+    common_meta,
+    sampling_error,
+    write_or_check_meta,
+)
+from anna_grep.train.common import (
     ROOT,
     TRAIN_DATASET,
     check_no_leak,
-    collect,
-    common_meta,
     load_training_tasks,
-    sampling_error,
-    write_or_check_meta,
 )
 from anna_grep.train.tasks import load_verified_index
 
@@ -166,6 +169,22 @@ def _has_tool_calls(payload: Any) -> bool:
     return isinstance(calls, list) and bool(calls) and all(isinstance(c, dict) for c in calls)
 
 
+class Reservation:
+    """Otwarta rezerwacja w `Ledger`; wywołujący rozlicza ją raz przez `settle`."""
+
+    def __init__(self, ledger: Ledger, entry_id: str, worst_case_usd: float) -> None:
+        self._ledger = ledger
+        self.entry_id = entry_id
+        self.worst_case_usd = worst_case_usd
+        self.settled = False
+
+    def settle(self, usd: float, **details: Any) -> None:
+        if self.settled:
+            return
+        self._ledger.settle(self.entry_id, usd, **details)
+        self.settled = True
+
+
 class Ledger:
     """Wydatki przebiegu zapisywane na dysk; pilnuje limitu także po wznowieniu.
 
@@ -240,6 +259,16 @@ class Ledger:
     def settle(self, entry_id: str, usd: float, **details: Any) -> None:
         self._write(usd, entry_id, **details)
 
+    @contextmanager
+    def hold(self, worst_case_usd: float) -> Iterator[Reservation]:
+        """Rezerwuje `worst_case_usd` i gwarantuje rozliczenie nawet przy wyjątku."""
+        reservation = Reservation(self, self.reserve(worst_case_usd), worst_case_usd)
+        try:
+            yield reservation
+        finally:
+            if not reservation.settled:
+                reservation.settle(worst_case_usd, note="nierozliczona rezerwacja")
+
 
 @dataclass
 class TeacherPolicy:
@@ -277,28 +306,69 @@ class TeacherPolicy:
         ).encode()
         # Token ma co najmniej jeden bajt, więc liczba bajtów to górna granica wejścia.
         worst_case = self.price.cost(len(body), MAX_TOKENS)
-        reservation, payload = self._send(body, worst_case)
-        if isinstance(payload, dict):
-            payload.pop("timings", None)  # pole llama.cpp; tu parser nie ma czego sprawdzać
+        error = ""
+        for attempt in range(ATTEMPTS):
+            if attempt:
+                self.sleep(5.0 * 2 ** (attempt - 1))
+            request = urllib.request.Request(
+                f"{BASE_URL}/chat/completions",
+                data=body,
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "Content-Type": "application/json",
+                },
+            )
+            with self.ledger.hold(worst_case) as claim:
+                try:
+                    with self.open_url(request, timeout=self.timeout) as response:
+                        # Token wycinamy przed parsowaniem: komunikat błędu jest przycinany i
+                        # połówki tokenu nie dałoby się już znaleźć.
+                        payload = json.loads(self._redact(response.read().decode("utf-8-sig")))
+                except urllib.error.HTTPError as exc:
+                    # 4xx to odmowa przed generowaniem. Przy 408 i 5xx dostawca mógł już policzyć
+                    # odpowiedź, więc zostaje najgorszy przypadek.
+                    billed = worst_case if exc.code == 408 or exc.code >= 500 else 0.0
+                    claim.settle(billed, note=f"HTTP {exc.code}")
+                    try:
+                        detail = self._redact(exc.read().decode("utf-8", "replace"))[:300]
+                    except (OSError, http.client.HTTPException) as read_error:
+                        detail = f"treść błędu nieczytelna ({type(read_error).__name__})"
+                    error = f"HTTP {exc.code}: {detail}"
+                    if exc.code in REJECTED_STATUS:
+                        raise TaskRejected(error) from None
+                    if exc.code not in RETRY_STATUS:
+                        raise TeacherAbort(error) from None
+                    log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
+                    continue
+                except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+                    # Odpowiedź mogła powstać i zostać policzona, więc liczymy najgorszy przypadek.
+                    error = self._redact(f"{type(exc).__name__}: {exc}")
+                    claim.settle(worst_case, note=error)
+                    log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
+                    continue
+                return self._finish_turn(payload, claim, worst_case)
+        raise TeacherAbort(f"API nie odpowiada po {ATTEMPTS} próbach: {error}")
+
+    def _finish_turn(self, payload: Any, claim: Reservation, worst_case: float) -> AssistantTurn:
         try:
             turn = parse_response(payload)
         except PolicyError as exc:
             # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
             reason = str(exc)
-            self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {reason}")
+            claim.settle(worst_case, note=f"zła odpowiedź: {reason}")
             if _has_tool_calls(payload):
                 # Model odpowiedział, ale wywołanie jest nie do użycia: dotyczy tego zadania.
                 raise TaskRejected(f"zepsute wywołanie narzędzia: {reason}") from None
             raise TeacherAbort(f"nieoczekiwana odpowiedź API: {reason}") from None
         if turn.finish_reason not in MODEL_FINISH_REASONS:
             note = f"dostawca zakończył odpowiedź: {turn.finish_reason}"
-            self.ledger.settle(reservation, worst_case, note=note)
+            claim.settle(worst_case, note=note)
             # Filtr treści dotyczy tego zadania i przy wznowieniu zadziałałby znowu.
             if turn.finish_reason == "content_filter":
                 raise TaskRejected(note)
             raise TeacherAbort(note)
         if turn.prompt_tokens is None or turn.completion_tokens is None:
-            self.ledger.settle(reservation, worst_case, note="brak usage")
+            claim.settle(worst_case, note="brak usage")
             raise TeacherAbort("odpowiedź bez liczby tokenów, nie da się policzyć kosztu")
         cost = self.price.cost(turn.prompt_tokens, turn.completion_tokens)
         reported = payload["usage"].get("cost")
@@ -307,8 +377,7 @@ class TeacherPolicy:
             cost = max(cost, reported)
         if not math.isfinite(cost):
             cost = worst_case
-        self.ledger.settle(
-            reservation,
+        claim.settle(
             cost,
             prompt_tokens=turn.prompt_tokens,
             completion_tokens=turn.completion_tokens,
@@ -324,49 +393,6 @@ class TeacherPolicy:
     def _redact(self, text: str) -> str:
         """Serwer może odesłać nagłówek w treści błędu, a ta trafia do logu i rejestru."""
         return text.replace(self.token, "***")
-
-    def _send(self, body: bytes, worst_case: float) -> tuple[str, Any]:
-        """Odpowiedź API i `id` otwartej rezerwacji, którą rozlicza wywołujący."""
-        error = ""
-        for attempt in range(ATTEMPTS):
-            if attempt:
-                self.sleep(5.0 * 2 ** (attempt - 1))
-            request = urllib.request.Request(
-                f"{BASE_URL}/chat/completions",
-                data=body,
-                headers={
-                    "Authorization": f"Bearer {self.token}",
-                    "Content-Type": "application/json",
-                },
-            )
-            reservation = self.ledger.reserve(worst_case)
-            try:
-                with self.open_url(request, timeout=self.timeout) as response:
-                    # Token wycinamy przed parsowaniem: komunikat błędu jest przycinany i
-                    # połówki tokenu nie dałoby się już znaleźć.
-                    return reservation, json.loads(
-                        self._redact(response.read().decode("utf-8-sig"))
-                    )
-            except urllib.error.HTTPError as exc:
-                # 4xx to odmowa przed generowaniem. Przy 408 i 5xx dostawca mógł już policzyć
-                # odpowiedź, więc zostaje najgorszy przypadek.
-                billed = worst_case if exc.code == 408 or exc.code >= 500 else 0.0
-                self.ledger.settle(reservation, billed, note=f"HTTP {exc.code}")
-                try:
-                    detail = self._redact(exc.read().decode("utf-8", "replace"))[:300]
-                except (OSError, http.client.HTTPException) as read_error:
-                    detail = f"treść błędu nieczytelna ({type(read_error).__name__})"
-                error = f"HTTP {exc.code}: {detail}"
-                if exc.code in REJECTED_STATUS:
-                    raise TaskRejected(error) from None
-                if exc.code not in RETRY_STATUS:
-                    raise TeacherAbort(error) from None
-            except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
-                # Odpowiedź mogła powstać i zostać policzona, więc liczymy najgorszy przypadek.
-                error = self._redact(f"{type(exc).__name__}: {exc}")
-                self.ledger.settle(reservation, worst_case, note=error)
-            log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
-        raise TeacherAbort(f"API nie odpowiada po {ATTEMPTS} próbach: {error}")
 
 
 def main(argv: list[str] | None = None) -> int:

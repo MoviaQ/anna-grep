@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import re
 import socket
 import subprocess
@@ -19,11 +20,12 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.chat import NoRedirectHandler, parse_response
+from anna_grep.agent.chat import NoRedirectHandler
+from anna_grep.agent.chat import parse_response as parse_chat_response
 from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, ToolChoice
 
 # Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
@@ -108,8 +110,8 @@ class Quantization:
 class ModelPin:
     """Przypięty model. `answer_prefill` to początek odpowiedzi w kroku tylko-odpowiedź (D-038).
 
-    `reference_only` to rywal do porównania, nie kandydat na produkt: limit D-019 go nie
-    dotyczy (D-004, D-022).
+    `reference_only` tylko mierzymy (rywal albo za duży model), nie jest kandydatem na
+    produkt: limit D-019 go nie dotyczy (D-004, D-022, AG-016).
     """
 
     source: HubFile
@@ -123,10 +125,10 @@ class ModelPin:
         return self.quantization.size if self.quantization else self.source.size
 
 
-# D-038: znacznik wywołania narzędzia z szablonu czatu. Qwen3 i Qwen3.5 zaczynają wywołanie
-# tokenem `<tool_call>`. MiniCPM5 ma format `<function name="...">`, a llama.cpp 6e782a1 nie
-# wymusza w nim nazwanego `tool_choice` (gramatyka dopuszcza wszystkie narzędzia, w próbie
-# model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
+# D-038: znacznik wywołania narzędzia z szablonu czatu. Qwen3, Qwen3.5 i LFM3 zaczynają
+# wywołanie znacznikiem `<tool_call>`. MiniCPM5 ma format `<function name="...">`, a llama.cpp
+# 6e782a1 nie wymusza w nim nazwanego `tool_choice` (gramatyka dopuszcza wszystkie narzędzia,
+# w próbie model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
 _QWEN_PREFILL = "<tool_call>\n"
 _MINICPM5_PREFILL = '<function name="finish">'
 
@@ -189,6 +191,33 @@ MODELS = {
         ),
         answer_prefill=_MINICPM5_PREFILL,
         note="własna kwantyzacja Q4_K_S z F16 autorów (OpenBMB)",
+    ),
+    # AG-016: dogrywka konkursu D-023.
+    "lfm3-1.7b-q4_k_m": ModelPin(
+        source=HubFile(
+            repo="LiquidAI/LFM3-1.7B-GGUF",
+            revision="cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+            file="LFM3-1.7B-Q4_K_M.gguf",
+            sha256="3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
+            size=1_099_627_808,
+        ),
+        quantization=None,
+        answer_prefill=_QWEN_PREFILL,
+        note="kwantyzacja autorów (Liquid AI); licencja LFM Open License v1.0",
+    ),
+    # AG-016: 2,59 GB to ponad limit D-019, więc tylko mierzymy.
+    "qwen3.5-4b-q4_k_s": ModelPin(
+        source=HubFile(
+            repo="unsloth/Qwen3.5-4B-GGUF",
+            revision="e87f176479d0855a907a41277aca2f8ee7a09523",
+            file="Qwen3.5-4B-Q4_K_S.gguf",
+            sha256="27caeb0e4b999d92ce0a9fdbdd1a7ba5112908d9de125645883732274be2ea77",
+            size=2_590_430_368,
+        ),
+        quantization=None,
+        answer_prefill=_QWEN_PREFILL,
+        note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
+        reference_only=True,
     ),
     "minicpm5-1b-q4_k_m": ModelPin(
         source=HubFile(
@@ -420,6 +449,39 @@ def running_llama_server(
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+
+
+def _parse_timings(payload: Any) -> dict[str, Any] | None:
+    """Waliduje pole `timings` specyficzne dla llama.cpp (prefill, dekodowanie)."""
+    timings = payload.get("timings")
+    if timings is None:
+        return None
+    if not isinstance(timings, dict):
+        raise PolicyError("niepoprawne pole timings w odpowiedzi serwera")
+    for key in ("prompt_n", "predicted_n", "cache_n"):
+        if key in timings:
+            value = timings[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+    for key in ("prompt_ms", "predicted_ms"):
+        if key in timings:
+            value = timings[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+            if isinstance(value, float) and (not math.isfinite(value) or value < 0):
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+            if isinstance(value, int) and value < 0:
+                raise PolicyError(f"niepoprawne pole timings.{key} w odpowiedzi serwera")
+    for key in ("prompt_n", "prompt_ms", "predicted_ms"):
+        if key not in timings:
+            raise PolicyError(f"brak pola timings.{key} w odpowiedzi serwera")
+    return timings
+
+
+def parse_response(payload: Any) -> AssistantTurn:
+    """Parsuje odpowiedź czatu OpenAI i sprawdza pole `timings` z llama.cpp."""
+    turn = parse_chat_response(payload)
+    return replace(turn, timings=_parse_timings(payload))
 
 
 @dataclass
