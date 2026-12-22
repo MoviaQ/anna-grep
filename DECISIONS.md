@@ -819,3 +819,19 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - Większy model (Qwen3.5-4B) nie jest lepszy, więc nie ma powodu podnosić limitu D-019 ani mierzyć K2-Horizon-3.7B.
 - **Licencja (D-010):** LFM Open License v1.0 pozwala na modele pochodne, ale użycie komercyjne tylko przy rocznym przychodzie poniżej 10 mln USD; ograniczenie przeszłoby na douczone wagi.
 - **Nie sprawdzone:** powtarzalność przy innym `seed`; zalecane przez Liquid AI próbkowanie (`temperature 0.1`, `repeat penalty`); czasy LFM3 są częściowo zawyżone, bo w tle działała Ollama.
+
+## D-061: `--grep-scope` wchodzi do zestawu narzędzi, `finish` w zapisie Pythona nie (AG-011, AG-017)
+
+- **Data:** 2026-12-23
+- **Status:** Wynik pomiaru; reguła „kiedy zostaje” z KANBAN.md
+- **Uzupełnia:** D-041, D-044, D-056
+- **Przebiegi:** `dev-tune` (50) i odłożone SWE-Gym (120), bez treningu, M2 Pro, commit `c774a2f`, baza i warianty z tej samej nocy. Tabele i skrypt: [eval/results/ag-017](eval/results/ag-017/README.md).
+- **Wyniki** (170 zadań, Δ parami do bazy, 95% CI z bootstrapu warstwowanego po projekcie):
+
+  | Wariant | Δ F1 plików | Δ F1 linii | awarie (baza 5) |
+  |---|---|---|---|
+  | `--grep-scope` | +0,035 [+0,010; +0,061] | +0,013 [−0,012; +0,036] | 2 |
+  | `--answer-format python` | +0,000 [−0,002; +0,002] | −0,013 [−0,029; +0,003] | 6 |
+
+- **Decyzja:** do AG-015 wchodzą `--grep-scope` i `--grep-rank` (AG-013). Odpowiedź zostaje w JSON-ie; przełącznik `--answer-format python` zostaje w kodzie, domyślnie wyłączony.
+- **Nie sprawdzone:** oba warianty razem (AG-015), inny `seed`, GPU.

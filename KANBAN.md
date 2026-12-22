@@ -17,11 +17,12 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Stan z 2026-12-22. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” niżej.
+Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” niżej.
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
-| AG-011 | Pokazać funkcję wokół trafienia `grep` | niewpisany | gałąź `feat/ag-011-grep-scope`, zmiany jeszcze bez commita |
+| AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46; zmierzone, nie wchodzi do AG-015 (D-061) |
+| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | `--grep-scope` razem z `--grep-rank`, najpierw 170 zadań |
 
 ## Gotowe do wzięcia
 
@@ -38,20 +39,17 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**). Nie wymagają gotowego a
 
 Cel: model bez treningu częściej trafia we właściwe pliki i linie, bo narzędzia pokazują mu więcej. Wyszukiwanie dalej robi `rg`; bez indeksu i bez drugiego modelu. **Te zadania zamykamy przed treningiem RL (AG-ML-2)**, bo model przyzwyczaja się w treningu do swoich narzędzi.
 
-AG-011–AG-014 są już zajęte (patrz „W toku”); ich wiersze niżej to opis zakresu. AG-015 czeka, aż się skończą.
+Do AG-015 wchodzą AG-011 (`--grep-scope`, D-061) i AG-013 (`--grep-rank`); AG-014 działa zawsze. AG-012 i AG-017 nie wchodzą.
 
 Zasady wspólne:
 
-- **Kolejność:** AG-010 i AG-016 zrobione. Teraz AG-011–AG-014 i AG-017 (w toku), potem AG-015.
+- **Kolejność:** AG-010–AG-014 i AG-016 zrobione, AG-017 zmierzone. Teraz AG-015.
 - **Jedna zmiana na wariant**, za przełącznikiem domyślnie wyłączonym. Baseline `rg` (D-022) używa tego samego `RepoTools.grep`, więc jego wyniki muszą zostać identyczne.
 - **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-011 | Pokazać funkcję wokół trafienia `grep` | 🟡 Średnie | Po AG-010. W [tools.py](src/anna_grep/tools.py) dla plików `.py` dopisać do trafienia nazwę i zakres linii funkcji lub klasy, np. `funkcja union, linie 920–944`. Zakresy liczy już `find_spans` w [regions.py](src/anna_grep/harness/regions.py), ale nie zmieniać tego pliku: wchodzi do odcisku D-030. Plik z błędem składni albo w innym języku: samo trafienie, jak dziś. Cel: F1 linii. |
-| AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
-| AG-014 | `read` poza końcem pliku zwraca to, co jest | 🟢 Łatwe | Po AG-010. Dziś `end_line 420` w pliku o 417 liniach to błąd i stracone wywołanie. Zwrócić linie do końca z jawną informacją „plik ma 417 linii”. `start_line` poza plikiem dalej jest błędem. |
 | AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | 🟡 Średnie | MiniCPM5 sam pisze listę jak w Pythonie, a llama-server wymusza JSON. Wariant `--answer-format python` w kroku tylko-odpowiedź, z tym samym limitem 10 pozycji (D-041). Zostaje, jeśli nie jest gorszy, bo trening i produkt mają wtedy ten sam zapis. |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014 i AG-017. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
 
@@ -76,6 +74,9 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
+| AG-011 | Pokazać funkcję wokół trafienia `grep` | Maciej / agenci | PR #44, squash `b075d18`; przełącznik `--grep-scope`. Na 170 zadaniach ([wyniki](eval/results/ag-017/README.md)) F1 plików +0,035 [+0,010; +0,061], F1 linii +0,013 [-0,012; +0,036]: **wchodzi do AG-015** (D-061). |
+| AG-013 | Mądrzejsza kolejność trafień `grep` | Maciej / agenci | PR #41, squash `655c42c`; przełącznik `--grep-rank`. Na 170 zadaniach ([wyniki](eval/results/ag-013/README.md)) F1 plików +0,027 [+0,002; +0,054], F1 linii +0,018 [-0,002; +0,041]: **wchodzi do AG-015**. |
+| AG-014 | `read` poza końcem pliku zwraca to, co jest | Maciej / agenci | PR #42, squash `e853c77`; działa zawsze, bez osobnego pomiaru. |
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | Claude Code | PR #40; przełącznik `--path-hints`, domyślnie wyłączony. Na 170 zadaniach ([wyniki](eval/results/ag-012/README.md)) F1 plików bez zmian, F1 linii -0,001 [-0,004; +0,000]: **nie wchodzi do AG-015**. Punktu (2) (druga próba `finish`) nie robimy. |
 | AG-010 | Diagnoza: gdzie model traci punkty | Antigravity | PR #36, squash `bec5689`; Gałąź `feat/ag-010-diagnose`; `src/anna_grep/harness/diagnose.py`, `tests/harness/test_diagnose.py`, raport [ag-010-diagnosis.md](eval/results/ag-010-diagnosis.md). Tabela dla `dev-tune` (50), `heldout` (120) i `fresh` (206, z PR #33). Kolejność: AG-011 → AG-014 → AG-013 → AG-012. |
 | AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | Maciej / agenci | PR #38, squash `c34592a`; przegląd `peer-pr-review` 2/3 rund, `PASS`; po poprawkach z rundy 1 testy zmienionych modułów: 206 passed; `ruff`, `ruff format`, `pyright` OK. |
