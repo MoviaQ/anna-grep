@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.llama import NoRedirectHandler, parse_response
+from anna_grep.agent.chat import NoRedirectHandler, parse_response
 from anna_grep.agent.loop import AssistantTurn, Policy, PolicyError, ToolChoice
 from anna_grep.harness.run_baseline import problem_statements
 from anna_grep.train.collect import (
