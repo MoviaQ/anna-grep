@@ -32,7 +32,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-004 | Opcjonalny fallback `agent → rg` w `locate` | 🟡 Średnie | Brak blokad. W [locate.py](src/anna_grep/locate.py) i [cli.py](src/anna_grep/cli.py) dodać jawną flagę (np. `--fallback rg`), która przy awarii `llama-server`, timeoucie albo `abstained` uruchamia tryb `rg` i jawnie raportuje użycie fallbacku w JSON (dla `windup-gate` i agentów). |
 | AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | 🟡 Średnie | Brak blokad. Dopisać testy jednostkowe ścieżek CLI i obsługi błędów w modułach z najniższym pokryciem: `trl_check.py` (36%), `run_baseline.py` (51%), `tasks.py` (53%), `sft.py` (59%). |
 | AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | 🟡 Średnie | Brak blokad. Jedno miejsce rozliczania rezerwacji w `teacher.py` (context manager); reguły `timings` z `agent/chat.py` z powrotem do `llama.py`; wspólne pomocnicze z `collect.py` do neutralnego modułu; D-005 bez rozróżniania wielkości liter; `trim` filtruje własne pozycje modelu zamiast budować `finish` od nowa; blokada zmiany ceny przy wznowieniu. |
 
@@ -82,6 +81,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Właściciel | Dowód |
 |---|---|---|---|
+| AG-004 | Opcjonalny fallback `agent → rg` w `locate` | Maciej / agenci | PR #32, squash `0ae4844`; `--fallback rg` w `cli.py` i `locate.py`, `fallback_used` + `fallback` w JSON; `pytest tests -m 'not data' -q`: 618 passed; `ruff`, `ruff format`, `pyright --warnings` OK; CLI check na zamkniętym porcie → `status: ok`, `mode: rg`, `fallback_used: true`. |
 | AG-005 | `anna-grep serve --model ... [--lora ...]` | Claude Code | PR #31, squash `305958a`; `uv run pytest -m 'not data'`: 623 passed, 3 skipped; `ruff`, `ruff format`, `pyright --warnings` OK; próba na M2 Pro: `serve` z adapterem `sft-v3` → `locate` `status: ok` → SIGTERM, kod 0, bez osieroconego `llama-server`. CI po merge: Linux i macOS OK. |
 | PR #10 | Zbieranie i selekcja przebiegów do SFT (rejection sampling) | Maciej / agenci | Commit `d99df80`, `anna_grep.train.collect` i `select`, testy i CI OK. |
 | PR #11 | Naprawa wznawiania zbierania SFT (`meta` z krotką) | Maciej / agenci | Commit `35b8e70`, wznowienie `rs-strat600bx4.jsonl` po 39 próbach zadziałało czysto (D-047). |
