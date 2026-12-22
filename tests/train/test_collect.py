@@ -16,6 +16,7 @@ from anna_grep.agent.oracle import OraclePolicy
 from anna_grep.harness.scoring import gold_task_from_record
 from anna_grep.train import collect as collect_module
 from anna_grep.train.collect import (
+    MAX_REJECTED_IN_A_ROW,
     TrainingDataError,
     TrainingTask,
     check_no_leak,
@@ -512,7 +513,9 @@ class _Refused(Exception):
     pass
 
 
-def _collect_refusing(tmp_path: Path, refused: set[int], count: int) -> dict[str, int]:
+def _collect_refusing(
+    tmp_path: Path, refused: set[int], count: int, samples: int = 1
+) -> dict[str, int]:
     base = _tasks()[0]
     tasks = [
         TrainingTask(
@@ -541,8 +544,8 @@ def _collect_refusing(tmp_path: Path, refused: set[int], count: int) -> dict[str
         policy_for,
         tmp_path,
         tmp_path / "out.jsonl",
-        1,
-        0.0,
+        samples,
+        0.8,
         0,
         model=MODEL,
         checkout_fn=checkout_fn,
@@ -557,4 +560,17 @@ def test_refused_task_is_skipped_without_a_record(tmp_path: Path) -> None:
 
 def test_refusals_in_a_row_stop_the_run(tmp_path: Path) -> None:
     with pytest.raises(_Refused):
-        _collect_refusing(tmp_path, {0, 1, 2}, 5)
+        _collect_refusing(tmp_path, set(range(MAX_REJECTED_IN_A_ROW)), MAX_REJECTED_IN_A_ROW + 2)
+
+
+def test_one_refused_task_with_many_samples_does_not_stop_the_run(tmp_path: Path) -> None:
+    result = _collect_refusing(tmp_path, {0}, 2, samples=MAX_REJECTED_IN_A_ROW + 1)
+    assert result == {"new": MAX_REJECTED_IN_A_ROW + 1, "skipped": 0, "rejected": 1}
+
+
+def test_resume_is_not_stopped_by_refusals_between_saved_tasks(tmp_path: Path) -> None:
+    count = 2 * MAX_REJECTED_IN_A_ROW
+    refused = set(range(0, count, 2))
+    _collect_refusing(tmp_path, refused, count)
+    result = _collect_refusing(tmp_path, set(range(len(refused))), count)
+    assert result == {"new": 0, "skipped": count - len(refused), "rejected": len(refused)}

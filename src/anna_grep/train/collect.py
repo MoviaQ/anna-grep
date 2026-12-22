@@ -295,8 +295,8 @@ def sample_record(
     }
 
 
-# Tyle odrzuconych zadań z rzędu znaczy, że zawodzi konfiguracja, a nie pojedyncze zadanie.
-MAX_REJECTED_IN_A_ROW = 3
+# Tyle odrzuconych zadań z rzędu (nie prób) znaczy, że zawodzi konfiguracja, a nie zadanie.
+MAX_REJECTED_IN_A_ROW = 5
 PolicyFor = Callable[[int, float], Policy]
 CheckoutFn = Callable[[Path, str, str], Path]
 
@@ -321,9 +321,10 @@ def collect(
     Każdy rekord jest dopisywany i wypychany na dysk od razu, więc przerwany przebieg
     wznawia się bez powtarzania policzonych par. `policy_for(seed, temperature)` buduje
     politykę próby (`seed = seed_base + k`). Treść zgłoszenia pochodzi z `statements`;
-    brak wpisu dla zadania to błąd danych. Wyjątek z `task_errors` zostawia parę bez
-    rekordu (wznowienie spróbuje jeszcze raz), a `MAX_REJECTED_IN_A_ROW` z rzędu przerywa.
-    Zwraca liczbę nowych, pominiętych i odrzuconych par.
+    brak wpisu dla zadania to błąd danych. Wyjątek z `task_errors` zostawia resztę prób
+    zadania bez rekordu (wznowienie spróbuje jeszcze raz), a `MAX_REJECTED_IN_A_ROW`
+    odrzuconych zadań z rzędu przerywa; zadanie z zapisaną próbą zeruje licznik.
+    Zwraca liczbę nowych i pominiętych par oraz odrzuconych zadań.
     """
     if error := sampling_error(samples, temperature):
         raise ValueError(error)
@@ -337,6 +338,8 @@ def collect(
             )
         pending = [k for k in range(samples) if (task.instance_id, k) not in done]
         skipped += samples - len(pending)
+        if len(pending) < samples:
+            in_a_row = 0
         if not pending:
             log.info("%s: wszystkie %d prób już zapisane", task.instance_id, samples)
             continue
@@ -354,7 +357,7 @@ def collect(
                 log.error("%s sample=%d: odrzucone, bez rekordu: %s", task.instance_id, sample, exc)
                 if in_a_row >= MAX_REJECTED_IN_A_ROW:
                     raise
-                continue
+                break
             in_a_row = 0
             record = sample_record(episode, task, sample, seed, temp, model)
             _append(out, record)

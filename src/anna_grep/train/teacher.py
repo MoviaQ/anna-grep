@@ -66,6 +66,8 @@ ATTEMPTS = 4
 RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 # Odrzucone jest samo zapytanie (np. za długi kontekst): dotyczy zadania, nie całego API.
 REJECTED_STATUS = frozenset({400, 413, 422})
+# Inny powód zakończenia (np. brak zasobów) to awaria dostawcy, nie odpowiedź modelu.
+MODEL_FINISH_REASONS = frozenset({None, "stop", "tool_calls", "length", "eos"})
 # Przekierowanie wysłałoby token pod inny adres, więc 3xx to błąd.
 _OPENER = urllib.request.build_opener(NoRedirectHandler)
 
@@ -99,7 +101,10 @@ class Price:
             raise ValueError("cena musi być dodatnią liczbą")
 
     def cost(self, prompt_tokens: int, completion_tokens: int) -> float:
-        return (prompt_tokens * self.input + completion_tokens * self.output) / 1e6
+        try:
+            return (prompt_tokens * self.input + completion_tokens * self.output) / 1e6
+        except OverflowError:
+            return math.inf  # wywołujący traktuje to jak brak wiarygodnej kwoty
 
 
 def _number(value: Any) -> TypeGuard[int | float]:
@@ -148,6 +153,13 @@ def fetch_price(model: str, provider: str, open_url: Callable[..., Any] = _OPENE
     except (OSError, http.client.HTTPException, ValueError) as exc:
         raise TeacherAbort(f"nie pobrano listy modeli: {type(exc).__name__}: {exc}") from None
     return price_from_listing(listing, model, provider)
+
+
+def _has_tool_calls(payload: Any) -> bool:
+    try:
+        return bool(payload["choices"][0]["message"]["tool_calls"])
+    except (KeyError, IndexError, TypeError):
+        return False
 
 
 class Ledger:
@@ -268,8 +280,11 @@ class TeacherPolicy:
             # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
             reason = str(exc)
             self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {reason}")
+            if _has_tool_calls(payload):
+                # Model odpowiedział, ale wywołanie jest nie do użycia: dotyczy tego zadania.
+                raise TaskRejected(f"zepsute wywołanie narzędzia: {reason}") from None
             raise TeacherAbort(f"nieoczekiwana odpowiedź API: {reason}") from None
-        if turn.finish_reason in ("error", "content_filter"):
+        if turn.finish_reason not in MODEL_FINISH_REASONS:
             note = f"dostawca zakończył odpowiedź: {turn.finish_reason}"
             self.ledger.settle(reservation, worst_case, note=note)
             # Filtr treści dotyczy tego zadania i przy wznowieniu zadziałałby znowu.
@@ -284,6 +299,8 @@ class TeacherPolicy:
         # Gdy dostawca podaje wyższą kwotę niż wynika z tokenów, liczymy jego.
         if _number(reported):
             cost = max(cost, reported)
+        if not math.isfinite(cost):
+            cost = worst_case
         self.ledger.settle(
             reservation,
             cost,
@@ -316,7 +333,9 @@ class TeacherPolicy:
                 with self.open_url(request, timeout=self.timeout) as response:
                     # Token wycinamy przed parsowaniem: komunikat błędu jest przycinany i
                     # połówki tokenu nie dałoby się już znaleźć.
-                    return reservation, json.loads(self._redact(response.read().decode("utf-8")))
+                    return reservation, json.loads(
+                        self._redact(response.read().decode("utf-8-sig"))
+                    )
             except urllib.error.HTTPError as exc:
                 # 4xx to odmowa przed generowaniem. Przy 408 i 5xx dostawca mógł już policzyć
                 # odpowiedź, więc zostaje najgorszy przypadek.

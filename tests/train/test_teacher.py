@@ -386,3 +386,43 @@ def test_token_cut_by_truncation_does_not_leak(tmp_path: Path) -> None:
     with pytest.raises(TeacherAbort) as info:
         _policy(tmp_path, FakeApi(io.BytesIO(body)))([], [], "auto")
     assert "taj" not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    "function", [{"name": "", "arguments": "{}"}, {"name": "grep", "arguments": {"a": 1}}]
+)
+def test_broken_tool_call_from_model_rejects_only_the_task(
+    tmp_path: Path, function: dict[str, Any]
+) -> None:
+    payload = {
+        "choices": [{"message": {"tool_calls": [{"id": "c", "function": function}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+    policy = _policy(tmp_path, FakeApi(io.BytesIO(json.dumps(payload).encode())))
+    with pytest.raises(TaskRejected):
+        policy([], [], "auto")
+    assert policy.ledger.spent > 0
+
+
+def test_unknown_finish_reason_aborts(tmp_path: Path) -> None:
+    payload = {
+        "choices": [{"message": {"content": ""}, "finish_reason": "insufficient_system_resource"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 0},
+    }
+    policy = _policy(tmp_path, FakeApi(io.BytesIO(json.dumps(payload).encode())))
+    with pytest.raises(TeacherAbort, match="insufficient_system_resource"):
+        policy([], [], "auto")
+
+
+def test_overflowing_cost_is_recorded_as_worst_case(tmp_path: Path) -> None:
+    usage = {"prompt_tokens": 10**308, "completion_tokens": 10**308}
+    policy = _policy(tmp_path, FakeApi(_reply(usage=usage)))
+    policy.price = Price(10, 10)  # dopiero przy wyższej cenie iloczyn daje nieskończoność
+    policy.ledger.max_usd = 10.0
+    policy([], [], "auto")
+    assert Ledger(tmp_path / "usage.jsonl", 10.0).spent >= policy.price.cost(0, 8192)
+
+
+def test_reply_with_bom_is_read(tmp_path: Path) -> None:
+    body = b"\xef\xbb\xbf" + _reply().getvalue()
+    assert _policy(tmp_path, FakeApi(io.BytesIO(body)))([], [], "auto").tool_calls
