@@ -77,7 +77,7 @@ Zasady wspólne:
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
 | AG-010 | Diagnoza: gdzie model traci punkty | Antigravity | Gałąź `feat/ag-010-diagnose`; `src/anna_grep/harness/diagnose.py`, `tests/harness/test_diagnose.py`, raport [ag-010-diagnosis.md](eval/results/ag-010-diagnosis.md). Tabela dla `dev-tune` (50), `heldout` (120) i `fresh` (206, z PR #33). Kolejność: AG-011 → AG-014 → AG-013 → AG-012. |
 | AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | Antigravity | PR #37, commit `a81f7d0`; testy CLI i błędów w `test_trl_check.py`, `test_run_baseline_cli.py`, `test_tasks.py`, `test_sft.py`. Pokrycie: `trl_check.py` 36%→98%, `run_baseline.py` 71%→96%, `tasks.py` 53%→99%, `sft.py` 72%→90% (łącznie 58,41%→95,51%). Pełne `pytest -m 'not data' --cov=anna_grep`: 699 passed, 1 deselected, pokrycie 88,96%; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
-| AG-016 | Claude Code | Gałąź `feat/ag-016-base-model-rematch`; D-059; `uv run pytest -q`: 702 passed po rebase na #37; `dev-select` 3 × 99 zadań, zostaje MiniCPM5-2B |
+| AG-016 | Dogrywka konkursu D-023: LFM3-1.7B i Qwen3.5-4B | Claude Code | Gałąź `feat/ag-016-base-model-rematch`; D-059; `uv run pytest -q`: 702 passed po rebase na #37; `dev-select` 3 × 99 zadań, zostaje MiniCPM5-2B |
 
 ## Gotowe
 
