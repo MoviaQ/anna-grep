@@ -193,7 +193,7 @@ def build_masked_example(
     return example, len(turns), n_tokens
 
 
-def _renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
+def chat_renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
     """Szablon czatu jak w llama-server (D033: `enable_thinking=False`)."""
 
     def render(messages: list[dict[str, Any]], add_generation_prompt: bool) -> str:
@@ -206,6 +206,11 @@ def _renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
         )
 
     return render
+
+
+# `notebooks/sft_colab.ipynb` importuje starą nazwę i jest przypięty do commita sprzed zmiany;
+# alias sprawia, że podniesienie `COMMIT` go nie zepsuje.
+_renderer = chat_renderer
 
 
 def _versions() -> dict[str, str]:
@@ -248,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         return tokenizer(text, add_special_tokens=False)["input_ids"]
 
     built = [
-        build_masked_example(r["messages"], _renderer(tokenizer, r["tools"]), encode)
+        build_masked_example(r["messages"], chat_renderer(tokenizer, r["tools"]), encode)
         for r in records
     ]
     kept_built = [item for item in built if len(item[0]["input_ids"]) <= args.max_tokens]
