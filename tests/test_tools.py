@@ -537,3 +537,95 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
     monkeypatch.setattr(RepoTools, "resolve", _swap_after_resolve)
     with pytest.raises(ToolError, match=r"to nie jest plik|nie można odczytać pliku"):
         t.read_lines("app.py")
+
+
+# --- AG-011: zakres funkcji/klasy przy trafieniu grep -------------------------------------
+
+
+def test_grep_scope_off_by_default(tools: RepoTools) -> None:
+    assert tools.grep("return 1").text == "pkg/mod.py:2:    return 1"
+
+
+def test_grep_scope_annotates_python_functions_methods_and_classes(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "TOP = 1\n"
+        "\n"
+        "class Widget:\n"
+        "    FLAG = True\n"
+        "\n"
+        "    def run(self):\n"
+        "        return self.FLAG\n"
+        "\n"
+        "def single(): return 0\n"
+        "\n"
+        "def union(a, b):\n"
+        "    return a | b\n",
+        encoding="utf-8",
+    )
+    t = RepoTools(repo, LIMITS, grep_scope=True)
+
+    assert t.grep("TOP = 1").text == "app.py:1:TOP = 1"
+    assert t.grep("FLAG = True").text == "app.py:4:    FLAG = True  [klasa Widget, linie 3–7]"
+    assert (
+        t.grep("return self.FLAG").text
+        == "app.py:7:        return self.FLAG  [funkcja Widget.run, linie 6–7]"
+    )
+    assert t.grep("def single").text == "app.py:9:def single(): return 0  [funkcja single, linia 9]"
+    assert t.grep(r"a \| b").text == "app.py:12:    return a | b  [funkcja union, linie 11–12]"
+    assert (
+        t.grep(r"a \| b", "app.py").text
+        == "app.py:12:    return a | b  [funkcja union, linie 11–12]"
+    )
+
+
+def test_grep_scope_leaves_syntax_error_and_non_python_unchanged(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "broken.py").write_text("def oops(:\n    target = 1\n", encoding="utf-8")
+    (repo / "notes.md").write_text("target = 1\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS, grep_scope=True)
+
+    assert t.grep("target = 1").text == "broken.py:2:    target = 1\nnotes.md:1:target = 1"
+
+
+def test_grep_scope_survives_line_clipping_and_caches_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    long_body = "x = " + "a" * 80
+    (repo / "mod.py").write_text(f"def alpha():\n    {long_body}\n    return 1\n", encoding="utf-8")
+    t = RepoTools(repo, Limits(10, 50, 50, 30, 10.0, 10.0), grep_scope=True)
+
+    reads = 0
+    orig_read = RepoTools._read_file_with_path
+
+    def _counting_read(self: RepoTools, rel_path: str, *, max_bytes: int | None = None):
+        nonlocal reads
+        reads += 1
+        return orig_read(self, rel_path, max_bytes=max_bytes)
+
+    monkeypatch.setattr(RepoTools, "_read_file_with_path", _counting_read)
+    result = t.grep("alpha|x =|return 1")
+    lines = result.text.split("\n")
+    assert len(lines) == 3
+    assert reads == 1
+    assert all(line.endswith("[funkcja alpha, linie 1–3]") for line in lines)
+    assert "… [+" in lines[1]
+
+
+def test_grep_scope_is_compatible_with_seen_lines(tmp_path: Path) -> None:
+    from anna_grep.agent.loop import SeenLines
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pkg.py").write_text("def f():\n    return 42\n", encoding="utf-8")
+    t = RepoTools(repo, LIMITS, grep_scope=True)
+    result = t.grep("return 42")
+
+    seen = SeenLines()
+    files = seen.record("grep", result)
+    assert files == {"pkg.py"}
+    assert seen.lines == {"pkg.py": {2}}
