@@ -26,7 +26,7 @@ from anna_grep.harness.run_baseline import (
     results_name,
     run,
 )
-from anna_grep.harness.scoring import GoldTask
+from anna_grep.harness.scoring import GoldTask, load_gold
 from anna_grep.limits import RG_LIMITS
 from anna_grep.tools import RepoTools, ToolError
 
@@ -373,3 +373,27 @@ def test_main_runs_rg_and_oracle_and_writes_meta(
     assert seen == [system]
     meta_path = tmp_path / "eval" / "results" / f"{system}-dev-tune.meta.json"
     assert json.loads(meta_path.read_text(encoding="utf-8"))["system"] == system
+
+
+def test_answer_format_has_its_own_results_name() -> None:
+    args = ("agent", "minicpm5-2b-q4_k_s", "heldout", None, "none")
+    assert results_name(*args) == "agent-minicpm5-2b-q4_k_s-heldout-path-none"
+    assert results_name(*args, answer_format="python").endswith("-path-none-answer-python")
+    assert results_name(*args, grep_scope=True).endswith("-path-none-grep-scope")
+
+
+def test_grep_scope_refuses_non_agent(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", "--grep-scope"])
+    assert "--grep-scope" in capsys.readouterr().err
+
+
+def test_python_answer_format_refuses_other_models(capsys) -> None:
+    argv = ["--system", "agent", "--model", "qwen3-1.7b-q4_k_m", "--split", "dev-tune"]
+    with pytest.raises(SystemExit):
+        main([*argv, "--answer-format", "python"])
+    assert "MiniCPM5" in capsys.readouterr().err
+
+
+def test_heldout_gold_has_120_tasks() -> None:
+    assert len(load_gold(run_baseline.gold_path("heldout"))) == 120

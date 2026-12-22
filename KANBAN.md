@@ -44,9 +44,9 @@ AG-011–AG-014 są już zajęte (patrz „W toku”); ich wiersze niżej to opi
 
 Zasady wspólne:
 
-- **Kolejność:** AG-010 i AG-016 zrobione. Teraz AG-011–AG-014 (w toku), potem AG-015.
+- **Kolejność:** AG-010 i AG-016 zrobione. Teraz AG-011–AG-014 i AG-017 (w toku), potem AG-015.
 - **Jedna zmiana na wariant**, za przełącznikiem domyślnie wyłączonym. Baseline `rg` (D-022) używa tego samego `RepoTools.grep`, więc jego wyniki muszą zostać identyczne.
-- **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
+- **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
@@ -55,7 +55,8 @@ Zasady wspólne:
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | 🟡 Średnie | Po AG-010. (1) `resolve` w [tools.py](src/anna_grep/tools.py): do błędu „nie ma takiej ścieżki” dodać do 3 najbliższych istniejących plików. (2) `finish` w [loop.py](src/anna_grep/agent/loop.py): gdy żadna pozycja nie jest poprawna, zwrócić powód z podpowiedzią i dać jedną próbę poprawki. Pętla nie podmienia ścieżki sama. Punkt (2) zmienia budżet D-020, więc wymaga wpisu w DECISIONS.md i **zgody Macieja**. Podpowiedzi tylko z repozytorium, bez `.git` i plików ignorowanych. |
 | AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
 | AG-014 | `read` poza końcem pliku zwraca to, co jest | 🟢 Łatwe | Po AG-010. Dziś `end_line 420` w pliku o 417 liniach to błąd i stracone wywołanie. Zwrócić linie do końca z jawną informacją „plik ma 417 linii”. `start_line` poza plikiem dalej jest błędem. |
-| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
+| AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | 🟡 Średnie | MiniCPM5 sam pisze listę jak w Pythonie, a llama-server wymusza JSON. Wariant `--answer-format python` w kroku tylko-odpowiedź, z tym samym limitem 10 pozycji (D-041). Zostaje, jeśli nie jest gorszy, bo trening i produkt mają wtedy ten sam zapis. |
+| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014 i AG-017. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
 
 ## Backlog
 

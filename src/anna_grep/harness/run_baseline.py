@@ -7,7 +7,9 @@ Użycie:
         --split dev-tune --llama-server /ścieżka/do/llama-server
 
 Badanie D-042: `--path-example none|fixed|repo` wybiera wariant przykładu ścieżki
-w prompcie agenta (domyślnie `none`, jak po D-041).
+w prompcie agenta (domyślnie `none`, jak po D-041). AG-017: `--answer-format python` każe
+MiniCPM5 zapisać `finish` literałem Pythona zamiast JSON-em. Podział `heldout` to 120 zadań
+SWE-Gym odłożonych od treningu (D-056).
 
 Wynik: `eval/results/<system>-<split>.predictions.jsonl` (agent: `...-path-<wariant>`),
 plus `.meta.json` z wersjami i ustawieniami, a dla modelu `.server.log`; jeden rekord na zadanie:
@@ -35,6 +37,7 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from anna_grep.agent.llama import (
+    ANSWER_FORMATS,
     D033_CONTEXT,
     MODELS,
     LlamaServerPolicy,
@@ -64,11 +67,22 @@ log = logging.getLogger("run_baseline")
 # Systemy: rg (baseline bez modelu), agent (model przez llama.cpp) i oracle-agent
 # (sprawdzian harnessu: agent znający wzorzec, nie system do porównań).
 ROOT = Path(__file__).resolve().parents[3]
+HELDOUT = "heldout"
 
 
 def gold_path(split: str) -> Path:
-    """Plik wzorca dla podziału: świeże zadania z GitHuba (`fresh`) mają osobny."""
-    return fresh.GOLD_PATH if split == fresh.SPLIT else ROOT / "eval" / "tasks" / "gold.jsonl"
+    """Plik wzorca dla podziału: `fresh` i `heldout` mają osobne."""
+    if split == fresh.SPLIT:
+        return fresh.GOLD_PATH
+    if split == HELDOUT:
+        return ROOT / "eval" / "results" / "sft-v3-v5" / "heldout" / "gold.jsonl"
+    return ROOT / "eval" / "tasks" / "gold.jsonl"
+
+
+def split_statements(split: str) -> dict[str, str]:
+    if split == fresh.SPLIT:
+        return fresh.load_statements()
+    return problem_statements("swegym" if split == HELDOUT else "verified")
 
 
 def problem_statements(dataset_key: str) -> dict[str, str]:
@@ -114,8 +128,9 @@ Body = Callable[[GoldTask, Path, str], dict[str, Any]]
 def run(body: Body, system: str, split: str, work_dir: Path, out: Path, max_tasks: int | None):
     """Uruchamia `body` dla zadań podziału; każdy rekord zapisuje od razu (dopisanie do pliku)."""
     gold = gold_path(split)
-    tasks = load_gold(gold, split)[:max_tasks]
-    statements = fresh.load_statements() if split == fresh.SPLIT else problem_statements("verified")
+    # Plik `heldout` ma w rekordach podział `dev-tune` (D-056), więc bierzemy go w całości.
+    tasks = load_gold(gold, None if split == HELDOUT else split)[:max_tasks]
+    statements = split_statements(split)
     with gold.open(encoding="utf-8") as fh:
         base_commits = {r["instance_id"]: r["base_commit"] for r in map(json.loads, fh)}
     partial = out.with_name(out.name + ".part")
@@ -195,6 +210,8 @@ def results_name(
     example_mode: str,
     lora: str | None = None,
     lora_scale: float = 1.0,
+    answer_format: str = "json",
+    grep_scope: bool = False,
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
 
@@ -208,15 +225,19 @@ def results_name(
         # Pełna precyzja (`repr`), żeby różne skale nie dzieliły nazwy; całkowite bez `.0`.
         short = int(lora_scale) if lora_scale.is_integer() else lora_scale
         adapter += f"-x{short}"
+    answer = f"-answer-{answer_format}" if answer_format != "json" else ""
+    scope = "-grep-scope" if grep_scope else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
-    return f"{name}-{split}{variant}{adapter}{suffix}"
+    return f"{name}-{split}{variant}{adapter}{answer}{scope}{suffix}"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--system", required=True, choices=["rg", "oracle-agent", "agent"])
     parser.add_argument(
-        "--split", required=True, choices=["dev-tune", "dev-select", "test", fresh.SPLIT]
+        "--split",
+        required=True,
+        choices=["dev-tune", "dev-select", "test", fresh.SPLIT, HELDOUT],
     )
     parser.add_argument("--model", choices=sorted(MODELS), help="dla --system agent")
     parser.add_argument("--llama-server", default="llama-server", help="ścieżka do llama-server")
@@ -246,6 +267,17 @@ def main(argv: list[str] | None = None) -> int:
         help="skala adaptera w llama-server (domyślnie 1; 0 = kontrola: adapter wczytany, "
         "bez wpływu na wynik)",
     )
+    parser.add_argument(
+        "--answer-format",
+        choices=ANSWER_FORMATS,
+        default="json",
+        help="zapis `locations` w kroku tylko-odpowiedź (AG-017); `python` tylko dla MiniCPM5",
+    )
+    parser.add_argument(
+        "--grep-scope",
+        action="store_true",
+        help="nazwa i zakres funkcji lub klasy przy trafieniu grep (AG-011)",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -255,6 +287,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--model jest wymagane dla --system agent i tylko dla niego")
     if args.system != "agent" and args.path_example != "none":
         parser.error("--path-example dotyczy tylko --system agent")
+    if args.answer_format == "python" and not (args.model or "").startswith("minicpm5"):
+        parser.error("--answer-format python działa tylko z modelami MiniCPM5")
+    if args.grep_scope and args.system != "agent":
+        parser.error("--grep-scope dotyczy tylko --system agent")
     if args.lora is not None and args.system != "agent":
         parser.error("--lora dotyczy tylko --system agent")
     if not math.isfinite(args.lora_scale):
@@ -275,6 +311,8 @@ def main(argv: list[str] | None = None) -> int:
         args.path_example,
         lora_sha,
         args.lora_scale,
+        args.answer_format,
+        args.grep_scope,
     )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
@@ -330,17 +368,20 @@ def main(argv: list[str] | None = None) -> int:
             tool_limits=asdict(AGENT_LIMITS),
             # Tryb (`none`/`fixed`/`repo`); sam przykład jest w każdym rekordzie.
             path_example=args.path_example,
+            answer_format=args.answer_format,
+            grep_scope=args.grep_scope,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
         with llama_server(args.llama_server, model, config, log_path) as base_url:
             policy = LlamaServerPolicy(
                 base_url=base_url,
                 answer_prefill=MODELS[args.model].answer_prefill,
+                answer_format=args.answer_format,
                 **D033_POLICY,
             )
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
-                tools = RepoTools(tree, AGENT_LIMITS)
+                tools = RepoTools(tree, AGENT_LIMITS, grep_scope=args.grep_scope)
                 return agent_record(policy, tools, statement, args.path_example)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)
