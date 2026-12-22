@@ -541,6 +541,246 @@ def test_locate_input_validation(tmp_path: Path) -> None:
         LocateOptions(timeout_s=10**400)  # type: ignore[arg-type]
 
 
+def test_locate_fallback_rg_validation(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    with pytest.raises(ValueError, match="fallback"):
+        locate(repo, "Bug in app", mode="rg", fallback="rg")
+    with pytest.raises(ValueError, match="fallback"):
+        locate(
+            repo,
+            "Bug in app",
+            mode="agent",
+            llama_url="http://127.0.0.1:8080",
+            model="qwen3-1.7b-q4_k_m",
+            fallback="unknown",  # type: ignore[arg-type]
+        )
+
+
+def test_locate_fallback_rg_triggers_on_failed(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    failed = locate(
+        repo,
+        "Bug in `compute_invoice_total`",
+        mode="agent",
+        llama_url="http://127.0.0.1:9",
+        model="qwen3-1.7b-q4_k_m",
+        fallback="rg",
+        options=LocateOptions(timeout_s=1.0),
+    )
+    assert failed.status == "ok"
+    assert failed.mode == "rg"
+    assert failed.model_version == "rg-baseline"
+    assert failed.items[0].path == "app.py"
+    assert failed.fallback_used is True
+    assert failed.fallback is not None
+    assert failed.fallback.from_mode == "agent"
+    assert failed.fallback.to_mode == "rg"
+    assert failed.fallback.trigger_status == "failed"
+    assert failed.fallback.trigger_reason is not None
+    assert failed.fallback.trigger_model_version == "anna-grep:qwen3-1.7b-q4_k_m"
+    data = json.loads(failed.to_json())
+    assert data["fallback_used"] is True
+    assert data["fallback"] == {
+        "from_mode": "agent",
+        "to_mode": "rg",
+        "trigger_status": "failed",
+        "trigger_reason": failed.fallback.trigger_reason,
+        "trigger_model_version": "anna-grep:qwen3-1.7b-q4_k_m",
+    }
+
+
+def test_locate_fallback_rg_triggers_on_abstained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(
+        locate_mod,
+        "_run_agent",
+        lambda *_args, **_kwargs: locate_mod.LocateResult(
+            status="abstained",
+            reason="no_matches",
+            mode="agent",
+            model_version="anna-grep:qwen3-1.7b-q4_k_m",
+            stats=LocateStats(turns=1),
+        ),
+    )
+    abstained = locate(
+        repo,
+        "Bug in `format_currency`",
+        mode="agent",
+        llama_url="http://127.0.0.1:8080",
+        model="qwen3-1.7b-q4_k_m",
+        fallback="rg",
+    )
+    assert abstained.status == "ok"
+    assert abstained.mode == "rg"
+    assert abstained.items[0].path == "helpers.py"
+    assert abstained.fallback_used is True
+    assert abstained.fallback is not None
+    assert abstained.fallback.trigger_status == "abstained"
+    assert abstained.fallback.trigger_reason == "no_matches"
+
+
+def test_locate_fallback_rg_reports_fallback_when_rg_abstains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(
+        locate_mod,
+        "_run_agent",
+        lambda *_args, **_kwargs: locate_mod.LocateResult(
+            status="abstained",
+            reason="no_matches",
+            mode="agent",
+            model_version="anna-grep:qwen3-1.7b-q4_k_m",
+        ),
+    )
+    both_empty = locate(
+        repo,
+        "no identifiers here at all",
+        mode="agent",
+        llama_url="http://127.0.0.1:8080",
+        model="qwen3-1.7b-q4_k_m",
+        fallback="rg",
+    )
+    assert both_empty.status == "abstained"
+    assert both_empty.reason == "no_matches"
+    assert both_empty.mode == "rg"
+    assert both_empty.fallback_used is True
+    assert both_empty.fallback is not None
+    assert both_empty.fallback.trigger_status == "abstained"
+
+
+def test_locate_fallback_rg_reports_fallback_when_rg_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(
+        locate_mod,
+        "_run_agent",
+        lambda *_args, **_kwargs: locate_mod.LocateResult(
+            status="failed",
+            reason="serwer padł",
+            mode="agent",
+            model_version="anna-grep:qwen3-1.7b-q4_k_m",
+        ),
+    )
+
+    def _boom(_tools: RepoTools, _query: str) -> object:
+        raise ToolError("błąd rg")
+
+    monkeypatch.setattr(locate_mod, "run_rg_baseline", _boom)
+    result = locate(
+        repo,
+        "Bug in `compute_invoice_total`",
+        mode="agent",
+        llama_url="http://127.0.0.1:8080",
+        model="qwen3-1.7b-q4_k_m",
+        fallback="rg",
+    )
+    assert result.status == "failed"
+    assert result.reason == "błąd rg"
+    assert result.mode == "rg"
+    assert result.fallback_used is True
+    assert result.fallback is not None
+    assert result.fallback.trigger_status == "failed"
+    assert result.fallback.trigger_reason == "serwer padł"
+
+
+def test_locate_fallback_rg_skipped_when_agent_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(
+        locate_mod,
+        "_run_agent",
+        lambda *_args, **_kwargs: locate_mod.LocateResult(
+            status="ok",
+            reason=None,
+            mode="agent",
+            model_version="anna-grep:qwen3-1.7b-q4_k_m",
+            items=[
+                locate_mod.LocateItem(
+                    kind="file_path",
+                    source="anna-grep",
+                    path="app.py",
+                    start_line=1,
+                    end_line=5,
+                )
+            ],
+        ),
+    )
+
+    def _rg_should_not_run(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("rg fallback nie powinien się uruchomić po sukcesie agenta")
+
+    monkeypatch.setattr(locate_mod, "run_rg_baseline", _rg_should_not_run)
+    result = locate(
+        repo,
+        "Bug in `compute_invoice_total`",
+        mode="agent",
+        llama_url="http://127.0.0.1:8080",
+        model="qwen3-1.7b-q4_k_m",
+        fallback="rg",
+    )
+    assert result.status == "ok"
+    assert result.mode == "agent"
+    assert result.fallback_used is False
+    assert result.fallback is None
+    data = json.loads(result.to_json())
+    assert data["fallback_used"] is False
+    assert data["fallback"] is None
+
+
+def test_locate_cli_fallback_rg(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _make_repo(tmp_path)
+    code = main(
+        [
+            "locate",
+            "--workspace",
+            str(repo),
+            "--query",
+            "Bug in `compute_invoice_total`",
+            "--mode",
+            "agent",
+            "--llama-url",
+            "http://127.0.0.1:9",
+            "--model",
+            "qwen3-1.7b-q4_k_m",
+            "--timeout",
+            "1",
+            "--fallback",
+            "rg",
+        ]
+    )
+    assert code == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "ok"
+    assert out["mode"] == "rg"
+    assert out["fallback_used"] is True
+    assert out["fallback"]["from_mode"] == "agent"
+    assert out["fallback"]["to_mode"] == "rg"
+    assert out["fallback"]["trigger_status"] == "failed"
+    assert out["items"][0]["path"] == "app.py"
+
+    # `--fallback rg` z `--mode rg` jest odrzucane (exit 2).
+    code_bad = main(
+        [
+            "locate",
+            "--workspace",
+            str(repo),
+            "--query",
+            "Bug",
+            "--mode",
+            "rg",
+            "--fallback",
+            "rg",
+        ]
+    )
+    assert code_bad == 2
+    assert "fallback" in capsys.readouterr().err
+
+
 def test_unreadable_workspace_returns_failed_result(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     repo.chmod(0)
