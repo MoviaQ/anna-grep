@@ -46,6 +46,7 @@ from anna_grep.agent.llama import (
     server_version,
 )
 from anna_grep.agent.loop import D020, Episode, Policy, run_episode
+from anna_grep.answer import Location
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS
 from anna_grep.harness.run_baseline import (
@@ -204,7 +205,14 @@ def write_or_check_meta(path: Path, meta: Mapping[str, Any]) -> None:
     if path.exists():
         previous = json.loads(path.read_text("utf-8"))
         current = json.loads(json.dumps(meta))  # krotki jak w pliku: jako listy
-        changed = [key for key in META_IDENTITY if previous.get(key) != current.get(key)]
+        changed = [
+            key
+            for key in META_IDENTITY
+            if previous.get(key) != current.get(key)
+            # `temperature` to None przy jednej próbie (próba 0 ma zawsze 0.0): nie ma czego
+            # porównywać, więc dopisanie prób jest dozwolone.
+            and not (key == "temperature" and None in (previous.get(key), current.get(key)))
+        ]
         if changed:
             raise TrainingDataError(
                 f"{path}: wznowienie z innymi ustawieniami ({', '.join(changed)}); "
@@ -218,6 +226,28 @@ def write_or_check_meta(path: Path, meta: Mapping[str, Any]) -> None:
 def _sample_temperature(sample: int, temperature: float) -> float:
     """Próba 0 jest deterministyczna; kolejne wymagają temperatury > 0."""
     return 0.0 if sample == 0 else temperature
+
+
+def meta_temperatures(samples: int, temperature: float) -> dict[str, float | None]:
+    """Temperatury faktycznie użyte w przebiegu, do `.meta.json`.
+
+    `--temperature` dotyczy prób k >= 1; przy jednej próbie nie jest użyta (None), a próba 0
+    ma zawsze 0.0.
+    """
+    return {
+        "temperature": temperature if samples > 1 else None,
+        "temperature_sample0": _sample_temperature(0, temperature),
+    }
+
+
+def scored_fields(locations: Sequence[Location], gold: GoldTask) -> dict[str, Any]:
+    """Pola rekordu zależne od odpowiedzi: F1 i pozycje. Wspólne dla `collect` i `trim`."""
+    score = score_task(locations, gold)
+    return {
+        "file_f1": score.files.f1,
+        "line_f1": None if score.lines is None else score.lines.f1,
+        "locations": [[x.path, x.start_line, x.end_line] for x in locations],
+    }
 
 
 def _append(path: Path, record: dict[str, Any]) -> None:
@@ -236,7 +266,6 @@ def sample_record(
     model: str,
 ) -> dict[str, Any]:
     """Rekord przebiegu: model, miary D-014, F1 z `score_task` i pełna historia wiadomości."""
-    score = score_task(episode.locations, task.gold)
     return {
         "instance_id": task.instance_id,
         "model": model,
@@ -247,9 +276,7 @@ def sample_record(
         "reason": episode.reason,
         "tool_turns": episode.tool_turns,
         "budget_violations": episode.budget_violations,
-        "file_f1": score.files.f1,
-        "line_f1": None if score.lines is None else score.lines.f1,
-        "locations": [[x.path, x.start_line, x.end_line] for x in episode.locations],
+        **scored_fields(episode.locations, task.gold),
         "rejected": episode.rejected,
         "messages": episode.messages,
     }
@@ -383,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
         "gold": str(args.gold),
         "problems_dataset": args.problems_dataset,
         "samples": args.samples,
-        "temperature": args.temperature,
+        **meta_temperatures(args.samples, args.temperature),
         "seed_base": args.seed_base,
         "max_tasks": args.max_tasks,
         "anna_grep_commit": git_commit(),

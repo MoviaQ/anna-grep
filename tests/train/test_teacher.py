@@ -18,6 +18,7 @@ from anna_grep.train.teacher import (
     Price,
     TeacherAbort,
     TeacherPolicy,
+    fetch_price,
     main,
     price_from_listing,
 )
@@ -147,3 +148,88 @@ def test_main_refuses_without_token(
             ]
         )
     assert "HF_TOKEN" in capsys.readouterr().err
+
+
+def _ok_payload() -> dict[str, Any]:
+    return json.loads(_reply().getvalue())
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"error": "router"},
+        {"choices": []},
+        {"choices": [{"message": {"content": None}}], "usage": "zle"},
+    ],
+)
+def test_malformed_200_is_charged_and_aborts(tmp_path: Path, payload: dict[str, Any]) -> None:
+    api = FakeApi(io.BytesIO(json.dumps(payload).encode()))
+    policy = _policy(tmp_path, api)
+    with pytest.raises(TeacherAbort, match="odpowiedź"):
+        policy([], [], "auto")
+    assert policy.ledger.spent > 0
+
+
+def test_malformed_200_is_not_recorded_as_model_failure(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    tools = RepoTools(tmp_path / "repo", AGENT_LIMITS)
+    api = FakeApi(io.BytesIO(b'{"error": "router"}'))
+    with pytest.raises(TeacherAbort):
+        run_episode(_policy(tmp_path, api), tools, "x", D020)
+
+
+def test_token_is_not_in_repr(tmp_path: Path) -> None:
+    assert "tajne" not in repr(_policy(tmp_path, FakeApi()))
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        [],
+        {},
+        {"data": "x"},
+        {"data": [{"id": "m"}]},
+        {"data": [{"id": "m", "providers": "x"}]},
+        {"data": [{"id": "m", "providers": [{"provider": "a", "pricing": {"input": 1}}]}]},
+        {
+            "data": [
+                {
+                    "id": "m",
+                    "providers": [{"provider": "a", "pricing": {"input": "1", "output": 2}}],
+                }
+            ]
+        },
+    ],
+)
+def test_bad_listing_shape_is_refused(listing: Any) -> None:
+    with pytest.raises(TeacherAbort):
+        price_from_listing(listing, "m", "a")
+
+
+def test_fetch_price_turns_network_errors_into_abort() -> None:
+    def broken(url: str, timeout: float) -> Any:
+        raise TimeoutError("t")
+
+    with pytest.raises(TeacherAbort, match="listy modeli"):
+        fetch_price("m", "a", open_url=broken)
+    with pytest.raises(TeacherAbort, match="listy modeli"):
+        fetch_price("m", "a", open_url=lambda url, timeout: io.BytesIO(b"nie json"))
+
+
+@pytest.mark.parametrize("content", ['{"usd": 0.1}\n{"us', "nie json\n", '{"usd": "x"}\n', "{}\n"])
+def test_damaged_ledger_is_a_controlled_error(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "usage.jsonl"
+    path.write_text(content, "utf-8")
+    with pytest.raises(TeacherAbort, match=r"usage\.jsonl:"):
+        Ledger(path, 1.0)
+
+
+def test_main_refuses_bad_samples_before_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HF_TOKEN", "t")
+    args = ["--teacher", "qwen4-35b", "--gold", str(tmp_path / "g"), "--max-usd", "1"]
+    args += ["--out", str(tmp_path / "o")]
+    with pytest.raises(SystemExit):
+        main([*args, "--samples", "2", "--temperature", "0"])
+    assert not (tmp_path / "o.meta.json").exists()

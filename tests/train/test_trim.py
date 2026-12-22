@@ -1,11 +1,16 @@
 """Przycinanie odpowiedzi do pozycji trafiających we wzorzec."""
 
 import json
+from pathlib import Path
 from typing import Any
 
+import pytest
+
 from anna_grep.harness.scoring import GoldFile, GoldTask
+from anna_grep.train import trim
+from anna_grep.train.collect import TrainingDataError
 from anna_grep.train.select import select
-from anna_grep.train.trim import trim_record
+from anna_grep.train.trim import trim_file, trim_record
 
 GOLD = GoldTask("t-1", "o/r", "train", (GoldFile("a.py", True, (5,), (), ((4, 6),)),))
 
@@ -52,3 +57,48 @@ def test_missing_gold_file_still_fails_selection() -> None:
 def test_file_without_line_scoring_is_kept() -> None:
     gold = GoldTask("t-1", "o/r", "train", (GoldFile("c.py", False, (), (), ()),))
     assert trim_record(_record([["c.py", 1, 3]]), gold)["locations"] == [["c.py", 1, 3]]
+
+
+def test_several_finish_calls_leave_the_record_unchanged() -> None:
+    record = _record([["a.py", 4, 6], ["b.py", 1, 9]])
+    record["messages"][-1]["tool_calls"].append(
+        {"id": "g", "function": {"name": "finish", "arguments": "{}"}}
+    )
+    assert trim_record(record, GOLD) == record
+
+
+def _write(path: Path, *records: dict[str, Any]) -> None:
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), "utf-8")
+
+
+def test_unknown_instance_is_a_data_error_with_position(tmp_path: Path) -> None:
+    record = _record([["a.py", 4, 6]])
+    record["instance_id"] = "inny"
+    _write(tmp_path / "in.jsonl", record)
+    with pytest.raises(TrainingDataError, match=r"in\.jsonl.*rekord 1.*inny"):
+        trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl")
+    assert not (tmp_path / "out.jsonl").exists()
+
+
+def test_trim_file_writes_atomically(tmp_path: Path) -> None:
+    _write(tmp_path / "in.jsonl", _record([["a.py", 4, 6], ["b.py", 1, 9]]))
+    assert trim_file(tmp_path / "in.jsonl", {"t-1": GOLD}, tmp_path / "out.jsonl") == 1
+    assert json.loads((tmp_path / "out.jsonl").read_text())["locations"] == [["a.py", 4, 6]]
+    assert not (tmp_path / "out.jsonl.part").exists()
+
+
+def test_main_checks_leak_before_using_the_pattern(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Leak(Exception):
+        pass
+
+    def refuse(*args: Any) -> None:
+        raise Leak
+
+    monkeypatch.setattr(trim, "load_training_tasks", lambda path: [])
+    monkeypatch.setattr(trim, "load_verified_index", lambda path: None)
+    monkeypatch.setattr(trim, "check_no_leak", refuse)
+    with pytest.raises(Leak):
+        trim.main(["--in", "i", "--gold", "g", "--out", str(tmp_path / "o"), "--cache", "c"])
+    assert not (tmp_path / "o").exists()

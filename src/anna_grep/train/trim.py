@@ -6,7 +6,8 @@ argumentów `finish` znikają pozycje spoza zmienionych linii wzorca. Niczego ni
 każda pozostawiona pozycja jest wprost od modelu. Metryki liczymy od nowa, więc przebieg
 z brakującym plikiem dalej odpada w `select`.
 
-Wolno tak robić tylko na zadaniach treningowych, bo przycinanie używa wzorca.
+Wolno tak robić tylko na zadaniach treningowych, bo przycinanie używa wzorca: `main`
+sprawdza blokadę przecieku D-005 (`--cache`) tak samo jak `collect`.
 
 Użycie:
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import logging
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -27,8 +29,17 @@ from typing import Any
 from anna_grep.agent.loop import FINISH
 from anna_grep.answer import Location
 from anna_grep.harness.scoring import GoldTask, score_task
-from anna_grep.train.collect import load_training_tasks
+from anna_grep.train.collect import (
+    ROOT,
+    TrainingDataError,
+    check_no_leak,
+    load_training_tasks,
+    scored_fields,
+)
 from anna_grep.train.select import load_samples
+from anna_grep.train.tasks import load_verified_index
+
+log = logging.getLogger("trim")
 
 
 def hits_gold(location: Location, gold: GoldTask) -> bool:
@@ -42,14 +53,24 @@ def hits_gold(location: Location, gold: GoldTask) -> bool:
 def trim_record(record: Mapping[str, Any], gold: GoldTask) -> dict[str, Any]:
     """Kopia przebiegu z przyciętą odpowiedzią i metrykami policzonymi od nowa.
 
-    Bez trafionych pozycji rekord wraca bez zmian: jego F1 i tak odrzuci `select`.
+    Bez trafionych pozycji rekord wraca bez zmian: jego F1 i tak odrzuci `select`. Tak samo,
+    gdy ostatnia wiadomość nie ma dokładnie jednego `finish`: nie da się wtedy przyciąć
+    odpowiedzi tak, by `messages` i `locations` mówiły to samo.
     """
     out = copy.deepcopy(dict(record))
     kept = [loc for loc in (Location(*x) for x in out["locations"]) if hits_gold(loc, gold)]
     if out["status"] != "ok" or not kept:
         return out
-    call = next(c for c in out["messages"][-1]["tool_calls"] if c["function"]["name"] == FINISH)
-    call["function"]["arguments"] = json.dumps(
+    calls = [c for c in out["messages"][-1]["tool_calls"] if c["function"]["name"] == FINISH]
+    if len(calls) != 1:
+        log.warning(
+            "%s próba %s: %d wywołań finish w ostatniej wiadomości, bez przycinania",
+            out["instance_id"],
+            out.get("sample"),
+            len(calls),
+        )
+        return out
+    calls[0]["function"]["arguments"] = json.dumps(
         {
             "locations": [
                 {"path": loc.path, "start_line": loc.start_line, "end_line": loc.end_line}
@@ -58,12 +79,28 @@ def trim_record(record: Mapping[str, Any], gold: GoldTask) -> dict[str, Any]:
         },
         ensure_ascii=False,
     )
-    score = score_task(kept, gold)
-    out["locations"] = [[loc.path, loc.start_line, loc.end_line] for loc in kept]
+    out.update(scored_fields(kept, gold))
     out["rejected"] = []  # odrzuconych pozycji nie ma już w `finish`
-    out["file_f1"] = score.files.f1
-    out["line_f1"] = None if score.lines is None else score.lines.f1
     return out
+
+
+def trim_file(inp: Path, gold: Mapping[str, GoldTask], out: Path) -> int:
+    """Przycina wszystkie przebiegi z `inp`; zapis atomowy. Zwraca liczbę rekordów."""
+    records = []
+    for number, record in enumerate(load_samples(inp), start=1):
+        instance_id = record.get("instance_id")
+        if not isinstance(instance_id, str) or instance_id not in gold:
+            raise TrainingDataError(
+                f"{inp}: rekord {number}: instance_id {instance_id!r} nie ma w zadaniach --gold"
+            )
+        records.append(trim_record(record, gold[instance_id]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(out.name + ".part")
+    with partial.open("w", encoding="utf-8") as fh:
+        for record in records:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    partial.replace(out)
+    return len(records)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,14 +108,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--in", dest="inp", required=True, type=Path, help="przebiegi (jsonl)")
     parser.add_argument("--gold", required=True, type=Path, help="zadania treningowe (jsonl)")
     parser.add_argument("--out", required=True, type=Path, help="przycięte przebiegi (jsonl)")
+    parser.add_argument(
+        "--cache", type=Path, default=ROOT / "eval" / "cache", help="przypięte zbiory (Verified)"
+    )
     args = parser.parse_args(argv)
-    gold = {task.instance_id: task.gold for task in load_training_tasks(args.gold)}
-    records = [trim_record(r, gold[r["instance_id"]]) for r in load_samples(args.inp)]
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("w", encoding="utf-8") as fh:
-        for record in records:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    print(f"zapisano: {args.out} ({len(records)} przebiegów)")
+    tasks = load_training_tasks(args.gold)
+    # D-005: wzorzec wolno wykorzystać tylko na zadaniach rozłącznych z Verified.
+    check_no_leak(tasks, load_verified_index(args.cache))
+    count = trim_file(args.inp, {task.instance_id: task.gold for task in tasks}, args.out)
+    print(f"zapisano: {args.out} ({count} przebiegów)")
     return 0
 
 

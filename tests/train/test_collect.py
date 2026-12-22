@@ -22,6 +22,7 @@ from anna_grep.train.collect import (
     collect,
     load_training_tasks,
     main,
+    meta_temperatures,
     write_or_check_meta,
 )
 from anna_grep.train.tasks import OverlapError, VerifiedIndex
@@ -456,6 +457,25 @@ def test_meta_wznowienie_z_innymi_ustawieniami_to_blad(
     with pytest.raises(TrainingDataError, match=next(iter(change))):
         write_or_check_meta(path, _meta(**change))
     assert path.read_text("utf-8") == before
+
+
+def test_meta_records_effective_temperature() -> None:
+    # Próba 0 ma zawsze 0.0; `--temperature` działa dopiero od próby 1.
+    assert meta_temperatures(1, 0.8) == {"temperature": None, "temperature_sample0": 0.0}
+    assert meta_temperatures(4, 0.8) == {"temperature": 0.8, "temperature_sample0": 0.0}
+
+
+def test_meta_resume_from_one_sample_to_more_is_allowed(tmp_path: Path) -> None:
+    path = tmp_path / "s.jsonl.meta.json"
+    write_or_check_meta(path, _meta(samples=1, **meta_temperatures(1, 0.8)))
+    write_or_check_meta(path, _meta(samples=4, **meta_temperatures(4, 0.8)))
+
+
+def test_meta_resume_with_different_temperature_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "s.jsonl.meta.json"
+    write_or_check_meta(path, _meta(samples=4, **meta_temperatures(4, 0.8)))
+    with pytest.raises(TrainingDataError, match="temperature"):
+        write_or_check_meta(path, _meta(samples=4, **meta_temperatures(4, 0.5)))
 
 
 # --- dane treningowe ----------------------------------------------------------------------

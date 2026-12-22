@@ -28,7 +28,8 @@ from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, Too
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Blokuje przekierowania HTTP, żeby żądanie na loopback nie uciekło na inny host."""
+    """Blokuje przekierowania HTTP: żądanie na loopback nie ucieknie na inny host, a token HF
+    (`train.teacher`) nie trafi pod inny adres."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
         return None

@@ -29,12 +29,12 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from anna_grep.agent.llama import NoRedirectHandler, parse_response
-from anna_grep.agent.loop import D020, AssistantTurn, Policy, ToolChoice
+from anna_grep.agent.loop import D020, AssistantTurn, Policy, PolicyError, ToolChoice
 from anna_grep.harness.run_baseline import AGENT_LIMITS, git_commit, problem_statements
 from anna_grep.train.collect import (
     ROOT,
@@ -42,6 +42,7 @@ from anna_grep.train.collect import (
     check_no_leak,
     collect,
     load_training_tasks,
+    meta_temperatures,
     write_or_check_meta,
 )
 from anna_grep.train.tasks import load_verified_index
@@ -86,15 +87,46 @@ class Price:
         return (prompt_tokens * self.input + completion_tokens * self.output) / 1e6
 
 
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def price_from_listing(listing: Any, model: str, provider: str) -> Price:
-    """Cena z `/v1/models` routera; brak modelu, dostawcy albo ceny to odmowa."""
-    for entry in listing["data"]:
-        if entry["id"] != model:
+    """Cena z `/v1/models` routera; brak modelu, dostawcy, ceny albo zły kształt to odmowa."""
+    data = listing.get("data") if isinstance(listing, dict) else None
+    if not isinstance(data, list):
+        raise TeacherAbort("router: lista modeli bez pola `data` (zły kształt odpowiedzi)")
+    for entry in data:
+        if not isinstance(entry, dict) or entry.get("id") != model:
             continue
-        for option in entry["providers"]:
-            if option["provider"] == provider and option.get("pricing"):
-                return Price(option["pricing"]["input"], option["pricing"]["output"])
+        providers = entry.get("providers")
+        if not isinstance(providers, list):
+            raise TeacherAbort(f"router: brak listy dostawców dla {model}")
+        for option in providers:
+            if not isinstance(option, dict) or option.get("provider") != provider:
+                continue
+            pricing = option.get("pricing")
+            if not pricing:
+                continue
+            if not isinstance(pricing, dict) or not all(
+                _number(pricing.get(k)) for k in ("input", "output")
+            ):
+                raise TeacherAbort(f"router: zła cena {model} u dostawcy {provider}")
+            try:
+                return Price(pricing["input"], pricing["output"])
+            except ValueError as exc:
+                raise TeacherAbort(f"router: {exc} ({model} u dostawcy {provider})") from None
     raise TeacherAbort(f"router nie podaje ceny {model} u dostawcy {provider}")
+
+
+def fetch_price(model: str, provider: str, open_url: Callable[..., Any] = _OPENER.open) -> Price:
+    """Pobiera listę modeli routera; błąd sieci, HTTP albo JSON to `TeacherAbort`."""
+    try:
+        with open_url(f"{BASE_URL}/models", timeout=60) as response:
+            listing = json.loads(response.read())
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise TeacherAbort(f"nie pobrano listy modeli: {type(exc).__name__}: {exc}") from None
+    return price_from_listing(listing, model, provider)
 
 
 class Ledger:
@@ -107,8 +139,24 @@ class Ledger:
         self.max_usd = max_usd
         self.spent = 0.0
         if path.exists():
-            for line in path.read_text("utf-8").splitlines():
-                self.spent += json.loads(line)["usd"]
+            for number, line in enumerate(path.read_text("utf-8").splitlines(), start=1):
+                if line.strip():
+                    self.spent += self._usd(line, number)
+
+    def _usd(self, line: str, number: int) -> float:
+        """Kwota z wpisu; uszkodzony wpis to błąd, bo nie znamy faktycznych wydatków."""
+        try:
+            usd = json.loads(line)["usd"]
+        except (ValueError, KeyError, TypeError):
+            usd = None
+        if not isinstance(usd, (int, float)) or isinstance(usd, bool):
+            usd = None
+        if usd is None or not math.isfinite(usd) or usd < 0:
+            raise TeacherAbort(
+                f"{self.path}:{number}: uszkodzony wpis wydatków; limit nie ma na czym się "
+                "oprzeć, sprawdź plik ręcznie (np. ucięty zapis w trakcie `charge`)"
+            )
+        return float(usd)
 
     def check(self, worst_case_usd: float) -> None:
         if self.spent + worst_case_usd > self.max_usd:
@@ -129,7 +177,7 @@ class TeacherPolicy:
     """Polityka dla `run_episode`: jedno zapytanie czatu na turę, z limitem wydatków."""
 
     model: str
-    token: str
+    token: str = field(repr=False)
     price: Price
     ledger: Ledger
     seed: int
@@ -158,7 +206,12 @@ class TeacherPolicy:
         # Token ma co najmniej jeden bajt, więc liczba bajtów to górna granica wejścia.
         worst_case = self.price.cost(len(body), MAX_TOKENS)
         payload = self._send(body, worst_case)
-        turn = parse_response(payload)
+        try:
+            turn = parse_response(payload)
+        except PolicyError as exc:
+            # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
+            self.ledger.charge(worst_case, note=f"zła odpowiedź: {exc}")
+            raise TeacherAbort(f"nieoczekiwana odpowiedź API: {exc}") from None
         if turn.prompt_tokens is None or turn.completion_tokens is None:
             self.ledger.charge(worst_case, note="brak usage")
             raise TeacherAbort("odpowiedź bez liczby tokenów, nie da się policzyć kosztu")
@@ -212,6 +265,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache", type=Path, default=ROOT / "eval" / "cache")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.samples < 1:
+        parser.error("--samples musi być >= 1")
+    if args.samples > 1 and args.temperature <= 0:
+        parser.error("przy --samples > 1 potrzebna jest temperatura > 0")
     token = os.environ.get("HF_TOKEN")
     if not token:
         parser.error("brak HF_TOKEN w środowisku (uv run --env-file .env ...)")
@@ -219,16 +276,19 @@ def main(argv: list[str] | None = None) -> int:
     tasks = load_training_tasks(args.gold)
     check_no_leak(tasks, load_verified_index(args.cache))
     statements = problem_statements(TRAIN_DATASET)
-    with _OPENER.open(f"{BASE_URL}/models", timeout=60) as response:
-        price = price_from_listing(json.loads(response.read()), TEACHERS[args.teacher], PROVIDER)
-    ledger = Ledger(args.out.with_name(args.out.name + ".usage.jsonl"), args.max_usd)
+    try:
+        price = fetch_price(TEACHERS[args.teacher], PROVIDER)
+        ledger = Ledger(args.out.with_name(args.out.name + ".usage.jsonl"), args.max_usd)
+    except TeacherAbort as exc:
+        log.error("przerwano: %s", exc)
+        return 1
     model = f"{TEACHERS[args.teacher]}:{PROVIDER}"
     meta = {
         "model": model,
         "gold": str(args.gold),
         "problems_dataset": TRAIN_DATASET,
         "samples": args.samples,
-        "temperature": args.temperature,
+        **meta_temperatures(args.samples, args.temperature),
         "seed_base": args.seed_base,
         "anna_grep_commit": git_commit(),
         "server": {"base_url": BASE_URL},
