@@ -41,6 +41,7 @@ from typing import Any
 
 from anna_grep.agent.llama import (
     MODELS,
+    PRODUCT_MODELS,
     LlamaServerPolicy,
     fetch_model,
     llama_server,
@@ -403,7 +404,7 @@ def llama_policies(base_url: str, model_key: str) -> PolicyFor:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--model", required=True, choices=sorted(MODELS))
+    parser.add_argument("--model", required=True, choices=PRODUCT_MODELS)
     parser.add_argument("--gold", required=True, type=Path, help="zadania treningowe (jsonl)")
     parser.add_argument("--samples", type=int, default=1, help="prób na zadanie (k = 0..K-1)")
     parser.add_argument("--temperature", type=float, default=0.8, help="temperatura prób k >= 1")

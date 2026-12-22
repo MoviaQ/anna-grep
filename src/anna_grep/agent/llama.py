@@ -218,6 +218,8 @@ MODELS = {
         reference_only=True,
     ),
 }
+# Modele do produktu i treningu; `reference_only` tylko mierzymy.
+PRODUCT_MODELS = sorted(key for key, pin in MODELS.items() if not pin.reference_only)
 
 
 class ModelError(Exception):

@@ -18,7 +18,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from anna_grep.agent.llama import D033_CONTEXT, MODELS
+from anna_grep.agent.llama import D033_CONTEXT, PRODUCT_MODELS
 from anna_grep.agent.loop import D020, Budget
 from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.locate import (
@@ -98,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     loc.add_argument(
         "--model",
         default=None,
-        help=f"Klucz przypiętego modelu ({', '.join(sorted(MODELS))}) albo własna nazwa",
+        help=f"Klucz przypiętego modelu ({', '.join(PRODUCT_MODELS)}) albo własna nazwa",
     )
     loc.add_argument(
         "--answer-prefill",
@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     srv.add_argument(
         "--model",
         required=True,
-        choices=sorted(key for key, pin in MODELS.items() if not pin.reference_only),
+        choices=PRODUCT_MODELS,
         help="Przypięty model",
     )
     srv.add_argument("--lora", type=Path, default=None, help="Adapter LoRA w GGUF")

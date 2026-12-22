@@ -86,15 +86,20 @@ class Candidate:
 
 
 def gh_api(*args: str) -> Any:
-    """Odpowiedź GitHuba; chwilowe błędy (5xx, limit na minutę) ponawia dwa razy."""
+    """Odpowiedź GitHuba; chwilowe błędy ponawia dwa razy, brak zasobu (404) od razu zgłasza."""
     for wait in (20, 60, None):
-        proc = subprocess.run(
-            ["gh", "api", *args], capture_output=True, text=True, timeout=120, check=False
-        )
-        if proc.returncode == 0:
-            return json.loads(proc.stdout)
-        error = f"gh api {args[0]}: {proc.stderr.strip()[:500]}"
-        if wait is None:
+        try:
+            proc = subprocess.run(
+                ["gh", "api", *args], capture_output=True, text=True, timeout=120, check=False
+            )
+        except subprocess.TimeoutExpired as exc:
+            detail = str(exc)[:500]
+        else:
+            if proc.returncode == 0 and proc.stdout.strip():
+                return json.loads(proc.stdout)
+            detail = proc.stderr.strip()[:500] or "pusta odpowiedź"
+        error = f"gh api {args[0]}: {detail}"
+        if wait is None or "HTTP 404" in detail:
             break
         log.warning("%s; ponawiam za %d s", error, wait)
         time.sleep(wait)
@@ -111,6 +116,8 @@ def list_repos(pages: int) -> list[str]:
                 "-X", "GET", "search/repositories", "-f", f"q={query}",
                 "-f", "per_page=100", "-f", f"page={page}",
             )  # fmt: skip
+            if found["incomplete_results"]:
+                raise FreshError(f"niepełny wynik wyszukiwania GitHuba: {query}, strona {page}")
             names.update(r["full_name"] for r in found["items"] if r["size"] <= MAX_REPO_KB)
     return sorted(names)
 
@@ -197,7 +204,12 @@ def build_fresh_record(
     span = (task.base_commit, candidate.merge_commit)
     if numstat_counts(_git(path, "diff", "--numstat", *span).decode()) != candidate.counts:
         return None, "diff_differs_from_pull"
-    patch = _git(path, "diff", "--no-ext-diff", "--no-color", *span).decode(errors="replace")
+    # Bez quotePath git zapisuje `mód.py` jako "m\\303\\263d.py" i plik wypada ze wzorca.
+    # Bez --no-textconv `.gitattributes` obcego repozytorium wybiera program z konfiguracji gita.
+    patch = _git(
+        path, "-c", "core.quotePath=false",
+        "diff", "--no-ext-diff", "--no-textconv", "--no-color", *span,
+    ).decode(errors="replace")  # fmt: skip
     full = Task(task.instance_id, task.repo, task.base_commit, patch)
     try:
         record = build_record(full, GitRepo(path), SPLIT, f"github-fresh@{MERGED_SINCE}")
@@ -287,13 +299,18 @@ def collect(
 
 
 def load_statements(path: Path = PROBLEMS_PATH, gold: Path = GOLD_PATH) -> dict[str, str]:
-    """Treści zgłoszeń; odmawia, gdy plik nie jest tym, z którego powstał wzorzec."""
+    """Treści zgłoszeń; odmawia, gdy one albo wzorzec różnią się od zapisanych w meta."""
     meta = json.loads(gold.with_suffix(".meta.json").read_text(encoding="utf-8"))
     raw = path.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    if digest != meta["problems_sha256"]:
-        raise FreshError(f"{path} ma sha256 {digest}, wzorzec oczekuje {meta['problems_sha256']}")
-    rows = map(json.loads, raw.decode("utf-8").splitlines())
+    for file, data, key in (
+        (path, raw, "problems_sha256"),
+        (gold, gold.read_bytes(), "gold_sha256"),
+    ):
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != meta[key]:
+            raise FreshError(f"{file} ma sha256 {digest}, meta oczekuje {meta[key]}")
+    # Nie `str.splitlines`: treść zgłoszenia może zawierać U+2028, które ono też dzieli.
+    rows = map(json.loads, raw.splitlines())
     return {r["instance_id"]: r["problem_statement"] for r in rows}
 
 
@@ -311,8 +328,9 @@ def main(argv: Collection[str] | None = None) -> int:
     parser.add_argument("--cache", type=Path, default=ROOT / "eval" / "cache")
     args = parser.parse_args(None if argv is None else list(argv))
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if GOLD_PATH.exists():
-        parser.error(f"{GOLD_PATH} już istnieje; egzaminu nie nadpisujemy")
+    for path in (GOLD_PATH, PROBLEMS_PATH):
+        if path.exists():
+            parser.error(f"{path} już istnieje; egzaminu nie nadpisujemy")
 
     excluded = excluded_repos(args.cache)
     repos = [r for r in list_repos(args.pages) if r.lower() not in excluded]
