@@ -32,7 +32,6 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | 🟡 Średnie | Brak blokad. Dopisać testy jednostkowe ścieżek CLI i obsługi błędów w modułach z najniższym pokryciem: `trl_check.py` (36%), `run_baseline.py` (51%), `tasks.py` (53%), `sft.py` (59%). |
 | AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | 🟡 Średnie | Brak blokad. Jedno miejsce rozliczania rezerwacji w `teacher.py` (context manager); reguły `timings` z `agent/chat.py` z powrotem do `llama.py`; wspólne pomocnicze z `collect.py` do neutralnego modułu; D-005 bez rozróżniania wielkości liter; `trim` filtruje własne pozycje modelu zamiast budować `finish` od nowa; blokada zmiany ceny przy wznowieniu. |
 
 ### 🔴 Trudne
@@ -78,6 +77,7 @@ Zasady wspólne:
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
 | AG-010 | Diagnoza: gdzie model traci punkty | Antigravity | Gałąź `feat/ag-010-diagnose`; `src/anna_grep/harness/diagnose.py`, `tests/harness/test_diagnose.py`, raport [ag-010-diagnosis.md](eval/results/ag-010-diagnosis.md). Tabela dla `dev-tune` (50), `heldout` (120) i `fresh` (206, z PR #33). Kolejność: AG-011 → AG-014 → AG-013 → AG-012. |
+| AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | Antigravity | PR #37, commit `a81f7d0`; testy CLI i błędów w `test_trl_check.py`, `test_run_baseline_cli.py`, `test_tasks.py`, `test_sft.py`. Pokrycie: `trl_check.py` 36%→98%, `run_baseline.py` 71%→96%, `tasks.py` 53%→99%, `sft.py` 72%→90% (łącznie 58,41%→95,51%). Pełne `pytest -m 'not data' --cov=anna_grep`: 699 passed, 1 deselected, pokrycie 88,96%; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
 
 ## Gotowe
 
