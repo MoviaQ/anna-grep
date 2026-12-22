@@ -651,6 +651,59 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Nie sprawdzone:** konwersja PEFT → GGUF (`convert_lora_to_gguf.py`): oryginalny `adapter_model.safetensors` jest na Dysku, nie lokalnie, więc PyTorch używa wag odczytanych z GGUF; tylko 9 punktów decyzyjnych i tylko z danych treningowych (pełne 74 punkty przerwane: brak pamięci na M2 Pro 16 GB, intensywne użycie swapu); `sft-v1` nie badany tym narzędziem.
 - **Następny krok (do decyzji):** krok 3 z oceny — dane lub metoda treningu. Pomiar i inferencja są wykluczone jako przyczyna regresji.
 
+## D-051: Próba nauczyciela — DeepSeek V4.1 Flash na 30 zadaniach
+
+- **Data:** 2026-12-21
+- **Status:** Wynik pomiaru; sposób użycia przebiegów nauczyciela do decyzji
+- **Nauczyciel (D-010):** `deepseek-ai/DeepSeek-V4.1-Flash-1214`, wagi MIT, przez Hugging Face Inference Providers z przypiętym dostawcą `deepinfra`. OpenCode Go odrzucone: regulamin zabrania automatycznego pobierania odpowiedzi i trenowania na nich konkurencyjnych modeli. W regulaminach Hugging Face i DeepInfra nie znaleziono zakazu trenowania na odpowiedziach (własny odczyt, nie porada prawna).
+- **Zadania:** 30 wylosowanych (`random.Random(0)`) z 672 zadań D-047, z których selekcja SFT nie dała przykładu. To nie są zadania „nierozwiązane”: uczeń często trafia w nich pliki, ale odpada na progu linii. Porównanie jest przez to przesunięte na niekorzyść ucznia.
+- **Warunki:** `anna_grep.train.teacher`, budżet D-020, te same prompty i narzędzia co uczeń, jedna próba z temperaturą 0. Uruchomione w 3 równoległych częściach; plik `.meta.json` jest z części 0, pozostałe różnią się tylko ścieżką `gold`.
+
+| model (próba 0, 30 zadań) | F1 plików | F1 linii | precyzja plików | czułość plików | wszystkie pliki wzorca w odpowiedzi | F1 plików = 1 | udział `glob` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| MiniCPM5-2B Q4_K_S | 0,657 | 0,272 | 0,761 | 0,674 | 17 | 12 | 10,9% |
+| DeepSeek V4.1 Flash | 0,698 | 0,393 | 0,666 | 0,851 | 21 | 7 | 4,8% |
+
+- **Selekcja (`F1 plików = 1`, `F1 linii ≥ 0,8`): 0 z 30.** Nauczyciel znajduje więcej, ale dokłada zbędne pliki (średnio 2,2 pliku, wzorzec 2,0; 163 linie wobec 61 u ucznia), więc odpada na precyzji.
+- **Po obcięciu odpowiedzi** do pozycji, które trafiają w zmienione linie wzorca: 5 z 30 przy progu linii 0,8 i 15 z 30 przy progu 0,5 (uczeń po tym samym obcięciu: 0 i 7).
+- **`glob`:** nauczyciel używa go rzadziej niż uczeń. Same przebiegi tego nauczyciela nie przywrócą `glob`, a spadek `glob` w D-048/D-049 nie musi być przyczyną regresji.
+- **Koszt:** 148 zapytań, 0,038 USD według API (górna granica z rejestru 0,086 USD), bez awarii.
+- **Nie sprawdzone:** czy SFT na obciętych przebiegach poprawia `dev-tune`; więcej prób na zadanie; inny prompt nauczyciela; przekazywanie rozumowania (`reasoning`) między turami. 30 zadań to mała próba: różnica F1 plików (12 wygranych, 10 przegranych, 8 remisów) nie jest rozstrzygająca.
+
+## D-052: Skąd wziąć więcej zadań treningowych
+
+- **Data:** 2026-12-21
+- **Status:** Zapis źródeł na później. Najpierw zbieranie na 672 zadaniach (D-051), trening i pomiar; więcej danych dopiero wtedy, gdy ten kierunek poprawi wynik.
+- **Źródła, w kolejności rozważania** (liczby i licencje z Hugging Face, 2026-12-21):
+
+| źródło | zadania | licencja zbioru | uwagi |
+|---|---:|---|---|
+| reszta SWE-Gym (`eval/cache/train-gold-full.jsonl`) | 1327 kwalifikowanych z 1522 nieużytych | MIT | głównie pandas (526), MONAI (243), moto (238), mypy (153), dvc (105): mała różnorodność |
+| `nebius/SWE-rebench` | 21 336 (`test`), w tym 6542 w `filtered` | CC-BY-4.0 | prawdziwe zgłoszenia z wielu projektów; pierwszy wybór po SWE-Gym |
+| `nebius/SWE-rebench-V2` | 32 079 | CC-BY-4.0 | nowsza wersja; zawartość nieprzejrzana |
+| `SWE-bench/SWE-smith` | 59 136 | MIT | błędy wprowadzone sztucznie, mniej podobne do prawdziwych |
+| własne zadania z GitHuba | bez limitu | zależna od projektu | zgłoszenie i poprawka, która je zamknęła; nie trzeba uruchamiać testów projektu, bo oceniamy tylko pliki i linie |
+
+- **Warunek dla każdego źródła:** usunąć zadania i repozytoria z SWE-bench Verified (`assert_no_overlap`, D-005) oraz powtórzenia między zbiorami.
+- **Pomiar:** `dev-tune` ma 50 zadań, więc mała poprawa może zginąć w szumie. Przed kolejnym treningiem odłożyć dodatkowe zadania tylko do testów.
+- **Nie sprawdzone:** ile zadań z każdego zbioru zostaje po usunięciu nakładania i filtrze 1–5 plików.
+
+## D-053: Porównanie czterech nauczycieli i wybór do zbierania
+
+- **Data:** 2026-12-21
+- **Status:** Decyzja: zbieramy GLM-5.3-Flash i Qwen4-35B, po jednej próbie na zadanie
+- **Warunki:** te same 30 zadań i ustawienia co w D-051 (jedna próba, temperatura 0, dostawca `deepinfra`, bez przekazywania rozumowania między turami). Koszt według API.
+
+| nauczyciel | F1 plików | czułość plików | F1 linii | dobre bez przycięcia (próg linii 0,8 / 0,5) | dobre po przycięciu (0,8 / 0,5) | koszt 30 zadań |
+|---|---:|---:|---:|---:|---:|---:|
+| DeepSeek V4.1 Flash | 0,698 | 0,851 | 0,393 | 0 / 6 | 5 / 15 | 0,038 USD |
+| GLM-5.3-Flash | 0,620 | 0,774 | 0,401 | 2 / 5 | 10 / 15 | 0,075 USD |
+| MiMo-V2.6-Flash | 0,638 | 0,789 | 0,333 | 1 / 7 | 2 / 12 | 0,035 USD |
+| Qwen4-35B-A3B | 0,598 | 0,841 | 0,353 | 1 / 2 | 9 / 18 | 0,040 USD |
+
+- **Wniosek:** żaden model nie wygrywa wyraźnie, ale trafiają w różne zadania. GLM i Qwen razem dają po przycięciu dobry przykład w 14 z 30 zadań (próg 0,8) i 20 z 30 (próg 0,5), najwięcej ze wszystkich par.
+- **Nie sprawdzone:** czy druga próba tego samego modelu dałaby tyle samo co drugi model; powtarzalność. Przy 30 zadaniach różnice kilku przykładów mogą być przypadkowe.
+
 ## D-054: Jakość drogi do odpowiedzi w danych SFT (puste tury, powtórzenia, tury z błędem)
 
 - **Data:** 2026-12-21

@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -46,6 +47,7 @@ from anna_grep.agent.llama import (
     server_version,
 )
 from anna_grep.agent.loop import D020, Episode, Policy, run_episode
+from anna_grep.answer import Location
 from anna_grep.harness.checkout import checkout
 from anna_grep.harness.dataset import PINS
 from anna_grep.harness.run_baseline import (
@@ -220,6 +222,47 @@ def _sample_temperature(sample: int, temperature: float) -> float:
     return 0.0 if sample == 0 else temperature
 
 
+def sampling_error(samples: int, temperature: float) -> str | None:
+    """Powód odmowy dla `--samples`/`--temperature` albo None."""
+    if samples < 1:
+        return "--samples musi być >= 1"
+    if not math.isfinite(temperature):
+        return "--temperature musi być skończoną liczbą"
+    if samples > 1 and temperature <= 0:
+        return "przy --samples > 1 potrzebna jest temperatura > 0"
+    return None
+
+
+def common_meta(
+    gold: Path, problems_dataset: str, samples: int, temperature: float, seed_base: int
+) -> dict[str, Any]:
+    """Pola `.meta.json` wspólne dla `collect` i `teacher`.
+
+    `temperature` to ustawienie prób k >= 1; próba 0 ma zawsze `temperature_sample0`.
+    """
+    return {
+        "gold": str(gold),
+        "problems_dataset": problems_dataset,
+        "samples": samples,
+        "temperature": temperature,
+        "temperature_sample0": _sample_temperature(0, temperature),
+        "seed_base": seed_base,
+        "anna_grep_commit": git_commit(),
+        "budget": asdict(D020),
+        "tool_limits": asdict(AGENT_LIMITS),
+    }
+
+
+def scored_fields(locations: Sequence[Location], gold: GoldTask) -> dict[str, Any]:
+    """Pola rekordu zależne od odpowiedzi: F1 i pozycje. Wspólne dla `collect` i `trim`."""
+    score = score_task(locations, gold)
+    return {
+        "file_f1": score.files.f1,
+        "line_f1": None if score.lines is None else score.lines.f1,
+        "locations": [[x.path, x.start_line, x.end_line] for x in locations],
+    }
+
+
 def _append(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
@@ -236,7 +279,6 @@ def sample_record(
     model: str,
 ) -> dict[str, Any]:
     """Rekord przebiegu: model, miary D-014, F1 z `score_task` i pełna historia wiadomości."""
-    score = score_task(episode.locations, task.gold)
     return {
         "instance_id": task.instance_id,
         "model": model,
@@ -247,9 +289,7 @@ def sample_record(
         "reason": episode.reason,
         "tool_turns": episode.tool_turns,
         "budget_violations": episode.budget_violations,
-        "file_f1": score.files.f1,
-        "line_f1": None if score.lines is None else score.lines.f1,
-        "locations": [[x.path, x.start_line, x.end_line] for x in episode.locations],
+        **scored_fields(episode.locations, task.gold),
         "rejected": episode.rejected,
         "answer_lines_seen": episode.answer_lines_seen,
         "answer_lines_total": episode.answer_lines_total,
@@ -257,6 +297,8 @@ def sample_record(
     }
 
 
+# Tyle odrzuconych zadań z rzędu (nie prób) znaczy, że zawodzi konfiguracja, a nie zadanie.
+MAX_REJECTED_IN_A_ROW = 5
 PolicyFor = Callable[[int, float], Policy]
 CheckoutFn = Callable[[Path, str, str], Path]
 
@@ -274,20 +316,22 @@ def collect(
     model: str,
     limits: Limits = AGENT_LIMITS,
     checkout_fn: CheckoutFn = checkout,
+    task_errors: tuple[type[Exception], ...] = (),
 ) -> dict[str, int]:
     """Przebiegi na wszystkich parach (zadanie, próba), które nie są jeszcze w `out`.
 
     Każdy rekord jest dopisywany i wypychany na dysk od razu, więc przerwany przebieg
     wznawia się bez powtarzania policzonych par. `policy_for(seed, temperature)` buduje
     politykę próby (`seed = seed_base + k`). Treść zgłoszenia pochodzi z `statements`;
-    brak wpisu dla zadania to błąd danych. Zwraca liczbę nowych i pominiętych par.
+    brak wpisu dla zadania to błąd danych. Wyjątek z `task_errors` zostawia resztę prób
+    zadania bez rekordu (wznowienie spróbuje jeszcze raz), a `MAX_REJECTED_IN_A_ROW`
+    odrzuconych zadań z rzędu przerywa; zadanie z zapisaną próbą zeruje licznik.
+    Zwraca liczbę nowych i pominiętych par oraz odrzuconych zadań.
     """
-    if samples < 1:
-        raise ValueError("--samples musi być >= 1")
-    if samples > 1 and temperature <= 0:
-        raise ValueError("przy --samples > 1 potrzebna jest temperatura > 0")
+    if error := sampling_error(samples, temperature):
+        raise ValueError(error)
     done = _resume_pairs(out, model)
-    new = skipped = 0
+    new = skipped = rejected = in_a_row = 0
     for task in tasks:
         statement = statements.get(task.instance_id)
         if not isinstance(statement, str) or not statement.strip():
@@ -296,6 +340,8 @@ def collect(
             )
         pending = [k for k in range(samples) if (task.instance_id, k) not in done]
         skipped += samples - len(pending)
+        if len(pending) < samples:
+            in_a_row = 0
         if not pending:
             log.info("%s: wszystkie %d prób już zapisane", task.instance_id, samples)
             continue
@@ -305,7 +351,16 @@ def collect(
             seed = seed_base + sample
             temp = _sample_temperature(sample, temperature)
             policy = policy_for(seed, temp)
-            episode = run_episode(policy, tools, statement, D020)
+            try:
+                episode = run_episode(policy, tools, statement, D020)
+            except task_errors as exc:
+                rejected += 1
+                in_a_row += 1
+                log.error("%s sample=%d: odrzucone, bez rekordu: %s", task.instance_id, sample, exc)
+                if in_a_row >= MAX_REJECTED_IN_A_ROW:
+                    raise
+                break
+            in_a_row = 0
             record = sample_record(episode, task, sample, seed, temp, model)
             _append(out, record)
             new += 1
@@ -320,8 +375,14 @@ def collect(
                 record["tool_turns"],
                 record["file_f1"],
             )
-    log.info("zapisano %s: %d nowych przebiegów, %d pominięto (już były)", out, new, skipped)
-    return {"new": new, "skipped": skipped}
+    log.info(
+        "zapisano %s: %d nowych przebiegów, %d pominięto (już były), %d odrzucono",
+        out,
+        new,
+        skipped,
+        rejected,
+    )
+    return {"new": new, "skipped": skipped, "rejected": rejected}
 
 
 def llama_policies(base_url: str, model_key: str) -> PolicyFor:
@@ -367,10 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if args.samples < 1:
-        parser.error("--samples musi być >= 1")
-    if args.samples > 1 and args.temperature <= 0:
-        parser.error("przy --samples > 1 potrzebna jest temperatura > 0")
+    if error := sampling_error(args.samples, args.temperature):
+        parser.error(error)
 
     tasks = load_training_tasks(args.gold)
     # Przeciek sprawdzamy PRZED pobraniem wag i startem serwera.
@@ -382,18 +441,13 @@ def main(argv: list[str] | None = None) -> int:
     config = replace(D033_SERVER, threads=args.threads or os.cpu_count() or 1)
     meta = {
         "model": asdict(MODELS[args.model]),
-        "gold": str(args.gold),
-        "problems_dataset": args.problems_dataset,
-        "samples": args.samples,
-        "temperature": args.temperature,
-        "seed_base": args.seed_base,
+        **common_meta(
+            args.gold, args.problems_dataset, args.samples, args.temperature, args.seed_base
+        ),
         "max_tasks": args.max_tasks,
-        "anna_grep_commit": git_commit(),
         "llama_server_version": server_version(args.llama_server),
         "server": asdict(config),
         "policy": POLICY_PARAMS,
-        "budget": asdict(D020),
-        "tool_limits": asdict(AGENT_LIMITS),
     }
     # Zgodność wznowienia sprawdzamy przed pobraniem wag i startem serwera.
     write_or_check_meta(args.out.with_name(args.out.name + ".meta.json"), meta)

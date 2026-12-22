@@ -35,6 +35,7 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**), przygotowane po przeglą
 | AG-004 | Opcjonalny fallback `agent → rg` w `locate` | 🟡 Średnie | Brak blokad. W [locate.py](src/anna_grep/locate.py) i [cli.py](src/anna_grep/cli.py) dodać jawną flagę (np. `--fallback rg`), która przy awarii `llama-server`, timeoucie albo `abstained` uruchamia tryb `rg` i jawnie raportuje użycie fallbacku w JSON (dla `windup-gate` i agentów). |
 | AG-005 | Zarządzanie `llama-server` z CLI (`anna-grep serve` + `--lora`) | 🟡 Średnie | Brak blokad. Wystawić w [cli.py](src/anna_grep/cli.py) komendę `anna-grep serve --model ... [--lora ...]` nad istniejącymi `fetch_model()` i `llama_server()` z [llama.py](src/anna_grep/agent/llama.py), żeby nie trzeba było ręcznie pobierać GGUF i ręcznie stawiać serwera przed `anna-grep locate --mode agent`. |
 | AG-006 | Domknięcie pokrycia testami w `train/` i `run_baseline.py` | 🟡 Średnie | Brak blokad. Dopisać testy jednostkowe ścieżek CLI i obsługi błędów w modułach z najniższym pokryciem: `trl_check.py` (36%), `run_baseline.py` (51%), `tasks.py` (53%), `sft.py` (59%). |
+| AG-009 | Porządki po przeglądzie PR #24 (nauczyciel) | 🟡 Średnie | Brak blokad. Jedno miejsce rozliczania rezerwacji w `teacher.py` (context manager); reguły `timings` z `agent/chat.py` z powrotem do `llama.py`; wspólne pomocnicze z `collect.py` do neutralnego modułu; D-005 bez rozróżniania wielkości liter; `trim` filtruje własne pozycje modelu zamiast budować `finish` od nowa; blokada zmiany ceny przy wznowieniu. |
 
 ### 🔴 Trudne
 
