@@ -106,12 +106,17 @@ class Quantization:
 
 @dataclass(frozen=True)
 class ModelPin:
-    """Przypięty model. `answer_prefill` to początek odpowiedzi w kroku tylko-odpowiedź (D-038)."""
+    """Przypięty model. `answer_prefill` to początek odpowiedzi w kroku tylko-odpowiedź (D-038).
+
+    `reference_only` to rywal do porównania, nie kandydat na produkt: limit D-019 go nie
+    dotyczy (D-004, D-022).
+    """
 
     source: HubFile
     quantization: Quantization | None
     answer_prefill: str
     note: str
+    reference_only: bool = False
 
     @property
     def weights_size(self) -> int:
@@ -197,6 +202,21 @@ MODELS = {
         answer_prefill=_MINICPM5_PREFILL,
         note="kwantyzacja autorów (OpenBMB)",
     ),
+    # D-022: główny rywal, w Q8 tak jak go wydano. Plik 2,68 GB jest ponad limitem D-019,
+    # więc służy tylko do porównania.
+    "colgrep-agent-2b-q8_0": ModelPin(
+        source=HubFile(
+            repo="lightonai/colgrep-agent-2B-GGUF",
+            revision="c2e69958d03af9188af9ebf89582f8887f0bf534",
+            file="colgrep-agent-2B-Q8_0.gguf",
+            sha256="f238da91e6e95b1de1aaf7fefdacd6db8eb47edb60ee038d3a6a6642e9a97ccf",
+            size=2_679_710_912,
+        ),
+        quantization=None,
+        answer_prefill=_MINICPM5_PREFILL,
+        note="kwantyzacja autorów (LightOn); trenowany z innymi narzędziami niż nasze",
+        reference_only=True,
+    ),
 }
 
 
@@ -264,7 +284,7 @@ def _quantize(binary: str, source: Path, quant: Quantization, target: Path) -> N
 def fetch_model(key: str, models_dir: Path, llama_quantize: str | None = None) -> Path:
     """Ścieżka do przypiętego pliku GGUF; pobiera go (i kwantyzuje) oraz sprawdza sha256."""
     pin = MODELS[key]
-    if pin.weights_size > MAX_WEIGHTS_BYTES:
+    if not pin.reference_only and pin.weights_size > MAX_WEIGHTS_BYTES:
         raise ModelError(
             f"{key}: {pin.weights_size} B przekracza limit D-019 ({MAX_WEIGHTS_BYTES} B)"
         )

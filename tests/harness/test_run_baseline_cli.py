@@ -229,3 +229,8 @@ def test_main_records_the_scale_and_passes_it_to_the_server(tmp_path: Path, monk
     (meta_path,) = (tmp_path / "eval" / "results").glob("*-x0.meta.json")
     assert json.loads(meta_path.read_text())["lora"]["scale"] == 0.0
     assert configs[0].extra_args[-2:] == ("--lora-scaled", f"{adapter}:0.0")
+
+
+def test_fresh_split_has_its_own_gold() -> None:
+    assert run_baseline.gold_path("fresh").name == "gold_fresh.jsonl"
+    assert run_baseline.gold_path("dev-tune").name == "gold.jsonl"

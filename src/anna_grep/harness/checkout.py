@@ -8,15 +8,27 @@ musi widzieć repozytorium w stanie z zadania, a nie resztki poprzedniego zadani
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
+import time
 from pathlib import Path
 
+log = logging.getLogger("checkout")
 _SHA = re.compile(r"[0-9a-f]{40}")
+# Chwilowy wyścig w samym gicie przy płytkim pobieraniu (D-056): ponowienie wystarcza.
+SHALLOW_RACE = "shallow file has changed since we read it"
 
 
 class CheckoutError(Exception):
     pass
+
+
+class DirtyTreeError(CheckoutError):
+    """Drzewo różni się od commita zaraz po przełączeniu.
+
+    Na macOS dzieje się tak, gdy dwa pliki różnią się tylko wielkością liter.
+    """
 
 
 def _git(cwd: Path, *args: str, timeout: float = 600) -> str:
@@ -26,6 +38,20 @@ def _git(cwd: Path, *args: str, timeout: float = 600) -> str:
     if proc.returncode != 0:
         raise CheckoutError(f"git {' '.join(args)} w {cwd}: {proc.stderr.strip()}")
     return proc.stdout
+
+
+def fetch_commit(path: Path, commit: str, depth: int) -> None:
+    """Płytko pobiera commit; ponawia dwa razy tylko przy `SHALLOW_RACE`."""
+    for attempt in range(3):
+        try:
+            _git(path, "fetch", "-q", "--no-auto-gc", "--depth", str(depth), "origin", commit)
+        except CheckoutError as exc:
+            if SHALLOW_RACE not in str(exc) or attempt == 2:
+                raise
+            log.warning("%s; ponawiam", exc)
+            time.sleep(1)
+        else:
+            return
 
 
 def checkout(work_dir: Path, repo: str, commit: str, remote_url: str | None = None) -> Path:
@@ -42,7 +68,7 @@ def checkout(work_dir: Path, repo: str, commit: str, remote_url: str | None = No
         path.mkdir(parents=True, exist_ok=True)
         _git(path, "init", "-q")
         _git(path, "remote", "add", "origin", remote_url or f"https://github.com/{repo}.git")
-    _git(path, "fetch", "-q", "--depth", "1", "origin", commit)
+    fetch_commit(path, commit, 1)
     _git(path, "checkout", "-q", "--force", "--detach", commit)
     _git(path, "clean", "-q", "-ffdx")
     head = _git(path, "rev-parse", "HEAD").strip()
@@ -50,5 +76,5 @@ def checkout(work_dir: Path, repo: str, commit: str, remote_url: str | None = No
         raise CheckoutError(f"HEAD to {head}, oczekiwano {commit}")
     dirty = _git(path, "status", "--porcelain", "--ignored").strip()
     if dirty:
-        raise CheckoutError(f"drzewo {path} nie jest czyste: {dirty[:500]}")
+        raise DirtyTreeError(f"drzewo {path} nie jest czyste: {dirty[:500]}")
     return path

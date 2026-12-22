@@ -1,0 +1,11 @@
+{
+  "system": "rg",
+  "split": "fresh",
+  "max_tasks": null,
+  "anna_grep_commit": "0db533b28e9969cc9f15d51f6d03328b7f17b053-dirty",
+  "host": {
+    "platform": "macOS-27.0-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_count": 12
+  }
+}
