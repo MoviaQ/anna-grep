@@ -291,6 +291,8 @@ def sample_record(
         "budget_violations": episode.budget_violations,
         **scored_fields(episode.locations, task.gold),
         "rejected": episode.rejected,
+        "answer_lines_seen": episode.answer_lines_seen,
+        "answer_lines_total": episode.answer_lines_total,
         "messages": episode.messages,
     }
 

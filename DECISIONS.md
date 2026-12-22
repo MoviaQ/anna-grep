@@ -717,6 +717,15 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - `--dry-run` na 302 przykładach po nowym filtrze: 301 po filtrze długości, `target_tokens=79202`, `masked_turns=41`, `masked_tokens=2846`.
 - **Nie sprawdzone:** czy dane po tych zmianach zmniejszają puste tury i powtórzenia po treningu (nie trenowaliśmy); czy po filtrze zostaje dość zadań (302 przykłady w 218 zadaniach z 232); czy maska błędów nie osłabia nauki odzyskiwania po błędzie; pliki `sft-*.jsonl` nie zostały przefiltrowane ani nadpisane (są zapisem poprzednich treningów); skutki w kodzie `collect`/`teacher`/`trim`/`llama` (zmienia je PR #24). Numery D-050 do D-053 są w PR #23 i #24, więc konflikt na końcu tego pliku przy scalaniu jest spodziewany.
 
+## D-055: Odrzucamy przykłady ze zgadniętymi liniami
+
+- **Data:** 2026-12-21
+- **Status:** Zmiana w kodzie; wpływ na model niesprawdzony (brak treningu)
+- **Problem:** nauczyciele podawali czasem zakresy linii, których nie widzieli w wynikach `grep` ani `read` (np. znaleźli tylko nagłówek funkcji i zgadli jej koniec). Odpowiedź trafia we wzorzec, ale uczy zgadywania numerów.
+- **Reguła (`select.py`, `unseen_lines`):** odrzucamy przebieg, gdy model widział mniej niż 80% linii, które podał. Liczniki `answer_lines_seen` i `answer_lines_total` liczy pętla (D-015) i zapisuje `collect`; `select` nie czyta historii drugi raz. Przebiegi bez tych pól odrzuca z błędem; uzupełnia je `train.migrate_seen` (ta sama klasa `SeenLines`, ścieżki `read` rozwiązane także przez dowiązania). Sprawdzamy przed limitem na zadanie.
+- **Liczby:** 1344 przebiegi GLM-5.3-Flash i Qwen4-35B (672 zadania, próg F1 linii 0,8): reguła odrzuca 44, zostają 234 przykłady ze 185 zadań. W danych z D-048 dotyczyła 11 z 326 przykładów. DeepSeek jako sędzia wskazał tylko 16 z 44, dlatego reguła jest w kodzie.
+- **Nie sprawdzone:** wpływ na model po treningu; próg 80% to wybór, nie wynik porównania.
+
 ## D-056: Treningi `sft-v3`–`sft-v5` na danych nauczycieli i pomiar na zadaniach odłożonych
 
 - **Data:** 2026-12-22
@@ -753,3 +762,13 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - Podział 120 odłożonych zadań według tego, czy plik wzorca był w odpowiedziach treningowych (91 tak, 29 nie): `sft-v3-ep3` zyskuje tylko w pierwszej grupie (Δ plików +0,063 wobec −0,043), ale `sft-v5-lr1e4-ep3` zyskuje też w drugiej (+0,077, CI −0,063…+0,208). Hipoteza „model uczy się projektów, a nie szukania” jest więc możliwa, ale niepotwierdzona.
 - **Decyzja:** nie trenujemy dalej na tym samym zbiorze z innymi hiperparametrami. Następny krok wymaga zmiany danych (zadania z większej liczby projektów, zob. D-052), a ocena ma się opierać na `dev-tune`, nie na zadaniach z projektów treningowych.
 - **Nie sprawdzone:** pomiar `sft-v4-finish-lr1e4` na zadaniach odłożonych (trzy razy przerwany błędem `git fetch`: „shallow file has changed since we read it”, prawdopodobnie kolizja z automatycznym `git gc` w `eval/work`); powtarzalność wyników przy innym `seed`; zgodność adapterów `sft-v3`–`sft-v5` między PyTorch a `llama-server`; wagi PEFT `sft-v3-ep3` nie zostały pobrane z Colaba (jest tylko `adapter.gguf`).
+
+## D-057: macOS w CI dopiero po merge na `main`
+
+- **Data:** 2026-12-22
+- **Status:** Przyjęta (decyzja Macieja)
+- **Uzupełnia:** D-018, D-030
+- **Decyzja:** na PR CI działa tylko na Ubuntu; po pushu na `main` na Ubuntu i macOS. Z wymaganych testów rulesetu `Protect main` usunięto `check (macos-latest)`.
+- **Dlaczego:** kolejka maszyn macOS u GitHuba blokowała merge (PR #27: job nie dostał maszyny po 15 minutach).
+- **Koszt:** błąd tylko na macOS widać dopiero po merge. Sprawdzaj przebieg CI na `main`.
+

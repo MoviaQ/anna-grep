@@ -4,8 +4,9 @@ Wejście to plik z `anna_grep.train.collect`. Próba nadaje się na trening tylk
 gdy model sam doszedł do poprawnej odpowiedzi i zmieścił się w budżecie D020: status
 `ok`, zero naruszeń budżetu, brak odrzuconych lokalizacji, F1 plików = 1,0, F1 linii
 nie niżej niż `--min-line-f1`, najwyżej 4 tury z narzędziami oraz czysta droga do odpowiedzi:
-żadnej tury asystenta bez wywołania narzędzia (`empty_turn`) i żadnego powtórzonego
-wywołania (`repeated_call`). Te dwa filtry działają przed limitem na zadanie. Z zadania zostają
+żadnej tury asystenta bez wywołania narzędzia (`empty_turn`), żadnego powtórzonego
+wywołania (`repeated_call`) i najwyżej 20% podanych linii, których model nie widział
+(`unseen_lines`). Te trzy filtry działają przed limitem na zadanie. Z zadania zostają
 najwyżej `--max-per-task` przebiegi, żeby jedno łatwe zadanie nie zdominowało zbioru.
 
 Wyjście: jeden rekord SFT na linię, `{"instance_id", "messages", "tools"}`. Zgodnie
@@ -31,8 +32,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from anna_grep.agent.loop import D020, REQUIRED_ARGS, SAME_CALL_PREFIX
+from anna_grep.agent.loop import D020, REQUIRED_ARGS, SAME_CALL_PREFIX, answer_lines
 from anna_grep.agent.prompts import tool_specs
+from anna_grep.answer import Location
 
 # Powody odrzucenia w kolejności sprawdzania; pierwszy pasujący wygrywa i trafia do statystyki.
 REASONS = (
@@ -45,10 +47,13 @@ REASONS = (
     "tool_arguments",
     "empty_turn",
     "repeated_call",
+    "unseen_lines",
     "duplicate",
     "limit",
 )
 MAX_TOOL_TURNS = D020.max_tool_turns
+# Jaką część podanych linii model musiał zobaczyć w wynikach `grep` i `read` (D-055).
+MIN_SEEN_SHARE = 0.8
 REQUIRED_FIELDS = (
     "instance_id",
     "sample",
@@ -59,8 +64,12 @@ REQUIRED_FIELDS = (
     "line_f1",
     "locations",
     "rejected",
+    "answer_lines_seen",
+    "answer_lines_total",
     "messages",
 )
+# Pola, których nie mają przebiegi zebrane przed D-055; dopisuje je `train.migrate_seen`.
+_MIGRATED_FIELDS = ("answer_lines_seen", "answer_lines_total")
 
 
 class SelectError(Exception):
@@ -73,7 +82,10 @@ class SFTFormatError(ValueError):
 
 def _require(record: Mapping[str, Any], key: str, where: str) -> Any:
     if key not in record:
-        raise SelectError(f"{where}: brak pola {key!r}")
+        hint = ""
+        if key in _MIGRATED_FIELDS:
+            hint = "; uzupełnij plik przez `python -m anna_grep.train.migrate_seen`"
+        raise SelectError(f"{where}: brak pola {key!r}{hint}")
     return record[key]
 
 
@@ -153,6 +165,14 @@ def _has_repeated_call(messages: Sequence[Mapping[str, Any]]) -> bool:
     return False
 
 
+def _guessed_lines(candidate: Candidate) -> bool:
+    """Odpowiedź podaje linie, z których model widział mniej niż `MIN_SEEN_SHARE`.
+
+    Liczniki pochodzą z pętli (`Episode`, D-015), więc nie parsujemy historii drugi raz.
+    """
+    return candidate.lines_seen < MIN_SEEN_SHARE * candidate.lines_total
+
+
 @dataclass(frozen=True)
 class Candidate:
     """Próba, która przeszła filtry; `locations` to tożsamość odpowiedzi (deduplikacja)."""
@@ -163,6 +183,8 @@ class Candidate:
     tool_turns: int
     locations: tuple[tuple[str, int, int], ...]
     messages: list[dict[str, Any]]
+    lines_seen: int
+    lines_total: int
 
 
 @dataclass(frozen=True)
@@ -201,6 +223,25 @@ def _locations(raw: Any, where: str) -> tuple[tuple[str, int, int], ...]:
     return tuple(out)
 
 
+def _line_counts(
+    record: Mapping[str, Any], locations: tuple[tuple[str, int, int], ...], where: str
+) -> tuple[int, int]:
+    """Liczniki z rekordu; `total` niezgodne z `locations` znaczy, że są nieaktualne."""
+    seen, total = (record[key] for key in _MIGRATED_FIELDS)
+    expected = len(answer_lines([Location(*location) for location in locations]))
+    if (
+        type(seen) is not int
+        or type(total) is not int
+        or total != expected
+        or not 0 <= seen <= total
+    ):
+        raise SelectError(
+            f"{where}: złe albo nieaktualne liczniki linii ({seen!r}/{total!r}, odpowiedź ma "
+            f"{expected}); przelicz plik przez `python -m anna_grep.train.migrate_seen`"
+        )
+    return seen, total
+
+
 def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
     """Kandydat na trening albo odrzucenie z powodem (pierwszy pasujący w `REASONS`)."""
     for key in REQUIRED_FIELDS:
@@ -219,14 +260,19 @@ def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
     if not isinstance(line_f1, (int, float)) or isinstance(line_f1, bool):
         # Brak metryki linii to zadanie bez jednostek linii; nie da się go porównać z progiem.
         return Rejection(instance_id, sample, "line_f1")
-    messages = sft_messages(record["messages"], f"{instance_id} sample={sample}")
+    where = f"{instance_id} sample={sample}"
+    messages = sft_messages(record["messages"], where)
+    locations = _locations(record["locations"], where)
+    lines_seen, lines_total = _line_counts(record, locations, where)
     return Candidate(
         instance_id=instance_id,
         sample=sample,
         line_f1=float(line_f1),
         tool_turns=int(record["tool_turns"]),
-        locations=_locations(record["locations"], f"{instance_id} sample={sample}"),
+        locations=locations,
         messages=messages,
+        lines_seen=lines_seen,
+        lines_total=lines_total,
     )
 
 
@@ -276,6 +322,10 @@ def select(
         if _has_repeated_call(candidate.messages):
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "repeated_call"))
             counts["repeated_call"] += 1
+            continue
+        if _guessed_lines(candidate):
+            rejections.append(Rejection(candidate.instance_id, candidate.sample, "unseen_lines"))
+            counts["unseen_lines"] += 1
             continue
         passed.append(candidate)
 
