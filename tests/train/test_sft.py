@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,9 @@ from anna_grep.train.sft import (
     SFTDataError,
     build_example,
     build_masked_example,
+    load_data,
     load_records,
+    main,
     masked_turns,
     segments,
 )
@@ -214,3 +218,28 @@ def test_liczby_zamaskowanych_tur_i_tokenow() -> None:
     assert turns == 1
     assert tokens == len(f"<call t0>{IM_END}")
     assert example == _example(messages)
+
+
+def test_gzip_daje_te_same_rekordy_i_sume_rozpakowanej_tresci(tmp_path: Path) -> None:
+    row = {"instance_id": "a-1", "messages": _messages(), "tools": []}
+    plain = _write(tmp_path / "a.jsonl", [row])
+    packed = tmp_path / "a.jsonl.gz"
+    packed.write_bytes(gzip.compress(plain.read_bytes()))
+    digest = hashlib.sha256(plain.read_bytes()).hexdigest()
+    records, hashes = load_data([packed], [digest])
+    assert records == load_records([plain])
+    assert hashes == {str(packed): digest}
+
+
+def test_inna_suma_danych_to_odmowa_przed_treningiem(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.jsonl", [])
+    out = tmp_path / "out"
+    with pytest.raises(SFTDataError, match="SHA-256"):
+        main(["--data", str(path), "--data-sha256", "0" * 64, "--out", str(out)])
+    assert not out.exists()
+
+
+def test_liczba_sum_musi_zgadzac_sie_z_liczba_plikow(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a.jsonl", [])
+    with pytest.raises(SFTDataError, match="sum"):
+        load_data([path, path], ["0" * 64])
