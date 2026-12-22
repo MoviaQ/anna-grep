@@ -31,8 +31,10 @@ from pathlib import Path
 from statistics import fmean
 from typing import Any
 
+from anna_grep.answer import Location
+from anna_grep.harness.scoring import GoldTask, gold_task_from_record
 from anna_grep.train.common import ROOT, TrainingDataError
-from anna_grep.train.rollout import RewardWeights, reward_from_scores
+from anna_grep.train.rollout import RewardWeights, score_answer
 from anna_grep.train.tasks import assert_no_overlap, load_verified_index
 
 log = logging.getLogger("rl_tasks")
@@ -48,15 +50,15 @@ def read_jsonl(paths: Iterable[Path]) -> list[dict[str, Any]]:
 
 
 def sampled_rewards(
-    rollouts: Iterable[Mapping[str, Any]], weights: RewardWeights
+    rollouts: Iterable[Mapping[str, Any]], gold: Mapping[str, GoldTask], weights: RewardWeights
 ) -> dict[str, list[float]]:
-    """Nagrody prób k >= 1 dla każdego zadania."""
+    """Nagrody prób k >= 1 dla każdego zadania, liczone tym samym kodem co w treningu."""
     rewards: defaultdict[str, list[float]] = defaultdict(list)
     for r in rollouts:
         if r["sample"] > 0:
-            rewards[r["instance_id"]].append(
-                reward_from_scores(r["file_f1"], r["line_f1"], weights)
-            )
+            locations = [Location(*item) for item in r["locations"]]
+            reward, _, _ = score_answer(locations, gold[r["instance_id"]], weights)
+            rewards[r["instance_id"]].append(reward)
     return dict(rewards)
 
 
@@ -133,9 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     weights = RewardWeights(file=args.file_weight, line=1 - args.file_weight)
-    rewards = sampled_rewards(read_jsonl(args.rollouts), weights)
+    records = read_jsonl(args.gold)
+    gold = {r["instance_id"]: gold_task_from_record(r) for r in records if r["eligible"]}
+    rewards = sampled_rewards(read_jsonl(args.rollouts), gold, weights)
     excluded = {r["instance_id"] for r in read_jsonl(args.exclude)}
-    tasks, reasons = select_tasks(read_jsonl(args.gold), rewards, excluded, args.seed)
+    tasks, reasons = select_tasks(records, rewards, excluded, args.seed)
     assert_no_overlap(tasks, load_verified_index(args.cache))
 
     text = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in tasks)

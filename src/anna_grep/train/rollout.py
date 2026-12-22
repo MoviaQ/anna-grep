@@ -35,14 +35,18 @@ from typing import Any
 
 from anna_grep.agent.loop import (
     AssistantTurn,
-    Episode,
     MalformedReply,
     PolicyError,
     ToolCall,
     ToolChoice,
 )
+from anna_grep.answer import Location, truncate
 from anna_grep.harness.scoring import GoldTask, score_task
+from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.train.sft import IM_END, Encode, Render
+
+# Oba tokeny z `eos_token_id` w konfiguracji MiniCPM5; llama-server też kończy na nich turę.
+END_TOKENS = (IM_END, "</s>")
 
 
 class RolloutError(Exception):
@@ -232,12 +236,12 @@ class TokenPolicy:
         before = self.render(history[: self._accounted], True)
         done = self._accounted
         # Po `MalformedReply` pętla nie dopisuje tury modelu, tylko notę: wtedy nic nie pomijamy.
-        if messages[done]["role"] == "assistant":
-            done += 1
+        replied = messages[done]["role"] == "assistant"
+        done += replied
         base = self.render(history[:done], False)
         if not full.startswith(base):
             raise RolloutError("szablon zmienia wcześniejszy tekst rozmowy")
-        if base != before + self._reply_text + self._tail:
+        if replied and base != before + self._reply_text + self._tail:
             self.trajectory.drift_turns += 1
         self.trajectory.add_context(self.encode(self._tail + full[len(base) :]))
         self._accounted = len(messages)
@@ -260,16 +264,16 @@ class TokenPolicy:
             raise RolloutError("silnik zwrócił pustą turę")
         self.trajectory.add_sampled(sampled)
         text = self.decode(sampled.ids)
-        ended = text.endswith(IM_END)
+        end = next((token for token in END_TOKENS if text.endswith(token)), "")
         self._reply_text = prefill + text
-        self._tail = "\n" if ended else f"{IM_END}\n"
-        content, calls = parse_reply(prefill + text.removesuffix(IM_END), tools)
+        self._tail = "\n" if end == IM_END else f"{IM_END}\n"
+        content, calls = parse_reply(prefill + text.removesuffix(end), tools)
         return AssistantTurn(
             content=content,
             tool_calls=calls,
             prompt_tokens=len(context),
             completion_tokens=len(sampled.ids),
-            finish_reason="stop" if ended else "length",
+            finish_reason="stop" if end else "length",
         )
 
 
@@ -295,11 +299,12 @@ def reward_from_scores(file_f1: float, line_f1: float | None, weights: RewardWei
     return weights.file * file_f1 + weights.line * line_f1
 
 
-def score_episode(
-    episode: Episode, gold: GoldTask, weights: RewardWeights
+def score_answer(
+    locations: Sequence[Location], gold: GoldTask, weights: RewardWeights
 ) -> tuple[float, float, float | None]:
-    """(nagroda, F1 plików, F1 linii) tym samym kodem co ewaluacja; awaria daje 0 (D-015)."""
-    score = score_task(episode.locations, gold)
+    """(nagroda, F1 plików, F1 linii) odpowiedzi uciętej jak w `locate` (D-029); pusta daje 0."""
+    kept = truncate(list(locations), max_files=MAX_FILES, max_lines=DEFAULT_MAX_LINES).locations
+    score = score_task(kept, gold)
     line_f1 = None if score.lines is None else score.lines.f1
     return reward_from_scores(score.files.f1, line_f1, weights), score.files.f1, line_f1
 

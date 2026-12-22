@@ -49,6 +49,7 @@ from anna_grep.train.common import (
 )
 from anna_grep.train.rl_tasks import has_signal
 from anna_grep.train.rollout import (
+    END_TOKENS,
     GenerateBatch,
     RewardWeights,
     Sampled,
@@ -56,9 +57,9 @@ from anna_grep.train.rollout import (
     TokenPolicy,
     Trajectory,
     run_parallel,
-    score_episode,
+    score_answer,
 )
-from anna_grep.train.sft import HF_REPO, HF_REVISION, IM_END, chat_renderer
+from anna_grep.train.sft import HF_REPO, HF_REVISION, chat_renderer
 from anna_grep.train.tasks import load_verified_index
 
 log = logging.getLogger("grpo")
@@ -155,7 +156,7 @@ class Rollouts:
         )
         tools = RepoTools(ready.tree, AGENT_LIMITS, grep_scope=self.grep_scope)
         episode = run_episode(policy, tools, ready.statement, D020)
-        reward, file_f1, line_f1 = score_episode(episode, ready.task.gold, self.weights)
+        reward, file_f1, line_f1 = score_answer(episode.locations, ready.task.gold, self.weights)
         trajectory = policy.trajectory
         if not trajectory.completion_ids:
             raise TrainingDataError(
@@ -254,8 +255,6 @@ def build_trainer(
             "vllm_mode": "colocate",
             "vllm_max_model_length": D033_CONTEXT,
             "vllm_gpu_memory_utilization": args.vllm_memory,
-            # `<|im_end|>` kończy turę także wtedy, gdy vLLM nie wczyta `generation_config`.
-            "generation_kwargs": {"stop_token_ids": [tokenizer.convert_tokens_to_ids(IM_END)]},
         }
     config = GRPOConfig(
         output_dir=str(args.out / "checkpoints"),
@@ -282,7 +281,7 @@ def build_trainer(
         seed=args.seed,
         **generation,
     )
-    return GRPOTrainer(
+    trainer = GRPOTrainer(
         model=model,
         args=config,
         train_dataset=Dataset.from_dict({"prompt": list(rollouts.tasks)}),
@@ -297,6 +296,11 @@ def build_trainer(
             task_type="CAUSAL_LM",
         ),
     )
+    # TRL przekazuje tę listę do vLLM jako `stop_token_ids`.
+    missing = set(tokenizer.convert_tokens_to_ids(list(END_TOKENS))) - set(trainer.eos_token_ids)
+    if missing:
+        raise TrainingDataError(f"silnik nie kończy tury na tokenach {sorted(missing)}")
+    return trainer
 
 
 def _parser() -> argparse.ArgumentParser:

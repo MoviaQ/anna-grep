@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from anna_grep.harness.scoring import gold_task_from_record
 from anna_grep.train import rl_tasks
 from anna_grep.train.common import TrainingDataError
 from anna_grep.train.rl_tasks import interleave, main, sampled_rewards, select_tasks, signal_stats
@@ -16,20 +17,34 @@ from anna_grep.train.tasks import OverlapError, VerifiedIndex
 
 
 def _task(instance_id: str, repo: str = "o/a", *, eligible: bool = True) -> dict[str, Any]:
-    return {"instance_id": instance_id, "repo": repo, "eligible": eligible}
+    gold_file = {
+        "path": "a.py",
+        "line_scored": True,
+        "changed_lines": [1],
+        "insertions": [],
+        "regions": [{"start": 1, "end": 1}],
+    }
+    return {
+        "instance_id": instance_id,
+        "repo": repo,
+        "split": "train",
+        "eligible": eligible,
+        "files": [gold_file],
+    }
 
 
-def _rollouts(instance_id: str, scores: list[float]) -> list[dict[str, Any]]:
+def _rollouts(instance_id: str, hits: list[bool]) -> list[dict[str, Any]]:
     return [
-        {"instance_id": instance_id, "sample": k, "file_f1": s, "line_f1": s}
-        for k, s in enumerate(scores)
+        {"instance_id": instance_id, "sample": k, "locations": [["a.py" if hit else "b.py", 1, 1]]}
+        for k, hit in enumerate(hits)
     ]
 
 
 def test_proba_zachlanna_nie_liczy_sie_do_rozrzutu() -> None:
-    rewards = sampled_rewards(_rollouts("t", [1.0, 0.5, 0.5]), RewardWeights())
-    assert rewards == {"t": [0.5, 0.5]}
-    assert signal_stats(rewards) == {"tasks": 1, "reward_mean": 0.5, "no_signal": 1.0}
+    gold = {"t": gold_task_from_record(_task("t"))}
+    rewards = sampled_rewards(_rollouts("t", [True, False, False]), gold, RewardWeights())
+    assert rewards == {"t": [0.0, 0.0]}
+    assert signal_stats(rewards) == {"tasks": 1, "reward_mean": 0.0, "no_signal": 1.0}
 
 
 def test_powody_odrzucenia() -> None:
@@ -71,7 +86,7 @@ def test_main_zapisuje_zadania_i_odmawia_przy_przecieku(
     monkeypatch.setattr(rl_tasks, "load_verified_index", lambda _: verified)
     files = {
         "gold": [_task("t1"), _task("t2")],
-        "rollouts": _rollouts("t1", [0, 0, 1]) + _rollouts("t2", [0, 0, 1]),
+        "rollouts": _rollouts("t1", [False, False, True]) + _rollouts("t2", [False, False, True]),
         "exclude": [_task("t2")],
     }
     argv: list[str] = []

@@ -15,8 +15,9 @@ import pytest
 from anna_grep.agent.llama import MODELS
 from anna_grep.agent.loop import D020, Episode, MalformedReply, run_episode
 from anna_grep.agent.prompts import TOOL_SPECS
+from anna_grep.answer import Location
 from anna_grep.harness.scoring import gold_task_from_record
-from anna_grep.limits import AGENT_LIMITS
+from anna_grep.limits import AGENT_LIMITS, DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.tools import RepoTools
 from anna_grep.train.rollout import (
     ANSWER_PREFILL,
@@ -27,7 +28,7 @@ from anna_grep.train.rollout import (
     parse_reply,
     reward_from_scores,
     run_parallel,
-    score_episode,
+    score_answer,
 )
 from anna_grep.train.trl_step import make_synthetic_task
 
@@ -120,6 +121,13 @@ def test_uciete_wywolanie_kosztuje_ture_i_zostaje_w_sekwencji(tmp_path: Path) ->
     assert episode.tool_turns == 1
     text = decode(policy.trajectory.context)
     assert f"{cut}{END}\n<|im_start|>user\nYour previous reply contained a malformed" in text
+    assert policy.trajectory.drift_turns == 0  # ma własny licznik: status `malformed`
+
+
+def test_drugi_token_konca_zamyka_ture_jak_w_llama_server(tmp_path: Path) -> None:
+    episode, _ = _play(tmp_path, [PREFILL + FINISH_ARGS + "</s>"])
+    assert episode.status == "ok"
+    assert (episode.turns[0].content, episode.turns[0].finish_reason) == ("", "stop")
 
 
 def test_za_dlugi_kontekst_konczy_przebieg_porazka(tmp_path: Path) -> None:
@@ -203,9 +211,20 @@ def test_nagroda_laczy_pliki_i_linie(tmp_path: Path) -> None:
     record, _ = make_synthetic_task(tmp_path / "gold")
     gold = gold_task_from_record(record)
     good, _ = _play(tmp_path, [PREFILL + FINISH_ARGS + END])
-    assert score_episode(good, gold, RewardWeights()) == (1.0, 1.0, 1.0)
+    assert score_answer(good.locations, gold, RewardWeights()) == (1.0, 1.0, 1.0)
     failed, _ = _play(tmp_path, [GREP + END], max_context=1)
-    assert score_episode(failed, gold, RewardWeights())[0] == 0.0
+    assert score_answer(failed.locations, gold, RewardWeights())[0] == 0.0
+
+
+def test_nagroda_liczy_tylko_to_co_dostaje_uzytkownik(tmp_path: Path) -> None:
+    record, _ = make_synthetic_task(tmp_path / "gold")
+    gold = gold_task_from_record(record)
+    good = Location("src/app.py", 3, 6)
+    # Szósty plik i linie ponad 200 odpadają w `locate`, więc nie dają punktów.
+    others = [Location(f"x{i}.py", 1, 1) for i in range(MAX_FILES)]
+    assert score_answer([*others, good], gold, RewardWeights())[0] == 0.0
+    long = Location("x.py", 1, DEFAULT_MAX_LINES)
+    assert score_answer([long, good], gold, RewardWeights())[0] == 0.0
 
 
 def test_nagroda_bez_metryki_linii_to_f1_plikow() -> None:
