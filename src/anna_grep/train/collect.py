@@ -251,6 +251,8 @@ def sample_record(
         "line_f1": None if score.lines is None else score.lines.f1,
         "locations": [[x.path, x.start_line, x.end_line] for x in episode.locations],
         "rejected": episode.rejected,
+        "answer_lines_seen": episode.answer_lines_seen,
+        "answer_lines_total": episode.answer_lines_total,
         "messages": episode.messages,
     }
 

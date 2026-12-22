@@ -154,8 +154,11 @@ _READ_ROW = re.compile(r"^(\d+): ", re.MULTILINE)
 _GREP_ROW = re.compile(r"^(.+?):(\d+):", re.MULTILINE)
 
 
-class _Seen:
-    """Co model zobaczył w wynikach narzędzi: pliki (także z glob) i konkretne linie."""
+class SeenLines:
+    """Co model zobaczył w wynikach narzędzi: pliki (także z glob) i konkretne linie.
+
+    Jedyna definicja tego pojęcia; korzysta z niej też `train.migrate_seen`.
+    """
 
     def __init__(self) -> None:
         self.lines: dict[str, set[int]] = {}
@@ -262,7 +265,7 @@ def run_episode(
         {"role": "user", "content": user_prompt(problem_statement, budget, tools.top_level())},
     ]
     turns: list[TurnLog] = []
-    seen = _Seen()
+    seen = SeenLines()
     tool_turns_used = 0
     done_calls: dict[tuple[str, str], int] = {}  # udane wywołanie -> tura, w której było
 

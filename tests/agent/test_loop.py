@@ -317,14 +317,14 @@ def test_budget_rejects_bool_and_nan() -> None:
 def test_seen_record_uses_resolved_path_without_re_resolving(
     tools: RepoTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from anna_grep.agent.loop import _Seen
+    from anna_grep.agent.loop import SeenLines
     from anna_grep.tools import ToolError, ToolResult
 
     def _boom(self: RepoTools, rel_path: str) -> Path:
         raise AssertionError("tools.resolve nie powinno być wołane drugi raz")
 
     monkeypatch.setattr(RepoTools, "resolve", _boom)
-    seen = _Seen()
+    seen = SeenLines()
     files = seen.record(
         "read",
         ToolResult(text="1: x\n2: y", truncated=False, omitted=0, resolved_path="pkg/mod.py"),

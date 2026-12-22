@@ -25,8 +25,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import posixpath
-import re
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -55,8 +53,6 @@ REASONS = (
 MAX_TOOL_TURNS = D020.max_tool_turns
 # Jaką część podanych linii model musiał zobaczyć w wynikach `grep` i `read` (D-055).
 MIN_SEEN_SHARE = 0.8
-_READ_LINE = re.compile(r"(\d+): ")
-_GREP_LINE = re.compile(r"(.+?):(\d+):")
 REQUIRED_FIELDS = (
     "instance_id",
     "sample",
@@ -67,8 +63,12 @@ REQUIRED_FIELDS = (
     "line_f1",
     "locations",
     "rejected",
+    "answer_lines_seen",
+    "answer_lines_total",
     "messages",
 )
+# Pola, których nie mają przebiegi zebrane przed D-055; dopisuje je `train.migrate_seen`.
+_MIGRATED_FIELDS = ("answer_lines_seen", "answer_lines_total")
 
 
 class SelectError(Exception):
@@ -81,7 +81,10 @@ class SFTFormatError(ValueError):
 
 def _require(record: Mapping[str, Any], key: str, where: str) -> Any:
     if key not in record:
-        raise SelectError(f"{where}: brak pola {key!r}")
+        hint = ""
+        if key in _MIGRATED_FIELDS:
+            hint = "; uzupełnij plik przez `python -m anna_grep.train.migrate_seen`"
+        raise SelectError(f"{where}: brak pola {key!r}{hint}")
     return record[key]
 
 
@@ -161,36 +164,12 @@ def _has_repeated_call(messages: Sequence[Mapping[str, Any]]) -> bool:
     return False
 
 
-def _shown_lines(messages: Sequence[Mapping[str, Any]]) -> set[tuple[str, int]]:
-    """Pary (plik, linia) pokazane modelowi przez `grep` i `read`.
-
-    Wynik należy do wywołania według pozycji w turze, bo id nie są unikalne w rozmowie.
-    """
-    shown: set[tuple[str, int]] = set()
-    pending: list[Mapping[str, Any]] = []
-    for message in messages:
-        if message.get("role") == "assistant":
-            pending = [call["function"] for call in message.get("tool_calls") or ()]
-        elif message.get("role") == "tool" and pending:
-            function = pending.pop(0)
-            for line in str(message.get("content") or "").split("\n"):
-                if function["name"] == "read" and (match := _READ_LINE.match(line)):
-                    path = posixpath.normpath(function["arguments"]["path"])
-                    shown.add((path, int(match[1])))
-                elif function["name"] == "grep" and (match := _GREP_LINE.match(line)):
-                    shown.add((posixpath.normpath(match[1]), int(match[2])))
-    return shown
-
-
 def _guessed_lines(candidate: Candidate) -> bool:
-    """Odpowiedź podaje linie, z których model widział mniej niż `MIN_SEEN_SHARE`."""
-    reported = {
-        (posixpath.normpath(path), line)
-        for path, start, end in candidate.locations
-        for line in range(start, end + 1)
-    }
-    seen = len(reported & _shown_lines(candidate.messages))
-    return seen < MIN_SEEN_SHARE * len(reported)
+    """Odpowiedź podaje linie, z których model widział mniej niż `MIN_SEEN_SHARE`.
+
+    Liczniki pochodzą z pętli (`Episode`, D-015), więc nie parsujemy historii drugi raz.
+    """
+    return candidate.lines_seen < MIN_SEEN_SHARE * candidate.lines_total
 
 
 @dataclass(frozen=True)
@@ -203,6 +182,8 @@ class Candidate:
     tool_turns: int
     locations: tuple[tuple[str, int, int], ...]
     messages: list[dict[str, Any]]
+    lines_seen: int
+    lines_total: int
 
 
 @dataclass(frozen=True)
@@ -267,6 +248,8 @@ def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
         tool_turns=int(record["tool_turns"]),
         locations=_locations(record["locations"], f"{instance_id} sample={sample}"),
         messages=messages,
+        lines_seen=int(record["answer_lines_seen"]),
+        lines_total=int(record["answer_lines_total"]),
     )
 
 
