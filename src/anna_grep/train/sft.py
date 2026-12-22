@@ -185,6 +185,11 @@ def chat_renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
     return render
 
 
+# `notebooks/sft_colab.ipynb` importuje starą nazwę. Jest przypięty do starszego commita;
+# alias sprawia, że podniesienie `COMMIT` go nie zepsuje.
+_renderer = chat_renderer
+
+
 def _sha256(paths: Sequence[Path]) -> dict[str, str]:
     return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 

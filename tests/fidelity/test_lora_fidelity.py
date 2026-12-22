@@ -83,3 +83,15 @@ def test_measure_reads_p_function_by_token_id() -> None:
     assert row["p_function"] == 0.9
     assert row["start_top"] == "<function"
     assert set(row["tools"]) == set(lf.TOOLS)
+
+
+def test_server_adapter_must_be_the_one_recorded_in_meta(tmp_path: Path) -> None:
+    mine, other = tmp_path / "a.gguf", tmp_path / "b.gguf"
+    mine.write_bytes(b"a")
+    other.write_bytes(b"b")
+
+    lf.check_server_adapter([{"id": 0, "path": str(mine)}], mine)
+    with pytest.raises(SystemExit):
+        lf.check_server_adapter([{"id": 0, "path": str(other)}], mine)
+    with pytest.raises(SystemExit):
+        lf.check_server_adapter([], mine)

@@ -100,13 +100,12 @@ def load_deltas(path: Path, n_head: int, n_head_kv: int) -> dict[str, tuple[Any,
     return deltas
 
 
-def head_counts() -> tuple[int, int]:
+def model_config() -> Any:
     from transformers import AutoConfig
 
     from anna_grep.train.sft import HF_REPO, HF_REVISION
 
-    config: Any = AutoConfig.from_pretrained(HF_REPO, revision=HF_REVISION)
-    return config.num_attention_heads, config.num_key_value_heads
+    return AutoConfig.from_pretrained(HF_REPO, revision=HF_REVISION)
 
 
 def decision_points(paths: list[Path], n_records: int, max_tokens: int, seed: int):
@@ -259,10 +258,17 @@ def request_json(url: str, body: dict[str, Any] | None = None) -> Any:
         return json.loads(res.read())
 
 
-def server_results(points, url: str, tok, vocab_size: int):
-    adapters = request_json(url + "/lora-adapters")
+def check_server_adapter(adapters: list[dict[str, Any]], adapter: Path) -> None:
+    """Serwer ma dokładnie ten adapter, którego sumę zapisujemy w meta."""
     if [a["id"] for a in adapters] != [0]:
         raise SystemExit(f"serwer musi mieć dokładnie jeden adapter, ma: {adapters}")
+    loaded = file_id(Path(adapters[0]["path"]))
+    if loaded["sha256"] != file_id(adapter)["sha256"]:
+        raise SystemExit(f"serwer ma inny adapter niż --adapter: {adapters[0]['path']}")
+
+
+def server_results(points, url: str, tok, vocab_size: int, adapter: Path):
+    check_server_adapter(request_json(url + "/lora-adapters"), adapter)
     out = {}
     for label, scale in (("base", 0.0), ("lora", 1.0)):
 
@@ -331,7 +337,8 @@ def check_permute(f16_gguf: Path) -> None:
 
     from anna_grep.train.sft import HF_REPO, HF_REVISION
 
-    n_head, n_head_kv = head_counts()
+    config = model_config()
+    n_head, n_head_kv = config.num_attention_heads, config.num_key_value_heads
     snap = Path(snapshot_download(HF_REPO, revision=HF_REVISION))
     st = next(snap.glob("*.safetensors"))
     r = GGUFReader(str(f16_gguf))
@@ -381,14 +388,10 @@ def main() -> int:
     tok, points = decision_points(args.data, args.records, args.max_tokens, args.seed)
     print(f"{len(points)} punktów decyzyjnych", file=sys.stderr)
     if args.engine == "server":
-        from transformers import AutoConfig
-
-        from anna_grep.train.sft import HF_REPO, HF_REVISION
-
-        config: Any = AutoConfig.from_pretrained(HF_REPO, revision=HF_REVISION)
-        results = server_results(points, args.url, tok, config.vocab_size)
+        results = server_results(points, args.url, tok, model_config().vocab_size, args.adapter)
     else:
-        deltas = load_deltas(args.adapter, *head_counts())
+        config = model_config()
+        deltas = load_deltas(args.adapter, config.num_attention_heads, config.num_key_value_heads)
         results = torch_results(points, deltas, tok, merged=args.engine == "torch-merged-bf16")
     rows = [
         {
