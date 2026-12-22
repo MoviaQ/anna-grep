@@ -195,6 +195,7 @@ def results_name(
     example_mode: str,
     lora: str | None = None,
     lora_scale: float = 1.0,
+    path_hints: bool = False,
     grep_rank: bool = False,
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
@@ -209,9 +210,10 @@ def results_name(
         # Pełna precyzja (`repr`), żeby różne skale nie dzieliły nazwy; całkowite bez `.0`.
         short = int(lora_scale) if lora_scale.is_integer() else lora_scale
         adapter += f"-x{short}"
+    hints = "-hints" if path_hints else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
     ranked = "-grep-rank" if grep_rank else ""
-    return f"{name}-{split}{variant}{adapter}{ranked}{suffix}"
+    return f"{name}-{split}{variant}{adapter}{hints}{ranked}{suffix}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -234,6 +236,11 @@ def main(argv: list[str] | None = None) -> int:
         default="none",
         help="przykład ścieżki w prompcie agenta (D-042): brak, `src/app.py` albo pierwszy "
         "plik .py z katalogu głównego repozytorium",
+    )
+    parser.add_argument(
+        "--path-hints",
+        action="store_true",
+        help="błąd „nie ma takiej ścieżki” podaje najbliższe istniejące pliki (AG-012)",
     )
     parser.add_argument(
         "--lora",
@@ -262,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--model jest wymagane dla --system agent i tylko dla niego")
     if args.system != "agent" and args.path_example != "none":
         parser.error("--path-example dotyczy tylko --system agent")
+    if args.path_hints and args.system != "agent":
+        parser.error("--path-hints dotyczy tylko --system agent")
     if args.lora is not None and args.system != "agent":
         parser.error("--lora dotyczy tylko --system agent")
     if args.grep_rank and args.system != "agent":
@@ -284,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         args.path_example,
         lora_sha,
         args.lora_scale,
+        args.path_hints,
         args.grep_rank,
     )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
@@ -340,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
             tool_limits=asdict(AGENT_LIMITS),
             # Tryb (`none`/`fixed`/`repo`); sam przykład jest w każdym rekordzie.
             path_example=args.path_example,
+            path_hints=args.path_hints,
             grep_rank=args.grep_rank,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
@@ -351,7 +362,9 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             def agent(task: GoldTask, tree: Path, statement: str) -> dict[str, Any]:
-                tools = RepoTools(tree, AGENT_LIMITS, grep_rank=args.grep_rank)
+                tools = RepoTools(
+                    tree, AGENT_LIMITS, path_hints=args.path_hints, grep_rank=args.grep_rank
+                )
                 return agent_record(policy, tools, statement, args.path_example)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)
