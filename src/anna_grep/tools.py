@@ -40,6 +40,40 @@ _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 _MAX_IGNORE_BYTES = 1_048_576
 _GREP_ROW = re.compile(r"^(.+?):(\d+):")
 
+# AG-013: kolejność trafień `grep` za przełącznikiem `grep_rank`.
+_GREP_ROW_PATH = re.compile(r"^(.+?):\d+:")
+_GREP_PER_FILE = 10  # tyle trafień pliku ma pierwszeństwo, gdy wynik trzeba uciąć
+_GREP_HIDDEN_FILES = 10  # tyle pominiętych plików wymieniamy z nazwy
+_CODE_SUFFIXES = frozenset(
+    [
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cs",
+        ".go",
+        ".h",
+        ".hpp",
+        ".java",
+        ".js",
+        ".jsx",
+        ".kt",
+        ".m",
+        ".php",
+        ".py",
+        ".pyi",
+        ".pyx",
+        ".pxd",
+        ".rb",
+        ".rs",
+        ".scala",
+        ".sh",
+        ".swift",
+        ".ts",
+        ".tsx",
+    ]
+)
+_DOC_DIRS = frozenset(("doc", "docs"))
+
 
 @dataclass(frozen=True)
 class Limits:
@@ -80,7 +114,9 @@ class ToolResult:
 class RepoTools:
     """`read`, `grep` i `glob` dla jednego repozytorium."""
 
-    def __init__(self, root: Path, limits: Limits, *, grep_scope: bool = False) -> None:
+    def __init__(
+        self, root: Path, limits: Limits, *, grep_rank: bool = False, grep_scope: bool = False
+    ) -> None:
         try:
             resolved = Path(root).resolve(strict=True)
             is_dir = resolved.is_dir()
@@ -90,6 +126,7 @@ class RepoTools:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
+        self.grep_rank = grep_rank
         self.grep_scope = grep_scope
 
     # --- ścieżki -------------------------------------------------------------------------
@@ -483,14 +520,31 @@ class RepoTools:
         elif target == ".":
             # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
             out = [line.removeprefix("./") for line in out]
-        shown = out[: self.limits.max_grep_matches]
+        limit = self.limits.max_grep_matches
+        hidden: list[tuple[str, int]] = []
+        if self.grep_rank:
+            shown, hidden = _rank_grep_rows(out, limit)
+        else:
+            shown = out[:limit]
         omitted = len(out) - len(shown)
         if self.grep_scope:
             preloaded = {target: input_data} if input_data is not None else None
-            text = "\n".join(self._annotate_grep_matches(shown, preloaded))
+            rows = self._annotate_grep_matches(shown, preloaded)
         else:
-            text = "\n".join(self._clip(line) for line in shown)
+            rows = [self._clip(line) for line in shown]
+        if hidden:
+            rows.append(self._clip_hidden(hidden))
+        text = "\n".join(rows)
         return ToolResult(text=text, truncated=omitted > 0, omitted=omitted)
+
+    def _clip_hidden(self, hidden: list[tuple[str, int]]) -> str:
+        named = hidden[:_GREP_HIDDEN_FILES]
+        text = ", ".join(f"{self._clip(path)} (+{count})" for path, count in named)
+        rest = hidden[_GREP_HIDDEN_FILES:]
+        if rest:
+            hits = sum(count for _path, count in rest)
+            text += f" i {len(rest)} inne pliki ({hits} trafień)"
+        return f"[pominięte trafienia: {text}]"
 
     def _annotate_grep_matches(
         self, lines: list[str], preloaded: dict[str, bytes] | None = None
@@ -553,6 +607,47 @@ def _find_rg() -> str:
             "albo `sudo apt-get install ripgrep` (Linux)"
         )
     return rg
+
+
+def _grep_file_class(path: str) -> int:
+    """0: kod, 1: testy, 2: dokumentacja i reszta."""
+    pure = PurePosixPath(path)
+    if pure.suffix not in _CODE_SUFFIXES or _DOC_DIRS.intersection(pure.parts[:-1]):
+        return 2
+    # Sam katalog `test/` to nie testy: np. `django/test/` jest kodem biblioteki.
+    if (
+        "tests" in pure.parts[:-1]
+        or pure.name == "conftest.py"
+        or pure.name.startswith("test_")
+        or pure.stem.endswith("_test")
+    ):
+        return 1
+    return 0
+
+
+def _rank_grep_rows(rows: list[str], limit: int) -> tuple[list[str], list[tuple[str, int]]]:
+    """Grupuje trafienia po plikach (kod, testy, reszta) i wybiera najwyżej `limit` linii.
+
+    Każdy plik dostaje najpierw do `_GREP_PER_FILE` miejsc; wolne miejsca wracają do plików
+    w tej samej kolejności. Zwraca też liczbę ukrytych trafień w każdym pliku.
+    """
+    files: dict[str, list[str]] = {}
+    for row in rows:
+        match = _GREP_ROW_PATH.match(row)
+        files.setdefault(match.group(1) if match else row, []).append(row)
+    order = sorted(files, key=_grep_file_class)  # sortowanie stabilne: w klasie kolejność rg
+    taken: dict[str, int] = {}
+    free = limit
+    for path in order:
+        taken[path] = min(len(files[path]), _GREP_PER_FILE, free)
+        free -= taken[path]
+    for path in order:
+        extra = min(len(files[path]) - taken[path], free)
+        taken[path] += extra
+        free -= extra
+    shown = [row for path in order for row in files[path][: taken[path]]]
+    hidden = [(path, len(files[path]) - taken[path]) for path in order]
+    return shown, [(path, count) for path, count in hidden if count]
 
 
 def _format_scope(span: Span) -> str:
