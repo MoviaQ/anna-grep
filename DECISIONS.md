@@ -625,6 +625,32 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - Ponieważ nawet łagodny trening (`train_loss: 0,245 → 0,207`) wywołuje zanik `glob`, puste tury i duplikaty, hipoteza „samo przeuczenie przez zbyt duży `lr`” nie wystarcza. Kolejny krok powinien najpierw sprawdzić numerycznie **`lora_scale` / zgodność logitów PyTorch vs `llama-server`** (albo złączenie `merge_and_unload`) oraz **sam rozkład danych SFT** (brak `django`, tylko `5,7%` `glob`, brak sygnału negatywnego na powtórzenia i wymyślone ścieżki).
 - **Nie sprawdzone:** porównanie `fidelity.json` z `sft-v2` na `llama-server`; złączenie wag (`merge_and_unload`) i porównanie logitów; warianty danych (więcej `glob`, dodanie przykładów z `django`, DPO/GRPO z karą za duplikaty i nieistniejące ścieżki).
 
+## D-050: Kontrola pomiaru i zgodność adaptera PyTorch vs `llama-server` (`sft-v2`)
+
+- **Data:** 2026-12-20
+- **Status:** Wynik pomiaru
+- **Pytanie:** czy regresja `sft-v1`/`sft-v2` (D-048, D-049) to efekt wag adaptera, czy pomiaru (zmiany kodu między baseline a przebiegami z adapterem, wczytanie adaptera, błąd `llama-server` przy nakładaniu LoRA).
+- **Krok 1 — kontrola pomiaru (`dev-tune`, 50 zadań, M2 Pro Metal, `llama-server` 6e782a1e6, `Q4_K_S`, `temperature=0.0`):**
+  - Baseline powtórzony na `c681a48` (czysty commit): na **50/50** zadaniach identyczne wywołania narzędzi (nazwa i argumenty), identyczne `locations` i `status` jak w zapisanym baseline z `d0fb760`. Plików nie zapisano osobno (są bajt w bajt tym samym wynikiem modelu).
+  - Adapter `sft-v2` wczytany ze skalą `0` (`--lora-scale 0` → `--lora-scaled adapter.gguf:0.0`): także **50/50** identyczne z baseline (`eval/results/agent-minicpm5-2b-q4_k_s-dev-tune-path-none-lora-f98cc8b0-x0.*`; `-dirty` w meta to wyłącznie chwilowo usunięte pliki wyników baseline, nie kod).
+  - Wniosek: pomiar jest deterministyczny, zmiany kodu między `d0fb760` a `c681a48` nie zmieniają zachowania agenta, a samo wczytanie adaptera nic nie zmienia. Różnice `sft-v1`/`sft-v2` pochodzą wyłącznie z wag adaptera.
+- **Krok 2 — zgodność PyTorch vs `llama-server` (`eval/fidelity/lora_fidelity.py`, wyniki `eval/fidelity/sft-v2-*.json`, pochodzenie w `*.meta.json`):**
+  - Metoda: 9 punktów decyzyjnych z danych SFT (2 rekordy z `sft-strat300.jsonl` + `sft-strat600b.jsonl` w tej kolejności, `seed=0`), te same identyfikatory tokenów w obu silnikach i rozkłady indeksowane identyfikatorami; rozkład wyboru narzędzia po `<function name="` (`grep` = `g`+`rep`, pozostałe to jeden token). PyTorch bf16 (MPS), adapter z `adapter.gguf` (odwrócona permutacja q/k sprawdzona na warstwie 0: `unpermute(GGUF F16) == HF` z błędem `3e-8`). `llama-server` F16 i `Q4_K_S` z `--lora`, skala `0`/`1` w żądaniu (`/lora-adapters` potwierdza wczytanie).
+  - Wyniki (średnio na 9 punktach; zmiana log-prawdopodobieństwa narzędzia z danych, całkowite przesunięcie rozkładu narzędzi, TV):
+
+    | silnik | Δ logp celu | TV | punkt 0: `glob` base → lora |
+    |---|---:|---:|---|
+    | PyTorch bf16, adapter scalony z wagami (`sft-v2-fid-torch-merged-bf16.json`, `--engine torch-merged-bf16`: `W += 2·B·A` w bf16) | 0,157 | 0,065 | 0,285 → 0,050 |
+    | PyTorch bf16, adapter doliczany w fp32 (`sft-v2-fid-torch-fp32.json`) | 0,274 | 0,097 | 0,285 → 0,011 |
+    | `llama-server` F16 | 0,388 | 0,118 | 0,271 → 0,004 |
+    | `llama-server` `Q4_K_S` | 0,251 | 0,074 | 0,017 → 0,002 |
+
+  - PyTorch (fp32, bez scalania) i `llama-server` F16 zgadzają się: największa różnica prawdopodobieństwa narzędzia z adapterem `0,088`, bez adaptera `0,073` (szum bf16 vs f16). Kierunek zmiany narzędzia z danych ten sam we wszystkich 9 punktach, a `P(<function)` na starcie tury różni się najwyżej o `0,047` bez adaptera i `0,071` z adapterem. **`llama-server` nakłada adapter poprawnie**; zanik `glob` i przesunięcie w stronę `grep`/`read` to zachowanie wyuczone przez adapter, nie błąd inferencji.
+  - Scalenie adaptera z wagami w bf16 gubi około połowy efektu (Δ logp `0,157` zamiast `0,274`): poprawki LoRA są mniejsze niż precyzja bf16. Pomysł `merge_and_unload` z D-049 trzeba robić w fp32/f16, nie w bf16.
+  - `Q4_K_S` bez adaptera różni się od bf16 bardziej niż adapter zmienia model (punkt 0: `glob` `0,27` w F16 vs `0,02` w `Q4_K_S`; punkt 7: `grep` `0,51` vs `0,73`). Trening widzi model bf16, a pomiar używa `Q4_K_S`.
+- **Nie sprawdzone:** konwersja PEFT → GGUF (`convert_lora_to_gguf.py`): oryginalny `adapter_model.safetensors` jest na Dysku, nie lokalnie, więc PyTorch używa wag odczytanych z GGUF; tylko 9 punktów decyzyjnych i tylko z danych treningowych (pełne 74 punkty przerwane: brak pamięci na M2 Pro 16 GB, intensywne użycie swapu); `sft-v1` nie badany tym narzędziem.
+- **Następny krok (do decyzji):** krok 3 z oceny — dane lub metoda treningu. Pomiar i inferencja są wykluczone jako przyczyna regresji.
+
 ## D-054: Jakość drogi do odpowiedzi w danych SFT (puste tury, powtórzenia, tury z błędem)
 
 - **Data:** 2026-12-21
@@ -646,3 +672,50 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Reguła (`select.py`, `unseen_lines`):** odrzucamy przebieg, gdy model widział mniej niż 80% linii, które podał. Liczniki `answer_lines_seen` i `answer_lines_total` liczy pętla (D-015) i zapisuje `collect`; `select` nie czyta historii drugi raz. Przebiegi bez tych pól odrzuca z błędem; uzupełnia je `train.migrate_seen` (ta sama klasa `SeenLines`, ścieżki `read` rozwiązane także przez dowiązania). Sprawdzamy przed limitem na zadanie.
 - **Liczby:** 1344 przebiegi GLM-5.3-Flash i Qwen4-35B (672 zadania, próg F1 linii 0,8): reguła odrzuca 44, zostają 234 przykłady ze 185 zadań. W danych z D-048 dotyczyła 11 z 326 przykładów. DeepSeek jako sędzia wskazał tylko 16 z 44, dlatego reguła jest w kodzie.
 - **Nie sprawdzone:** wpływ na model po treningu; próg 80% to wybór, nie wynik porównania.
+
+## D-056: Treningi `sft-v3`–`sft-v5` na danych nauczycieli i pomiar na zadaniach odłożonych
+
+- **Data:** 2026-12-22
+- **Status:** Wynik pomiaru (żaden wariant nie zastępuje modelu bez treningu; kolejne treningi na tych samych danych wstrzymane)
+- **Dane:** `sft-teachers-final.jsonl` (683 przykłady, 517 zadań SWE-Gym, próg F1 linii `0,8`, reguły D-054; `sha256: ead1928e…`). Po filtrze długości 680, `179876` tokenów celu, `masked_turns=172`.
+- **Trening (Colab, A100-80GB, `anna_grep_commit: c512c9c`, LoRA `r=16`, `alpha=32`, `grad_accum=8`, `seed=0`):**
+
+  | wariant | zmiana | `train_loss` | `adapter.gguf` (sha256, pierwsze 8) |
+  |---|---|---:|---|
+  | `sft-v3` | 1 epoka, `lr=2e-5` | 0,352 | `140a5e6e` |
+  | `sft-v3-lr1e4` | 1 epoka, `lr=1e-4` | 0,331 | `0c888262` |
+  | `sft-v3-ep3` | 3 epoki, `lr=2e-5` | – | `bdb8f969` |
+  | `sft-v4-finish` | cel tylko w turze `finish`, `lr=2e-5` | 0,322 | `312a26e7` |
+  | `sft-v4-finish-lr1e4` | jw., `lr=1e-4` | 0,297 | `8d8c3d67` |
+  | `sft-v5-lr1e4-ep3` | 3 epoki, `lr=1e-4` | – | `08afba9a` |
+
+- **Pomiar** (M2 Pro, `Q4_K_S`, `temperature=0`, bez progu linii): `dev-tune` (50 zadań, inne projekty niż w treningu, głównie django/sympy) i 120 zadań SWE-Gym odłożonych z treningu (te same projekty co trening; część wspólna `instance_id` z treningiem = 0). Δ to różnica parami z modelem bez treningu, 95% CI z bootstrapu warstwowanego po projekcie. Pliki i skrypt odtwarzający liczby (`compare.py`): `eval/results/sft-v3-v5/`.
+
+  | wariant | `dev-tune` F1 plików / linii | Δ plików [CI] | odłożone F1 plików / linii | Δ plików [CI] | Δ linii [CI] |
+  |---|---|---|---|---|---|
+  | bez treningu | 0,701 / 0,397 | – | 0,544 / 0,344 | – | – |
+  | `sft-v2` (D-049) | 0,639 / 0,413 | −0,062 [−0,136; +0,007] | 0,555 / 0,336 | +0,011 [−0,044; +0,062] | −0,008 [−0,061; +0,043] |
+  | `sft-v3` | 0,607 / 0,413 | −0,095 [−0,183; −0,014] | 0,499 / 0,274 | −0,044 [−0,109; +0,018] | −0,071 [−0,130; −0,015] |
+  | `sft-v3-lr1e4` | 0,661 / 0,428 | −0,040 [−0,134; +0,047] | 0,564 / 0,366 | +0,020 [−0,047; +0,085] | +0,022 [−0,036; +0,077] |
+  | `sft-v3-ep3` | 0,628 / 0,398 | −0,073 [−0,185; +0,031] | **0,581 / 0,384** | +0,037 [−0,024; +0,097] | +0,039 [−0,014; +0,091] |
+  | `sft-v4-finish` | 0,550 / 0,208 | −0,151 [−0,257; −0,051] | 0,487 / 0,227 | −0,057 [−0,127; +0,012] | −0,118 [−0,173; −0,063] |
+  | `sft-v4-finish-lr1e4` | 0,227 / 0,062 | −0,475 [−0,585; −0,361] | nie zmierzono | – | – |
+  | `sft-v5-lr1e4-ep3` | 0,581 / 0,385 | −0,120 [−0,219; −0,028] | **0,590** / 0,362 | +0,046 [−0,015; +0,105] | +0,017 [−0,039; +0,071] |
+
+- **Ustalenia:**
+  - Mocniejszy trening (większy `lr` albo więcej epok) poprawia wynik na zadaniach z projektów z treningu, ale żaden zysk nie jest pewny (wszystkie CI obejmują 0), a sprawdzaliśmy 7 wariantów na tych samych 120 zadaniach, więc najlepszy wynik jest zawyżony przez wybór.
+  - Na `dev-tune` (inne projekty) każdy wariant ma niższe F1 plików niż model bez treningu; dla `sft-v3`, `sft-v4-finish` i `sft-v5-lr1e4-ep3` CI jest całe poniżej zera. Ponowny pomiar modelu bez treningu na obecnym kodzie dał te same liczby (`0,701 / 0,397`).
+  - Uczenie tylko tury `finish` (`sft-v4-*`) szkodzi: `sft-v4-finish-lr1e4` w ogóle przestaje używać narzędzi (w sprawdzonych przebiegach od razu wywołuje `finish`, 26 z 50 awarii).
+  - Podział 120 odłożonych zadań według tego, czy plik wzorca był w odpowiedziach treningowych (91 tak, 29 nie): `sft-v3-ep3` zyskuje tylko w pierwszej grupie (Δ plików +0,063 wobec −0,043), ale `sft-v5-lr1e4-ep3` zyskuje też w drugiej (+0,077, CI −0,063…+0,208). Hipoteza „model uczy się projektów, a nie szukania” jest więc możliwa, ale niepotwierdzona.
+- **Decyzja:** nie trenujemy dalej na tym samym zbiorze z innymi hiperparametrami. Następny krok wymaga zmiany danych (zadania z większej liczby projektów, zob. D-052), a ocena ma się opierać na `dev-tune`, nie na zadaniach z projektów treningowych.
+- **Nie sprawdzone:** pomiar `sft-v4-finish-lr1e4` na zadaniach odłożonych (trzy razy przerwany błędem `git fetch`: „shallow file has changed since we read it”, prawdopodobnie kolizja z automatycznym `git gc` w `eval/work`); powtarzalność wyników przy innym `seed`; zgodność adapterów `sft-v3`–`sft-v5` między PyTorch a `llama-server`; wagi PEFT `sft-v3-ep3` nie zostały pobrane z Colaba (jest tylko `adapter.gguf`).
+
+## D-057: macOS w CI dopiero po merge na `main`
+
+- **Data:** 2026-12-22
+- **Status:** Przyjęta (decyzja Macieja)
+- **Uzupełnia:** D-018, D-030
+- **Decyzja:** na PR CI działa tylko na Ubuntu; po pushu na `main` na Ubuntu i macOS. Z wymaganych testów rulesetu `Protect main` usunięto `check (macos-latest)`.
+- **Dlaczego:** kolejka maszyn macOS u GitHuba blokowała merge (PR #27: job nie dostał maszyny po 15 minutach).
+- **Koszt:** błąd tylko na macOS widać dopiero po merge. Sprawdzaj przebieg CI na `main`.
+
