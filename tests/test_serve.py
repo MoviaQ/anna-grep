@@ -20,10 +20,12 @@ MODEL = "minicpm5-2b-q4_k_s"
 
 # Atrapa llama-server: zapisuje argumenty i PID, odpowiada 200 na /health.
 FAKE_SERVER = """
-import json, os, sys
+import json, os, signal, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 args = sys.argv[1:]
+if os.environ.get("FAKE_IGNORE_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 with open(os.environ["FAKE_STATE"], "w") as fh:
     json.dump({"args": args, "pid": os.getpid()}, fh)
 if os.environ.get("FAKE_EXIT_AFTER_HEALTH") == "boot":
@@ -97,11 +99,12 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "state.json"
     monkeypatch.setenv("FAKE_STATE", str(path))
     monkeypatch.delenv("FAKE_EXIT_AFTER_HEALTH", raising=False)
+    monkeypatch.delenv("FAKE_IGNORE_TERM", raising=False)
     monkeypatch.setattr(serve, "fetch_model", lambda *a, **k: tmp_path / "m.gguf")
     return path
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
 def test_serve_prints_url_and_stops_server_on_signal(
     tmp_path: Path, state: Path, sig: signal.Signals
 ) -> None:
@@ -139,6 +142,43 @@ def test_serve_prints_url_and_stops_server_on_signal(
         proc.wait()
 
 
+def test_serve_second_signal_kills_server_that_ignores_sigterm(
+    tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_IGNORE_TERM", "1")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", RUNNER, str(tmp_path / "m.gguf"), *_argv(tmp_path, _free_port())],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    child = None
+    try:
+        assert proc.stdout is not None
+        proc.stdout.readline()
+        child = json.loads(state.read_text())["pid"]
+        proc.send_signal(signal.SIGTERM)
+        time.sleep(0.5)  # serve czeka już na zakończenie serwera
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=10) == 0
+        assert not _alive(child)
+    finally:
+        proc.kill()
+        proc.wait()
+        if child is not None and _alive(child):
+            os.kill(child, signal.SIGKILL)
+
+
+def test_serve_passes_lora_scale(
+    tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_EXIT_AFTER_HEALTH", "boot")
+    adapter = tmp_path / "adapter.gguf"
+    adapter.write_bytes(b"x")
+    cli.main(_argv(tmp_path, _free_port(), "--lora", str(adapter), "--lora-scale", "0.5"))
+    args = json.loads(state.read_text())["args"]
+    assert args[args.index("--lora-scaled") + 1] == f"{adapter}:0.5"
+
+
 @pytest.mark.parametrize(("when", "code"), [("boot", 3), ("ready", 7)])
 def test_serve_fails_when_server_dies(
     tmp_path: Path,
@@ -171,6 +211,9 @@ def test_serve_refuses_busy_port(
         (("--lora-scale", "0.5"), "--lora-scale wymaga --lora"),
         (("--llama-server", "brak-takiego-programu"), "nie znaleziono"),
         (("--port", "0"), "--port"),
+        (("--context", "0"), "muszą być >= 1"),
+        (("--threads", "0"), "muszą być >= 1"),
+        (("--lora-scale", "nan"), "skończoną liczbą"),
     ],
 )
 def test_serve_rejects_bad_arguments(

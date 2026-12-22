@@ -1,4 +1,4 @@
-"""`anna-grep serve`: przypięty model na lokalnym `llama-server`, do Ctrl+C albo SIGTERM.
+"""`anna-grep serve`: przypięty model na lokalnym `llama-server`, do Ctrl+C, SIGTERM albo SIGHUP.
 
 Ustawienia serwera jak w D-033. Na `stdout` jeden wiersz JSON, gdy serwer jest gotowy.
 """

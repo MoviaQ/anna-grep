@@ -392,8 +392,12 @@ def running_llama_server(
             try:
                 proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+                log.write("llama-server nie zakończył się po SIGTERM; SIGKILL\n")
+            finally:
+                # Także gdy kolejny sygnał przerwie czekanie: nie zostawiamy sieroty.
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
 
 @dataclass
