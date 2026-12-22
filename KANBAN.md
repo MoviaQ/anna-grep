@@ -17,7 +17,9 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Brak.
+| ID | Zadanie | Właściciel | Od |
+|---|---|---|---|
+| AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | 2026-12-22 |
 
 ## Gotowe do wzięcia
 
@@ -58,7 +60,6 @@ Zasady wspólne:
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | 🟡 Średnie | Po AG-010. W [tools.py](src/anna_grep/tools.py) dla plików `.py` dopisać do trafienia nazwę i zakres linii funkcji lub klasy, np. `funkcja union, linie 920–944`. Zakresy liczy już `find_spans` w [regions.py](src/anna_grep/harness/regions.py), ale nie zmieniać tego pliku: wchodzi do odcisku D-030. Plik z błędem składni albo w innym języku: samo trafienie, jak dziś. Cel: F1 linii. |
 | AG-012 | Podpowiedź przy nieistniejącej ścieżce | 🟡 Średnie | Po AG-010. (1) `resolve` w [tools.py](src/anna_grep/tools.py): do błędu „nie ma takiej ścieżki” dodać do 3 najbliższych istniejących plików. (2) `finish` w [loop.py](src/anna_grep/agent/loop.py): gdy żadna pozycja nie jest poprawna, zwrócić powód z podpowiedzią i dać jedną próbę poprawki. Pętla nie podmienia ścieżki sama. Punkt (2) zmienia budżet D-020, więc wymaga wpisu w DECISIONS.md i **zgody Macieja**. Podpowiedzi tylko z repozytorium, bez `.git` i plików ignorowanych. |
 | AG-013 | Mądrzejsza kolejność trafień `grep` | 🟡 Średnie | Po AG-010. Dziś trafienia są ułożone alfabetycznie i ucinane po 50, więc właściwy plik może wypaść tylko przez swoją nazwę. Grupować po plikach, ograniczyć trafienia z jednego pliku, dać kod przed testami i dokumentacją, a przy ucięciu podać liczbę trafień w pominiętych plikach. Kolejność musi być powtarzalna. |
-| AG-014 | `read` poza końcem pliku zwraca to, co jest | 🟢 Łatwe | Po AG-010. Dziś `end_line 420` w pliku o 417 liniach to błąd i stracone wywołanie. Zwrócić linie do końca z jawną informacją „plik ma 417 linii”. `start_line` poza plikiem dalej jest błędem. |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | 🟡 Średnie | Po AG-011–AG-014. Włączyć razem warianty, które przeszły, sprawdzić, że razem nie są gorsze niż osobno, i zmierzyć raz na `fresh`. Wynik i wybrany zestaw narzędzi zapisać w DECISIONS.md. Od tej chwili narzędzia są zamrożone do końca RL. |
 
 ## Backlog
