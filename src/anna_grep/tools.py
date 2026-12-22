@@ -171,7 +171,7 @@ class RepoTools:
     ) -> tuple[str, bytes]:
         """Czyta plik po rozwiązaniu bez podążania za podmienionym dowiązaniem (TOCTOU).
 
-        `hints=False` dla ścieżek, których nie podał model (pliki ignorowania).
+        `hints=False` dla ścieżek, których nie podał model (pliki ignorowania, zakresy `grep`).
         """
         real = self.resolve(rel_path) if hints else self._resolve(rel_path)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)

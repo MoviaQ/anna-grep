@@ -760,10 +760,10 @@ def test_grep_scope_survives_line_clipping_and_caches_per_file(
     reads = 0
     orig_read = RepoTools._read_file_with_path
 
-    def _counting_read(self: RepoTools, rel_path: str, *, max_bytes: int | None = None):
+    def _counting_read(self: RepoTools, rel_path: str, **kwargs):
         nonlocal reads
         reads += 1
-        return orig_read(self, rel_path, max_bytes=max_bytes)
+        return orig_read(self, rel_path, **kwargs)
 
     monkeypatch.setattr(RepoTools, "_read_file_with_path", _counting_read)
     result = t.grep("alpha|x =|return 1")
