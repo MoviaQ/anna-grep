@@ -195,8 +195,16 @@ def test_fetch_model_refuses_pin_over_weight_limit(tmp_path: Path, monkeypatch) 
     assert not (tmp_path / "o__m").exists()
 
 
-def test_only_the_rival_is_exempt_from_weight_limit() -> None:
-    assert [k for k, pin in llama.MODELS.items() if pin.reference_only] == ["colgrep-agent-2b-q8_0"]
+def test_only_measured_references_are_exempt_from_weight_limit() -> None:
+    assert sorted(k for k, pin in llama.MODELS.items() if pin.reference_only) == [
+        "colgrep-agent-2b-q8_0",  # rywal (D-022)
+        "qwen3.5-4b-q4_k_s",  # większy model, tylko pomiar (AG-016)
+    ]
+
+
+def test_ag016_candidate_is_a_product_model() -> None:
+    assert "lfm3-1.7b-q4_k_m" in llama.PRODUCT_MODELS
+    assert "qwen3.5-4b-q4_k_s" not in llama.PRODUCT_MODELS
 
 
 @pytest.mark.parametrize("key", sorted(k for k, p in llama.MODELS.items() if not p.reference_only))
