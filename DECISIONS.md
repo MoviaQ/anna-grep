@@ -804,7 +804,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Data:** 2026-12-22
 - **Status:** Wynik pomiaru; reguła zmiany modelu (ustalona w AG-016 przed pomiarem) nie jest spełniona, więc zostaje MiniCPM5-2B
 - **Uzupełnia:** D-019, D-023, D-038, D-043
-- **Przebiegi:** `dev-select` (99 zadań), bez treningu, M2 Pro (Metal), llama.cpp 6e782a1 (ma już obsługę LFM3, aktualizacja nie była potrzebna), commit `13224a2`, te same ustawienia D-033. Pliki `eval/results/agent-*-dev-select-path-none.*`. MiniCPM5-2B zmierzony od nowa na tej samej maszynie (D-044: z Linuksa było 0,777).
+- **Przebiegi:** `dev-select` (99 zadań), bez treningu, M2 Pro (Metal), llama.cpp 6e782a1 (ma już obsługę LFM3, aktualizacja nie była potrzebna), commit `13224a2` (po rebase na #37 to `563fd4c`, ta sama zmiana), te same ustawienia D-033. Pliki `eval/results/agent-*-dev-select-path-none.*`. MiniCPM5-2B zmierzony od nowa na tej samej maszynie (D-044: z Linuksa było 0,777).
 - **Prefill:** LFM3 i Qwen3.5-4B zaczynają wywołanie od `<tool_call>`; test dymny kroku odpowiedzi przeszedł w obu.
 - **Wyniki** (bez progu linii; Δ parami do MiniCPM5-2B, 95% CI z losowania całych repozytoriów):
 
