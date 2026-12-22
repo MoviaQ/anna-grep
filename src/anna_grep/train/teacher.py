@@ -33,7 +33,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from anna_grep.agent.chat import NoRedirectHandler, parse_response
 from anna_grep.agent.loop import AssistantTurn, Policy, PolicyError, ToolChoice
@@ -66,8 +66,6 @@ ATTEMPTS = 4
 RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 # Odrzucone jest samo zapytanie (np. za długi kontekst): dotyczy zadania, nie całego API.
 REJECTED_STATUS = frozenset({400, 413, 422})
-# Dostawca kończy odpowiedź 200 tak, gdy zawiódł albo ją zablokował: to nie błąd modelu.
-PROVIDER_FAILURE_REASONS = frozenset({"error", "content_filter"})
 # Przekierowanie wysłałoby token pod inny adres, więc 3xx to błąd.
 _OPENER = urllib.request.build_opener(NoRedirectHandler)
 
@@ -104,8 +102,14 @@ class Price:
         return (prompt_tokens * self.input + completion_tokens * self.output) / 1e6
 
 
-def _number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _number(value: Any) -> TypeGuard[int | float]:
+    """Liczba, którą da się policzyć: bez bool, NaN, nieskończoności i int spoza float."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def price_from_listing(listing: Any, model: str, provider: str) -> Price:
@@ -178,13 +182,7 @@ class Ledger:
             entry_id = entry.get("id")
         except (ValueError, KeyError, TypeError):
             pass
-        if (
-            not isinstance(usd, (int, float))
-            or isinstance(usd, bool)
-            or not math.isfinite(usd)
-            or usd < 0
-            or not isinstance(entry_id, str | None)
-        ):
+        if not _number(usd) or usd < 0 or not isinstance(entry_id, str | None):
             raise TeacherAbort(
                 f"{self.path}:{number}: uszkodzony wpis wydatków; limit nie ma na czym się "
                 "oprzeć, sprawdź plik ręcznie (np. ucięty zapis)"
@@ -268,12 +266,15 @@ class TeacherPolicy:
             turn = parse_response(payload)
         except PolicyError as exc:
             # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
-            reason = self._redact(str(exc))
+            reason = str(exc)
             self.ledger.settle(reservation, worst_case, note=f"zła odpowiedź: {reason}")
             raise TeacherAbort(f"nieoczekiwana odpowiedź API: {reason}") from None
-        if turn.finish_reason in PROVIDER_FAILURE_REASONS:
+        if turn.finish_reason in ("error", "content_filter"):
             note = f"dostawca zakończył odpowiedź: {turn.finish_reason}"
             self.ledger.settle(reservation, worst_case, note=note)
+            # Filtr treści dotyczy tego zadania i przy wznowieniu zadziałałby znowu.
+            if turn.finish_reason == "content_filter":
+                raise TaskRejected(note)
             raise TeacherAbort(note)
         if turn.prompt_tokens is None or turn.completion_tokens is None:
             self.ledger.settle(reservation, worst_case, note="brak usage")
@@ -281,7 +282,7 @@ class TeacherPolicy:
         cost = self.price.cost(turn.prompt_tokens, turn.completion_tokens)
         reported = payload["usage"].get("cost")
         # Gdy dostawca podaje wyższą kwotę niż wynika z tokenów, liczymy jego.
-        if isinstance(reported, int | float) and math.isfinite(reported):
+        if _number(reported):
             cost = max(cost, reported)
         self.ledger.settle(
             reservation,
@@ -313,7 +314,9 @@ class TeacherPolicy:
             reservation = self.ledger.reserve(worst_case)
             try:
                 with self.open_url(request, timeout=self.timeout) as response:
-                    return reservation, json.loads(response.read())
+                    # Token wycinamy przed parsowaniem: komunikat błędu jest przycinany i
+                    # połówki tokenu nie dałoby się już znaleźć.
+                    return reservation, json.loads(self._redact(response.read().decode("utf-8")))
             except urllib.error.HTTPError as exc:
                 # 4xx to odmowa przed generowaniem. Przy 408 i 5xx dostawca mógł już policzyć
                 # odpowiedź, więc zostaje najgorszy przypadek.

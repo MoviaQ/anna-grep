@@ -312,7 +312,7 @@ def test_token_with_bad_characters_is_refused_without_echo(tmp_path: Path, token
     assert "jne" not in str(info.value)
 
 
-@pytest.mark.parametrize("reason", ["error", "content_filter"])
+@pytest.mark.parametrize("reason", ["error"])
 def test_provider_failure_in_200_aborts(tmp_path: Path, reason: str) -> None:
     payload = {
         "choices": [{"message": {"content": None}, "finish_reason": reason}],
@@ -360,3 +360,29 @@ def test_higher_reported_cost_is_counted(tmp_path: Path) -> None:
     policy = _policy(tmp_path, FakeApi(_reply(usage=usage)))
     policy([], [], "auto")
     assert policy.ledger.spent == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("cost", [True, False, 10**400, -1, "0.5", None])
+def test_every_settled_line_reloads(tmp_path: Path, cost: Any) -> None:
+    usage = {"prompt_tokens": 1000, "completion_tokens": 100, "cost": cost}
+    policy = _policy(tmp_path, FakeApi(_reply(usage=usage)))
+    policy([], [], "auto")
+    assert Ledger(tmp_path / "usage.jsonl", 1.0).spent == pytest.approx(0.00013)
+
+
+def test_content_filter_rejects_only_the_task(tmp_path: Path) -> None:
+    payload = {
+        "choices": [{"message": {"content": None}, "finish_reason": "content_filter"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 0},
+    }
+    policy = _policy(tmp_path, FakeApi(io.BytesIO(json.dumps(payload).encode())))
+    with pytest.raises(TaskRejected, match="content_filter"):
+        policy([], [], "auto")
+    assert policy.ledger.spent > 0
+
+
+def test_token_cut_by_truncation_does_not_leak(tmp_path: Path) -> None:
+    body = json.dumps({"error": "x" * 286 + "tajne"}).encode()
+    with pytest.raises(TeacherAbort) as info:
+        _policy(tmp_path, FakeApi(io.BytesIO(body)))([], [], "auto")
+    assert "taj" not in str(info.value)
