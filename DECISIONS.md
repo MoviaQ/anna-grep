@@ -663,3 +663,40 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
   - `sft --dry-run` na obu plikach bez filtra: 324 przykłady po filtrze długości, `target_tokens=100414` (D-048: `104016`, różnica `3602` = zamaskowane tokeny), `masked_turns=50`, `masked_tokens=3602`;
   - `--dry-run` na 302 przykładach po nowym filtrze: 301 po filtrze długości, `target_tokens=79202`, `masked_turns=41`, `masked_tokens=2846`.
 - **Nie sprawdzone:** czy dane po tych zmianach zmniejszają puste tury i powtórzenia po treningu (nie trenowaliśmy); czy po filtrze zostaje dość zadań (302 przykłady w 218 zadaniach z 232); czy maska błędów nie osłabia nauki odzyskiwania po błędzie; pliki `sft-*.jsonl` nie zostały przefiltrowane ani nadpisane (są zapisem poprzednich treningów); skutki w kodzie `collect`/`teacher`/`trim`/`llama` (zmienia je PR #24). Numery D-050 do D-053 są w PR #23 i #24, więc konflikt na końcu tego pliku przy scalaniu jest spodziewany.
+
+## D-056: Treningi `sft-v3`–`sft-v5` na danych nauczycieli i pomiar na zadaniach odłożonych
+
+- **Data:** 2026-12-22
+- **Status:** Wynik pomiaru (żaden wariant nie zastępuje modelu bez treningu; kolejne treningi na tych samych danych wstrzymane)
+- **Dane:** `sft-teachers-final.jsonl` (683 przykłady, 517 zadań SWE-Gym, próg F1 linii `0,8`, reguły D-054; `sha256: ead1928e…`). Po filtrze długości 680, `179876` tokenów celu, `masked_turns=172`.
+- **Trening (Colab, A100-80GB, `anna_grep_commit: c512c9c`, LoRA `r=16`, `alpha=32`, `grad_accum=8`, `seed=0`):**
+
+  | wariant | zmiana | `train_loss` | `adapter.gguf` (sha256, pierwsze 8) |
+  |---|---|---:|---|
+  | `sft-v3` | 1 epoka, `lr=2e-5` | 0,352 | `140a5e6e` |
+  | `sft-v3-lr1e4` | 1 epoka, `lr=1e-4` | 0,331 | `0c888262` |
+  | `sft-v3-ep3` | 3 epoki, `lr=2e-5` | – | `bdb8f969` |
+  | `sft-v4-finish` | cel tylko w turze `finish`, `lr=2e-5` | 0,322 | `312a26e7` |
+  | `sft-v4-finish-lr1e4` | jw., `lr=1e-4` | 0,297 | `8d8c3d67` |
+  | `sft-v5-lr1e4-ep3` | 3 epoki, `lr=1e-4` | – | `08afba9a` |
+
+- **Pomiar** (M2 Pro, `Q4_K_S`, `temperature=0`, bez progu linii): `dev-tune` (50 zadań, inne projekty niż w treningu, głównie django/sympy) i 120 zadań SWE-Gym odłożonych z treningu (te same projekty co trening; część wspólna `instance_id` z treningiem = 0). Δ to różnica parami z modelem bez treningu, 95% CI z bootstrapu warstwowanego po projekcie. Pliki i skrypt odtwarzający liczby (`compare.py`): `eval/results/sft-v3-v5/`.
+
+  | wariant | `dev-tune` F1 plików / linii | Δ plików [CI] | odłożone F1 plików / linii | Δ plików [CI] | Δ linii [CI] |
+  |---|---|---|---|---|---|
+  | bez treningu | 0,701 / 0,397 | – | 0,544 / 0,344 | – | – |
+  | `sft-v2` (D-049) | 0,639 / 0,413 | −0,062 [−0,136; +0,007] | 0,555 / 0,336 | +0,011 [−0,044; +0,062] | −0,008 [−0,061; +0,043] |
+  | `sft-v3` | 0,607 / 0,413 | −0,095 [−0,183; −0,014] | 0,499 / 0,274 | −0,044 [−0,109; +0,018] | −0,071 [−0,130; −0,015] |
+  | `sft-v3-lr1e4` | 0,661 / 0,428 | −0,040 [−0,134; +0,047] | 0,564 / 0,366 | +0,020 [−0,047; +0,085] | +0,022 [−0,036; +0,077] |
+  | `sft-v3-ep3` | 0,628 / 0,398 | −0,073 [−0,185; +0,031] | **0,581 / 0,384** | +0,037 [−0,024; +0,097] | +0,039 [−0,014; +0,091] |
+  | `sft-v4-finish` | 0,550 / 0,208 | −0,151 [−0,257; −0,051] | 0,487 / 0,227 | −0,057 [−0,127; +0,012] | −0,118 [−0,173; −0,063] |
+  | `sft-v4-finish-lr1e4` | 0,227 / 0,062 | −0,475 [−0,585; −0,361] | nie zmierzono | – | – |
+  | `sft-v5-lr1e4-ep3` | 0,581 / 0,385 | −0,120 [−0,219; −0,028] | **0,590** / 0,362 | +0,046 [−0,015; +0,105] | +0,017 [−0,039; +0,071] |
+
+- **Ustalenia:**
+  - Mocniejszy trening (większy `lr` albo więcej epok) poprawia wynik na zadaniach z projektów z treningu, ale żaden zysk nie jest pewny (wszystkie CI obejmują 0), a sprawdzaliśmy 7 wariantów na tych samych 120 zadaniach, więc najlepszy wynik jest zawyżony przez wybór.
+  - Na `dev-tune` (inne projekty) każdy wariant ma niższe F1 plików niż model bez treningu; dla `sft-v3`, `sft-v4-finish` i `sft-v5-lr1e4-ep3` CI jest całe poniżej zera. Ponowny pomiar modelu bez treningu na obecnym kodzie dał te same liczby (`0,701 / 0,397`).
+  - Uczenie tylko tury `finish` (`sft-v4-*`) szkodzi: `sft-v4-finish-lr1e4` w ogóle przestaje używać narzędzi (w sprawdzonych przebiegach od razu wywołuje `finish`, 26 z 50 awarii).
+  - Podział 120 odłożonych zadań według tego, czy plik wzorca był w odpowiedziach treningowych (91 tak, 29 nie): `sft-v3-ep3` zyskuje tylko w pierwszej grupie (Δ plików +0,063 wobec −0,043), ale `sft-v5-lr1e4-ep3` zyskuje też w drugiej (+0,077, CI −0,063…+0,208). Hipoteza „model uczy się projektów, a nie szukania” jest więc możliwa, ale niepotwierdzona.
+- **Decyzja:** nie trenujemy dalej na tym samym zbiorze z innymi hiperparametrami. Następny krok wymaga zmiany danych (zadania z większej liczby projektów, zob. D-052), a ocena ma się opierać na `dev-tune`, nie na zadaniach z projektów treningowych.
+- **Nie sprawdzone:** pomiar `sft-v4-finish-lr1e4` na zadaniach odłożonych (trzy razy przerwany błędem `git fetch`: „shallow file has changed since we read it”, prawdopodobnie kolizja z automatycznym `git gc` w `eval/work`); powtarzalność wyników przy innym `seed`; zgodność adapterów `sft-v3`–`sft-v5` między PyTorch a `llama-server`; wagi PEFT `sft-v3-ep3` nie zostały pobrane z Colaba (jest tylko `adapter.gguf`).

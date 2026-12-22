@@ -1,0 +1,37 @@
+{
+  "base": {
+    "repo": "openbmb/MiniCPM5-2B",
+    "revision": "42433e90dad95123ab87729fd7011e7110629556"
+  },
+  "data": {
+    "/content/sft-teachers-final.jsonl": "ead1928e7a2674646a2977d687fb724cbdf7d7a9b9126854b1eede65c20606c4"
+  },
+  "stats": {
+    "records": 683,
+    "tasks": 517,
+    "kept": 680,
+    "dropped_too_long": 3,
+    "max_tokens": 16384,
+    "length_median": 5708,
+    "length_max": 18524,
+    "target_tokens": 179876,
+    "masked_turns": 172,
+    "masked_tokens": 10974
+  },
+  "hyperparameters": {
+    "epochs": 3.0,
+    "lr": 0.0001,
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "grad_accum": 8,
+    "seed": 0,
+    "max_tokens": 16384
+  },
+  "anna_grep_commit": "c512c9c8d4ea3121024971d8f7655078bf82b3c3",
+  "versions": {
+    "torch": "2.15.0",
+    "transformers": "5.27.1",
+    "peft": "0.22.0",
+    "accelerate": "1.16.0"
+  }
+}
