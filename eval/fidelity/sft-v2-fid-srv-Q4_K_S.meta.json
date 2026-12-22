@@ -21,7 +21,7 @@
     "repo": "openbmb/MiniCPM5-2B",
     "revision": "42433e90dad95123ab87729fd7011e7110629556"
   },
-  "anna_grep_commit": "be0d64318a555385e59268ae4617d95d98dc0b54",
+  "anna_grep_commit": "bae183c9e2a7a7775a26374297e5ad6be5f4b26b",
   "versions": {
     "numpy": "2.5.5",
     "gguf": "0.19.0",
