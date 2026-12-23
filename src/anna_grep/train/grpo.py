@@ -195,6 +195,8 @@ class Rollouts:
             "completion_tokens": len(trajectory.completion_ids),
             "sampled_tokens": sum(trajectory.mask),
             "drift_turns": trajectory.drift_turns,
+            "rejected_answers": trajectory.rejected_answers,
+            "blocked_answer": trajectory.blocked_answer,
         }
 
     def __call__(self, prompts: list[str], trainer: Any) -> dict[str, Any]:
@@ -232,6 +234,8 @@ def summarize(records: Sequence[Mapping[str, Any]], seconds: float) -> dict[str,
         "malformed": sum(r["calls"].count("malformed") for r in records),
         "no_signal": round(fmean(not has_signal(g) for g in groups.values()), 4),
         "drift_turns": sum(r["drift_turns"] for r in records),
+        "rejected_answers": sum(r["rejected_answers"] for r in records),
+        "blocked_answers": sum(r["blocked_answer"] for r in records),
         "completion_tokens_max": max(r["completion_tokens"] for r in records),
         "seconds": round(seconds, 1),
     }
