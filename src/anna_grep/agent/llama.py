@@ -7,6 +7,7 @@ Klient używa endpointu `/v1/chat/completions` w formacie OpenAI z narzędziami.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import http.client
 import json
@@ -22,11 +23,19 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from anna_grep.agent.chat import NoRedirectHandler
 from anna_grep.agent.chat import parse_response as parse_chat_response
-from anna_grep.agent.loop import AssistantTurn, MalformedReply, PolicyError, ToolChoice
+from anna_grep.agent.loop import (
+    FINISH,
+    AssistantTurn,
+    MalformedReply,
+    PolicyError,
+    ToolCall,
+    ToolChoice,
+)
+from anna_grep.agent.prompts import MAX_LOCATIONS
 
 # Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirectHandler())
@@ -131,6 +140,20 @@ class ModelPin:
 # w próbie model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
 _QWEN_PREFILL = "<tool_call>\n"
 _MINICPM5_PREFILL = '<function name="finish">'
+
+# AG-017: zapis `locations` w kroku tylko-odpowiedź. `json` wymusza llama-server, `python` to
+# literał Pythona, czyli zapis z szablonu czatu MiniCPM5 (D-060).
+AnswerFormat = Literal["json", "python"]
+ANSWER_FORMATS: tuple[AnswerFormat, ...] = get_args(AnswerFormat)
+# Prefill zawiera `[`: bez niego model zaczyna tokenem, którego gramatyka nie dopuszcza (`[[`),
+# a wśród dozwolonych wygrywa `[]`, więc każda odpowiedź była pusta.
+PYTHON_ANSWER_PREFILL = _MINICPM5_PREFILL + '<param name="locations">['
+# Te same pola, ta sama kolejność i ten sam limit pozycji co w schemacie `finish` (D-041).
+PYTHON_ANSWER_GRAMMAR = rf"""
+root ::= (item (", " item){{0,{MAX_LOCATIONS - 1}}})? "]"
+item ::= "{{'path': '" [^'\\\n]+ "', 'start_line': " line ", 'end_line': " line "}}"
+line ::= [1-9] [0-9]{{0,8}}
+"""
 
 MODELS = {
     # Qwen publikuje Qwen3-1.7B w GGUF tylko jako Q8_0, a D-023 wymaga Q4, więc bierzemy
@@ -484,6 +507,26 @@ def parse_response(payload: Any) -> AssistantTurn:
     return replace(turn, timings=_parse_timings(payload))
 
 
+def parse_python_answer(payload: Any) -> AssistantTurn:
+    """Dalszy ciąg `PYTHON_ANSWER_PREFILL` z `/completion` jako wywołanie `finish` z JSON-em."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
+        raise PolicyError("odpowiedź /completion bez pola content")
+    content = payload["content"]
+    try:
+        locations = ast.literal_eval("[" + content)
+    except (ValueError, SyntaxError) as exc:
+        reason = payload.get("stop_type")
+        raise MalformedReply(f"nieczytelna lista ({reason}): {content[-200:]!r}: {exc}") from None
+    return AssistantTurn(
+        content="",
+        tool_calls=[ToolCall("answer", FINISH, json.dumps({"locations": locations}))],
+        prompt_tokens=payload.get("tokens_evaluated"),
+        completion_tokens=payload.get("tokens_predicted"),
+        finish_reason="tool_calls",
+        timings=_parse_timings(payload),
+    )
+
+
 @dataclass
 class LlamaServerPolicy:
     """Polityka dla `run_episode`: jedno zapytanie czatu na turę."""
@@ -495,10 +538,13 @@ class LlamaServerPolicy:
     enable_thinking: bool
     answer_prefill: str
     timeout: float = 900.0
+    answer_format: AnswerFormat = "json"
 
     def __post_init__(self) -> None:
         if not self.answer_prefill:
             raise ValueError("answer_prefill nie może być pusty (D-038)")
+        if self.answer_format == "python" and self.answer_prefill != _MINICPM5_PREFILL:
+            raise ValueError("answer_format=python działa tylko z szablonem MiniCPM5 (AG-017)")
         self.base_url = validate_loopback_url(self.base_url)
 
     def request_body(
@@ -530,9 +576,37 @@ class LlamaServerPolicy:
         tools: list[dict[str, Any]],
         tool_choice: ToolChoice,
     ) -> AssistantTurn:
-        data = json.dumps(self.request_body(messages, tools, tool_choice)).encode()
+        if self.answer_format == "python" and isinstance(tool_choice, dict):
+            return self._python_answer(messages, tools)
+        body = self.request_body(messages, tools, tool_choice)
+        return parse_response(self._post("/v1/chat/completions", body))
+
+    def _python_answer(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> AssistantTurn:
+        """Krok tylko-odpowiedź z własną gramatyką: czat z narzędziami jej nie przyjmuje."""
+        template = {
+            "messages": messages,
+            "tools": tools,
+            "chat_template_kwargs": {"enable_thinking": self.enable_thinking},
+        }
+        rendered = self._post("/apply-template", template)
+        if not isinstance(rendered, dict) or not isinstance(rendered.get("prompt"), str):
+            raise PolicyError("odpowiedź /apply-template bez pola prompt")
+        body = {
+            "prompt": rendered["prompt"] + PYTHON_ANSWER_PREFILL,
+            "grammar": PYTHON_ANSWER_GRAMMAR,
+            "temperature": self.temperature,
+            "seed": self.seed,
+            "n_predict": self.max_tokens,
+            "cache_prompt": True,
+        }
+        return parse_python_answer(self._post("/completion", body))
+
+    def _post(self, path: str, body: dict[str, Any]) -> Any:
+        data = json.dumps(body).encode()
         req = urllib.request.Request(
-            f"{self.base_url}/v1/chat/completions",
+            f"{self.base_url}{path}",
             data=data,
             headers={"Content-Type": "application/json"},
         )
@@ -541,12 +615,12 @@ class LlamaServerPolicy:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             try:
-                body = exc.read().decode("utf-8", errors="backslashreplace")[:500]
+                detail = exc.read().decode("utf-8", errors="backslashreplace")[:500]
             except (http.client.HTTPException, OSError) as read_exc:
-                body = f"(nie udało się odczytać treści błędu: {read_exc})"
-            if exc.code == 500 and _MALFORMED_MARKER in body:
-                raise MalformedReply(f"HTTP 500: {body}") from None
-            raise PolicyError(f"HTTP {exc.code}: {body}") from None
+                detail = f"(nie udało się odczytać treści błędu: {read_exc})"
+            if exc.code == 500 and _MALFORMED_MARKER in detail:
+                raise MalformedReply(f"HTTP 500: {detail}") from None
+            raise PolicyError(f"HTTP {exc.code}: {detail}") from None
         except (
             urllib.error.URLError,
             http.client.HTTPException,
@@ -555,7 +629,6 @@ class LlamaServerPolicy:
         ) as exc:
             raise PolicyError(f"serwer nie odpowiada: {exc}") from None
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            return json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
             raise PolicyError(f"niepoprawny JSON z serwera: {exc}") from None
-        return parse_response(payload)

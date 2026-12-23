@@ -439,3 +439,84 @@ def test_policy_turns_invalid_json_and_utf8_into_policy_error() -> None:
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# --- AG-017: `finish` zapisany literałem Pythona ---------------------------------------
+
+
+def _python_policy(httpd: HTTPServer) -> LlamaServerPolicy:
+    host, port = httpd.server_address[:2]
+    return LlamaServerPolicy(
+        f"http://{host!s}:{port}",
+        64,
+        0.0,
+        0,
+        False,
+        answer_prefill='<function name="finish">',
+        timeout=10,
+        answer_format="python",
+    )
+
+
+_TIMINGS = {"prompt_n": 1, "prompt_ms": 1.0, "predicted_ms": 1.0}
+
+
+def test_python_answer_uses_template_then_grammar(server, monkeypatch) -> None:
+    replies = [
+        (200, {"prompt": "PROMPT"}),
+        (
+            200,
+            {
+                "content": "{'path': 'a.py', 'start_line': 1, 'end_line': 2}]",
+                "tokens_evaluated": 7,
+                "tokens_predicted": 5,
+                "timings": _TIMINGS,
+            },
+        ),
+    ]
+    monkeypatch.setattr(_Handler, "reply", property(lambda self: replies.pop(0)), raising=False)
+    monkeypatch.setattr(_Handler, "do_POST", _do_post_from_instance)
+    history = [{"role": "user", "content": "hi"}]
+    turn = _python_policy(server)(history, TOOLS, FINISH_CHOICE)
+    template, completion = _Handler.seen
+    assert template["messages"] == history
+    assert template["tools"] == TOOLS
+    assert completion["prompt"] == 'PROMPT<function name="finish"><param name="locations">['
+    assert completion["grammar"] == llama.PYTHON_ANSWER_GRAMMAR
+    assert completion["n_predict"] == 64
+    (call,) = turn.tool_calls
+    assert call.name == "finish"
+    assert json.loads(call.arguments) == {
+        "locations": [{"path": "a.py", "start_line": 1, "end_line": 2}]
+    }
+    assert (turn.prompt_tokens, turn.completion_tokens) == (7, 5)
+
+
+def _do_post_from_instance(self: _Handler) -> None:
+    type(self).seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+    status, body = self.reply
+    data = json.dumps(body).encode()
+    self.send_response(status)
+    self.send_header("Content-Length", str(len(data)))
+    self.end_headers()
+    self.wfile.write(data)
+
+
+def test_python_format_keeps_chat_for_tool_turns(server) -> None:
+    _Handler.reply = (200, OK)
+    _python_policy(server)([{"role": "user", "content": "hi"}], TOOLS, "auto")
+    (body,) = _Handler.seen
+    assert body["tool_choice"] == "auto"
+
+
+def test_python_answer_cut_by_token_limit_is_malformed() -> None:
+    payload = {"content": "{'path': 'a", "stop_type": "limit", "timings": _TIMINGS}
+    with pytest.raises(MalformedReply, match="limit"):
+        llama.parse_python_answer(payload)
+
+
+def test_python_format_needs_minicpm5_template() -> None:
+    with pytest.raises(ValueError, match="MiniCPM5"):
+        LlamaServerPolicy(
+            "http://127.0.0.1:9", 8, 0.0, 0, False, "<tool_call>\n", answer_format="python"
+        )
