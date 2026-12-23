@@ -272,3 +272,61 @@ def test_collector_never_overwrites_an_exam(tmp_path: Path, monkeypatch, existin
     with pytest.raises(SystemExit):
         fresh.main([])
     assert (tmp_path / existing).read_text() == "stare"
+
+
+def test_exclude_gold_repos_reads_lowercase_repos(tmp_path: Path) -> None:
+    g1 = tmp_path / "g1.jsonl"
+    g2 = tmp_path / "g2.jsonl"
+    g1.write_text('{"repo": "Owner/One"}\n\n{"repo": "owner/two"}\n')
+    g2.write_text('{"repo": "Other/Three"}\n')
+    assert fresh.exclude_gold_repos([g1, g2]) == {"owner/one", "owner/two", "other/three"}
+
+
+def test_collector_writes_to_custom_paths_and_excludes_gold_repos(
+    tmp_path: Path, monkeypatch
+) -> None:
+    excluded_file = tmp_path / "old.jsonl"
+    excluded_file.write_text('{"repo": "Skip/Me"}\n')
+    gold_out = tmp_path / "extra.jsonl"
+    problems_out = tmp_path / "problems_extra.jsonl"
+    seen: list[str] = []
+
+    monkeypatch.setattr(fresh, "excluded_repos", lambda _: {"base/skip"})
+    monkeypatch.setattr(fresh, "list_repos", lambda _: ["Skip/Me", "base/skip", "Keep/Me"])
+
+    def fake_collect(repos, target, per_repo, seed, work_dir):
+        seen.extend(repos)
+        rec = {"instance_id": "Keep__Me-1", "repo": "Keep/Me"}
+        return [rec], {"Keep__Me-1": "opis"}, Counter(), 1
+
+    monkeypatch.setattr(fresh, "collect", fake_collect)
+    code = fresh.main(
+        [
+            "--target",
+            "1",
+            "--gold-path",
+            str(gold_out),
+            "--problems-path",
+            str(problems_out),
+            "--exclude-gold",
+            str(excluded_file),
+        ]
+    )
+    assert code == 0
+    assert seen == ["Keep/Me"]
+    assert fresh.load_statements(problems_out, gold_out) == {"Keep__Me-1": "opis"}
+    meta = json.loads(gold_out.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    assert meta["excluded_gold"] == ["old.jsonl"]
+    assert meta["excluded_repos"] == 2
+
+
+def test_fetch_pulls_resilient_retries_individually_and_skips_failing_repo(monkeypatch) -> None:
+    def fake_fetch(repos):
+        if len(repos) > 1 or repos == ["bad/repo"]:
+            raise fresh.FreshError("gh api graphql: HTTP 502")
+        return {repos[0]: [{"number": 1}]}
+
+    monkeypatch.setattr(fresh, "fetch_pulls", fake_fetch)
+    pulls, failed = fresh.fetch_pulls_resilient(["ok/one", "bad/repo", "ok/two"])
+    assert pulls == {"ok/one": [{"number": 1}], "ok/two": [{"number": 1}]}
+    assert failed == ["bad/repo"]
