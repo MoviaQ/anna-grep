@@ -21,6 +21,7 @@ from anna_grep.limits import AGENT_LIMITS, DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.tools import RepoTools
 from anna_grep.train.rollout import (
     ANSWER_PREFILL,
+    MAX_ANSWER_ATTEMPTS,
     RewardWeights,
     RolloutError,
     Sampled,
@@ -218,6 +219,74 @@ def test_napis_inny_niz_liczba_nie_jest_zgadywany(value: str) -> None:
 
 def test_prefill_zaczyna_sie_jak_w_llama_server() -> None:
     assert ANSWER_PREFILL.startswith(MODELS["minicpm5-2b-q4_k_s"].answer_prefill)
+
+
+GOOD_ITEM = '{"path": "src/app.py", "start_line": 3, "end_line": 6}'
+
+
+def _finish(items: str) -> str:
+    return f'{PREFILL}<param name="locations">[{items}]</param></function>' + END
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _finish('{"path": "src/app.py", "start_line": 3}'),
+        _finish('{"path": "src/app.py", "start_line": 1, "end_line": -1}'),
+        _finish('{"path": "src/app.py", "start_line": "3", "end_line": "6}'),
+        _finish('{"path": "src/app.py", "start_line": 3, "end_line": 6, "why": "x"}'),
+        _finish(", ".join([GOOD_ITEM] * 11)),
+        f'{PREFILL}<param name="locations">[{GOOD_ITEM}]</param>' + END,
+        f'{PREFILL}<param name="note">"x"</param></function>' + END,
+    ],
+)
+def test_odpowiedz_blokowana_przez_gramatyke_jest_losowana_ponownie(
+    tmp_path: Path, bad: str
+) -> None:
+    good = _finish(GOOD_ITEM)
+    episode, policy = _play(tmp_path, [bad, good])
+    assert episode.status == "ok"
+    assert episode.locations == [Location("src/app.py", 3, 6)]
+    assert _sampled_text(policy) == good
+    assert len(policy.trajectory.logprobs) == len(policy.trajectory.completion_ids)
+    assert (policy.trajectory.rejected_answers, policy.trajectory.blocked_answer) == (1, False)
+
+
+def test_ponowne_losowanie_w_kroku_tylko_odpowiedz_zachowuje_prefill(tmp_path: Path) -> None:
+    grep = '<function name="grep"><param name="pattern">x{}</param></function>' + END
+    bad = 'src/app.py", "start_line": 3}]</param></function>' + END
+    good = 'src/app.py", "start_line": 3, "end_line": 6}]</param></function>' + END
+    episode, policy = _play(tmp_path, [*(grep.format(i) for i in range(4)), bad, good])
+    assert episode.status == "ok"
+    assert decode(policy.trajectory.context).endswith(ANSWER_PREFILL + good)
+    assert bad not in decode(policy.trajectory.context)
+    assert policy.trajectory.rejected_answers == 1
+
+
+def test_po_limicie_prob_zla_odpowiedz_zostaje_i_jest_oznaczona(tmp_path: Path) -> None:
+    bad = _finish('{"path": "src/app.py", "start_line": 3}')
+    episode, policy = _play(tmp_path, [bad] * MAX_ANSWER_ATTEMPTS)
+    assert episode.status == "failed"
+    assert _sampled_text(policy) == bad
+    assert policy.trajectory.rejected_answers == MAX_ANSWER_ATTEMPTS - 1
+    assert policy.trajectory.blocked_answer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _finish('{"path": "src/app.py", "start_line": 6, "end_line": 3}'),
+        _finish('{"path": "nie/ma.py", "start_line": 1, "end_line": 2}'),
+        _finish('{"path": "src/app.py", "start_line": "3", "end_line": "6"}'),
+        _finish("{'path': 'src/app.py', 'start_line': 3, 'end_line': 6}"),
+    ],
+)
+def test_co_gramatyka_przepuszcza_albo_parser_czyta_tak_samo_nie_jest_losowane(
+    tmp_path: Path, answer: str
+) -> None:
+    _, policy = _play(tmp_path, [answer])
+    assert _sampled_text(policy) == answer
+    assert (policy.trajectory.rejected_answers, policy.trajectory.blocked_answer) == (0, False)
 
 
 def test_tekst_bez_wywolan() -> None:

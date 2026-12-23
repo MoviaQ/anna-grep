@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from anna_grep.agent.loop import (
+    FINISH,
     AssistantTurn,
     MalformedReply,
     PolicyError,
@@ -62,6 +63,8 @@ class Sampled:
 
 
 ANSWER_PREFILL = '<function name="finish"><param name="locations">[{"path": "'
+
+MAX_ANSWER_ATTEMPTS = 64
 
 Submit = Callable[[list[int]], Sampled]
 GenerateBatch = Callable[[list[list[int]]], list[Sampled]]
@@ -156,6 +159,37 @@ def parse_reply(text: str, tools: Sequence[dict[str, Any]]) -> tuple[str, list[T
     return text[: first.start()].strip(), calls
 
 
+def _conforms(value: Any, spec: dict[str, Any]) -> bool:
+    kind = spec["type"]
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return type(value) is int and value >= spec["minimum"]
+    if kind == "array":
+        return (
+            isinstance(value, list)
+            and len(value) <= spec["maxItems"]
+            and all(_conforms(item, spec["items"]) for item in value)
+        )
+    fields = spec["properties"]
+    return (
+        isinstance(value, dict)
+        and set(spec["required"]) <= value.keys() <= fields.keys()
+        and all(_conforms(v, fields[k]) for k, v in value.items())
+    )
+
+
+def grammar_blocks(text: str, tools: Sequence[dict[str, Any]]) -> bool:
+    if f'<function name="{FINISH}">' not in text:
+        return False
+    try:
+        _, calls = parse_reply(text, tools)
+    except MalformedReply:
+        return True
+    spec = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == FINISH)
+    return any(not _conforms(json.loads(c.arguments), spec) for c in calls if c.name == FINISH)
+
+
 def template_messages(messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Historia pętli w postaci dla szablonu: argumenty jako obiekt, nie napis JSON (D-045)."""
     out: list[dict[str, Any]] = []
@@ -187,6 +221,8 @@ class Trajectory:
     logprobs: list[float | None] = field(default_factory=list)
     has_logprobs: bool = True
     drift_turns: int = 0
+    rejected_answers: int = 0
+    blocked_answer: bool = False
 
     @property
     def context(self) -> list[int]:
@@ -244,6 +280,23 @@ class TokenPolicy:
         self.trajectory.add_context(self.encode(self._tail + full[len(base) :]))
         self._accounted = len(messages)
 
+    def _sample(
+        self, context: list[int], prefill: str, tools: list[dict[str, Any]]
+    ) -> tuple[Sampled, str, str]:
+        rejected = 0
+        while True:
+            sampled = self.submit(context)
+            if not sampled.ids:
+                raise RolloutError("silnik zwrócił pustą turę")
+            text = self.decode(sampled.ids)
+            end = next((token for token in END_TOKENS if text.endswith(token)), "")
+            blocked = grammar_blocks(prefill + text.removesuffix(end), tools)
+            if not blocked or rejected == MAX_ANSWER_ATTEMPTS - 1:
+                self.trajectory.rejected_answers += rejected
+                self.trajectory.blocked_answer |= blocked
+                return sampled, text, end
+            rejected += 1
+
     def __call__(
         self,
         messages: list[dict[str, Any]],
@@ -257,12 +310,8 @@ class TokenPolicy:
         context = self.trajectory.context
         if len(context) + self.max_tokens > self.max_context:
             raise PolicyError(f"kontekst {len(context)} tokenów nie mieści się w limicie")
-        sampled = self.submit(context)
-        if not sampled.ids:
-            raise RolloutError("silnik zwrócił pustą turę")
+        sampled, text, end = self._sample(context, prefill, tools)
         self.trajectory.add_sampled(sampled)
-        text = self.decode(sampled.ids)
-        end = next((token for token in END_TOKENS if text.endswith(token)), "")
         self._reply_text = prefill + text
         self._tail = "\n" if end == IM_END else f"{IM_END}\n"
         content, calls = parse_reply(prefill + text.removesuffix(end), tools)

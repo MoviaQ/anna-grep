@@ -878,3 +878,14 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Uwaga do pilota (D-060):** nagroda odniesienia 0,486 pochodzi ze starych narzędzi, więc z nowymi może być trochę inna.
 - **Zrobione (AG-018, PR #49):** `locate` w trybie agenta włącza `--grep-scope` i `--grep-rank`; `--mode rg` bez zmian.
 - **Nie sprawdzone:** inny `seed`, GPU.
+
+## D-063: Złe odpowiedzi w treningu losujemy od nowa, bez gramatyki w vLLM (AG-RL-1)
+
+- **Data:** 2026-12-23
+- **Uzupełnia:** D-060
+- **Przyczyny (pilot, 320 prób, 322 zapisane tury z `finish`):** 15 porażek = 10 „bez poprawnych pozycji” i 5 „nieczytelne”. Z 12 złych zapisów 11 gramatyka llama-server by zablokowała: 5 niedomkniętych cudzysłowów (`"53}]`), 5 pozycji bez `end_line` lub `start_line`, 1 `end_line: -1`. Jeden (`end_line` < `start_line`) i pozostałe porażki (np. zła ścieżka) gramatyka przepuszcza, więc w produkcie też są porażką.
+- **Decyzja:** turę z `finish` niezgodnym ze schematem narzędzia albo nieczytelnym losujemy od nowa (najwyżej 64 próby). Do sekwencji idzie tylko przyjęta, z logprobami modelu bez maski. Dziennik ma `rejected_answers` i `blocked_answer`.
+- **Czemu nie gramatyka:** TRL 1.20.0 w ścieżce `rollout_func` ustawia `sampling_mask = None`, więc logproby po odcięciu tokenów dałyby obciążoną poprawkę importance sampling; do tego parametry próbkowania w trybie `colocate` są wspólne dla wszystkich tur.
+- **Różnica wobec produktu:** to losowanie warunkowe całej tury, a gramatyka odcina tokeny po jednym, więc rozkłady nie są identyczne. Zapisy, które parser czyta na te same wartości (`"55"`, literał Pythona), zostają przyjęte jak w D-060.
+- **Limit prób:** pierwsza próba na GPU (L4, limit 8) miała 1 na 32 odpowiedzi nadal blokowaną (`pandas-52036`: 8 złych losowań z rzędu; 14 odrzuceń w 32 przebiegach). Błędy są skupione w pojedynczych kontekstach, więc limit to 64. To nie jest gwarancja: taki przypadek zostaje w dzienniku jako `blocked_answer`. Gwarancję dałaby gramatyka jako ostatnia próba z tokenami odpowiedzi poza stratą; nie zrobione.
+- **Próba na GPU 2026-12-23 (L4, A100 niedostępne, commit `e33e9a4`, limit 64):** 2 kroki przeszły, 32 przebiegi, 21 odrzuconych losowań (najwięcej 17 w jednym przebiegu), 0 blokowanych. Trening 416 s, szczyt 20,69 GB z 22. Na L4 potrzebne były `--vllm-memory 0.38` i `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`; przy domyślnych 0.3 vLLM nie startuje, przy 0.4 bez drugiej zmiennej brakło pamięci w 2. kroku.

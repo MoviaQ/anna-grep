@@ -115,6 +115,7 @@ def test_rollout_func_zwraca_pola_trl_i_zapisuje_dziennik(tmp_path: Path) -> Non
     rows = [json.loads(x) for x in (tmp_path / "rollouts.jsonl").read_text().splitlines()]
     assert [r["reward"] for r in rows] == [1.0, 0.0]
     assert {r["step"] for r in rows} == {3}
+    assert {(r["rejected_answers"], r["blocked_answer"]) for r in rows} == {(0, False)}
 
 
 @pytest.mark.parametrize("flag", ["grep_rank", "grep_scope"])
