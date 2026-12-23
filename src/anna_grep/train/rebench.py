@@ -22,10 +22,8 @@ import pyarrow.parquet as pq
 from unidiff import UnidiffParseError
 
 from anna_grep.harness.dataset import PINS, Task, fetch
-from anna_grep.harness.diff import parse_patch
-from anna_grep.harness.exclusions import exclusion_reason
 from anna_grep.harness.git_repo import GitError, GitRepo
-from anna_grep.harness.gold import MAX_SCORED_FILES, GoldError, build_record
+from anna_grep.harness.gold import MAX_SCORED_FILES, GoldError, build_record, plan_files
 from anna_grep.train.common import ROOT, TrainingDataError
 from anna_grep.train.rl_tasks import interleave
 
@@ -35,16 +33,52 @@ REBENCH_DATASET = "rebench"
 FRESH_GOLD_DEFAULT = ROOT / "eval" / "tasks" / "gold_fresh.jsonl"
 BLOB_LINE_LINK_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/blob/[^\s#]+#L\d+", re.IGNORECASE)
 MIN_STATEMENT_CHARS = 80
-PERMISSIVE_LICENSE_TOKENS = (
-    "mit",
-    "apache",
-    "bsd",
-    "isc",
-    "unlicense",
-    "zope public license",
-    "zpl",
-    "cc0",
-    "psf",
+DEFAULT_TRAIN_TARGET = 2000
+DEFAULT_VAL_TARGET = 150
+DEFAULT_MAX_PER_REPO = 10
+VAL_BUFFER_MULTIPLIER = 1.4
+PERMISSIVE_LICENSES = frozenset(
+    {
+        "3-clause bsd license",
+        "academic free license 3.0",
+        "apache 2.0 or bsd3",
+        "apache license 2.0",
+        "apache license 2.0 and mit license",
+        "apache license 2.0 or mit license",
+        "bsd",
+        'bsd 2-clause "simplified" license',
+        "bsd 2-clause license",
+        "bsd 3-clause",
+        'bsd 3-clause "new" or "revised" license',
+        "bsd 3-clause license",
+        'bsd 4-clause "original" or "old" license',
+        "bsd license",
+        "bsd license (3 clause)",
+        "bsd-2 license",
+        "bsd-2-clause",
+        "bsd-2-clause plus patent license",
+        "bsd-2-clause-patent",
+        "bsd-3",
+        "bsd-3 clause",
+        "bsd-3-clause",
+        "bsd3 license",
+        "cc0 1.0 universal",
+        "creative commons zero v1.0 universal",
+        "expat license",
+        "isc license",
+        "mit",
+        "mit license",
+        "mit no attribution",
+        "mit/apache-2.0 dual license",
+        "mit/x consortium license",
+        "modified bsd license",
+        "new bsd license",
+        "postgresql license",
+        "revised bsd license",
+        "simplified bsd 2-clause license",
+        "the unlicense",
+        "zope public license 2.1",
+    }
 )
 
 
@@ -112,8 +146,8 @@ def exclusion_reason_for_row(row: Mapping[str, Any], index: ExclusionIndex) -> s
 def is_permissive_license(license_name: str | None) -> bool:
     if not license_name or not license_name.strip():
         return False
-    lowered = license_name.casefold()
-    return any(token in lowered for token in PERMISSIVE_LICENSE_TOKENS)
+    normalized = re.sub(r"\s+", " ", license_name.strip().casefold())
+    return normalized in PERMISSIVE_LICENSES
 
 
 def has_github_line_link(statement: str) -> bool:
@@ -130,13 +164,15 @@ def _llm_scores(row: Mapping[str, Any]) -> tuple[int | None, int | None]:
     return llm.get("issue_text_score"), llm.get("difficulty_score")
 
 
-def scored_file_count(patch: str) -> int:
-    files = parse_patch(patch)
-    return sum(
-        1
-        for f in files
-        if f.old_path is not None and f.status != "added" and exclusion_reason(f.old_path) is None
+def scored_file_count(row: Mapping[str, Any]) -> int:
+    task = Task(
+        instance_id=str(row.get("instance_id") or ""),
+        repo=str(row.get("repo") or ""),
+        base_commit=str(row.get("base_commit") or ""),
+        patch=str(row.get("patch") or ""),
     )
+    scored, _ = plan_files(task)
+    return len(scored)
 
 
 def quality_reject_reason(row: Mapping[str, Any]) -> str | None:
@@ -155,9 +191,8 @@ def quality_reject_reason(row: Mapping[str, Any]) -> str | None:
         return "short_statement"
     if has_github_line_link(statement):
         return "github_line_link"
-    patch = str(row.get("patch") or "")
     try:
-        count = scored_file_count(patch)
+        count = scored_file_count(row)
     except UnidiffParseError:
         return "bad_diff"
     if not 1 <= count <= MAX_SCORED_FILES:
@@ -246,33 +281,39 @@ def verify_and_build_record(
 
     with tempfile.TemporaryDirectory(prefix="rebench-") as tmp:
         tmp_path = Path(tmp)
-        init = subprocess.run(
-            ["git", "init", "-q", "--bare", str(tmp_path)],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            init = subprocess.run(
+                ["git", "init", "-q", "--bare", str(tmp_path)],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, "init_timeout"
         if init.returncode != 0:
             return None, "git_init_failed"
-        fetch_proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(tmp_path),
-                "fetch",
-                "-q",
-                "--depth",
-                "1",
-                "--filter=blob:none",
-                url,
-                commit,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            fetch_proc = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(tmp_path),
+                    "fetch",
+                    "-q",
+                    "--depth",
+                    "1",
+                    "--filter=blob:none",
+                    url,
+                    commit,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, "fetch_timeout"
         if fetch_proc.returncode != 0:
             return None, "fetch_failed"
         git = GitRepo(tmp_path)
@@ -415,9 +456,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--cache", type=Path, default=ROOT / "eval" / "cache")
     parser.add_argument("--fresh-gold", type=Path, default=FRESH_GOLD_DEFAULT)
-    parser.add_argument("--train-target", type=int, default=1500)
-    parser.add_argument("--val-target", type=int, default=150)
-    parser.add_argument("--max-per-repo", type=int, default=10)
+    parser.add_argument("--train-target", type=int, default=DEFAULT_TRAIN_TARGET)
+    parser.add_argument("--val-target", type=int, default=DEFAULT_VAL_TARGET)
+    parser.add_argument("--max-per-repo", type=int, default=DEFAULT_MAX_PER_REPO)
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
@@ -445,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         index,
         max_per_repo=args.max_per_repo,
         val_target=args.val_target,
-        val_buffer_multiplier=1.4,
+        val_buffer_multiplier=VAL_BUFFER_MULTIPLIER,
         seed=args.seed,
     )
     log.info(
@@ -462,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
         dataset_label=pin.label,
         workers=args.workers,
     )
+    if len(val_records) < args.val_target:
+        raise TrainingDataError(f"rebench_val: gotowe {len(val_records)}, cel {args.val_target}")
     train_records, train_failures = build_split(
         train_pool,
         target=args.train_target,
@@ -469,11 +512,18 @@ def main(argv: list[str] | None = None) -> int:
         dataset_label=pin.label,
         workers=args.workers,
     )
+    if len(train_records) < args.train_target:
+        raise TrainingDataError(
+            f"rebench_train: gotowe {len(train_records)}, cel {args.train_target}"
+        )
     assert_disjoint(train_records, val_records, index)
 
     common_meta = {
         "dataset": pin.label,
         "dataset_key": REBENCH_DATASET,
+        "train_target": args.train_target,
+        "val_target": args.val_target,
+        "val_buffer_multiplier": VAL_BUFFER_MULTIPLIER,
         "max_per_repo": args.max_per_repo,
         "seed": args.seed,
         "filter_rejected": dict(sorted(filter_reasons.items())),
