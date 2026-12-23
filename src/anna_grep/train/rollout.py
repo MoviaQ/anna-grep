@@ -64,7 +64,7 @@ class Sampled:
 
 ANSWER_PREFILL = '<function name="finish"><param name="locations">[{"path": "'
 
-MAX_ANSWER_ATTEMPTS = 8
+MAX_ANSWER_ATTEMPTS = 64
 
 Submit = Callable[[list[int]], Sampled]
 GenerateBatch = Callable[[list[list[int]]], list[Sampled]]
