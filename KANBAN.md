@@ -21,6 +21,7 @@ Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
+| AG-018 | Włączyć zamrożony zestaw w `locate` | OpenCode | W toku |
 
 ## Gotowe do wzięcia
 
@@ -45,10 +46,6 @@ Zasady wspólne:
 - **Jedna zmiana na wariant**, za przełącznikiem domyślnie wyłączonym. Baseline `rg` (D-022) używa tego samego `RepoTools.grep`, więc jego wyniki muszą zostać identyczne.
 - **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
-
-| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
-|---|---|---|---|
-| AG-018 | Włączyć zamrożony zestaw w `locate` | 🟢 Łatwe | Po merge PR #46. [locate.py](src/anna_grep/locate.py) tworzy `RepoTools` bez `grep_scope` i `grep_rank`, więc użytkownik nie dostaje narzędzi z D-062. Włączyć je tylko w trybie agenta; `--mode rg` (D-022) bez zmian. |
 
 ## Backlog
 

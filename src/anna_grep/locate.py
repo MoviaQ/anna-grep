@@ -358,7 +358,12 @@ def _run_agent(
 ) -> LocateResult:
     """Wewnętrzna ścieżka agenta (używana też przez testy jednostkowe z własną `Policy`)."""
     try:
-        tools = RepoTools(root, options.limits or AGENT_LIMITS)
+        tools = RepoTools(
+            root,
+            options.limits or AGENT_LIMITS,
+            grep_scope=True,
+            grep_rank=True,
+        )
         episode = run_episode(
             policy, tools, query, options.budget, path_example=options.path_example
         )
