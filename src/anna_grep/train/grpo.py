@@ -26,6 +26,7 @@ import logging
 import shutil
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -67,7 +68,6 @@ from anna_grep.train.run_state import (
     compare_to_start,
     confirmed_drop,
     last_checkpoint,
-    measured_steps,
     read_rows,
     seal_checkpoint,
     write_rows,
@@ -277,7 +277,10 @@ class Validation:
 
     def measure(self, trainer: Any) -> list[str]:
         step = trainer.state.global_step
-        if step not in measured_steps(self.rows(step)):
+        rows = self.rows(step)
+        counts = Counter(r["instance_id"] for r in rows if r["step"] == step)
+        if counts != dict.fromkeys(self.rollouts.tasks, self.samples):
+            write_rows(self.rollouts.journal, [r for r in rows if r["step"] != step])
             started = time.perf_counter()
             prompts = [i for i in self.rollouts.tasks for _ in range(self.samples)]
             records: list[dict[str, Any]] = []
@@ -475,7 +478,8 @@ def main(argv: list[str] | None = None) -> int:
     if shutil.which("rg") is None:
         raise SystemExit("nie znaleziono `rg` (ripgrep) w PATH")
     journal = args.out / "rollouts.jsonl"
-    if journal.exists() and not args.resume:
+    validation_journal = args.out / "validation.jsonl"
+    if not args.resume and (journal.exists() or validation_journal.exists()):
         raise TrainingDataError(f"{args.out}: jest tu już przebieg, użyj innego --out")
     weights = RewardWeights(file=args.file_weight, line=1 - args.file_weight)
     arguments = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
@@ -494,7 +498,9 @@ def main(argv: list[str] | None = None) -> int:
 
     failed: dict[str, str] = previous.get("tasks_without_tree", {})
     tasks = [t for t in tasks if t.instance_id not in failed]
-    needed = min(args.max_steps * args.prompts_per_step, len(tasks))
+    needed = args.max_steps * args.prompts_per_step
+    if needed > len(tasks):
+        raise TrainingDataError(f"potrzeba {needed} różnych zadań, jest {len(tasks)}")
     statements = load_statements([*tasks, *val_tasks])
     val_ready, _ = prepare_tasks(val_tasks, statements, args.work_dir, len(val_tasks))
     ready, new_failed = prepare_tasks(tasks, statements, args.work_dir, needed)
@@ -504,8 +510,11 @@ def main(argv: list[str] | None = None) -> int:
         order = [r.task.instance_id for r in ready]
         check_same_order(rows, order, args.prompts_per_step, step)
         write_rows(journal, rows)
-        validation_journal = args.out / "validation.jsonl"
         write_rows(validation_journal, read_rows(validation_journal, step))
+    elif args.resume:
+        log.warning("%s: brak pełnego punktu kontrolnego, zaczynam od kroku 0", args.out)
+        journal.unlink(missing_ok=True)
+        validation_journal.unlink(missing_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
     meta: dict[str, Any] = {
         "settings": settings,

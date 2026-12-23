@@ -56,12 +56,17 @@ def checkpoint_step(checkpoint: Path) -> int:
     return int(checkpoint.name.removeprefix("checkpoint-"))
 
 
-def last_checkpoint(directory: Path) -> Path:
-    for checkpoint in sorted(directory.glob("checkpoint-*"), key=checkpoint_step, reverse=True):
+def last_checkpoint(directory: Path) -> Path | None:
+    found = sorted(directory.glob("checkpoint-*"), key=checkpoint_step, reverse=True)
+    for checkpoint in found:
         if _is_complete(checkpoint):
             return checkpoint
         log.warning("%s: pominięty, zapis niepełny", checkpoint)
-    raise TrainingDataError(f"{directory}: brak pełnego punktu kontrolnego, zacznij z nowym --out")
+    if len(found) > 1:
+        raise TrainingDataError(
+            f"{directory}: żaden z {len(found)} punktów kontrolnych nie jest pełny"
+        )
+    return None
 
 
 def read_rows(path: Path, max_step: int) -> list[dict[str, Any]]:

@@ -118,6 +118,7 @@ def test_wznowiony_trening_konczy_z_tymi_samymi_wagami(tmp_path: Path) -> None:
     halfway = _weights(parts)
     trainer, validation = _trainer(tmp_path, parts, 4)
     checkpoint = last_checkpoint(parts / "checkpoints")
+    assert checkpoint is not None
     assert checkpoint.name == "checkpoint-2"
     run_training(trainer, parts, validation, checkpoint)
 

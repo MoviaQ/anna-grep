@@ -155,35 +155,42 @@ def argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     record, _ = make_synthetic_task(tmp_path / "tree")
     tasks = tmp_path / "tasks.jsonl"
     label = PINS["swegym"].label
-    row = {**record, "base_commit": "a" * 40, "dataset": label}
-    tasks.write_text(json.dumps(row) + "\n", "utf-8")
+    rows = [
+        {**record, "instance_id": f"t{i}", "base_commit": "a" * 40, "dataset": label}
+        for i in range(2)
+    ]
+    write_rows(tasks, rows)
     monkeypatch.setattr(
         grpo, "load_verified_index", lambda _: VerifiedIndex(frozenset(), frozenset({"x/y"}))
     )
-    monkeypatch.setattr(grpo, "problem_statements", lambda _: {record["instance_id"]: "opis"})
+    monkeypatch.setattr(grpo, "problem_statements", lambda _: {"t0": "opis", "t1": "opis"})
     monkeypatch.setattr(
         grpo, "prepare_tasks", lambda tasks, st, work, n: prepare_tasks(
             tasks, st, work, n, checkout_fn=lambda *_: tmp_path / "tree"
         )
     )  # fmt: skip
     digest = hashlib.sha256(tasks.read_bytes()).hexdigest()
-    return ["--tasks", str(tasks), "--tasks-sha256", digest, "--out", str(tmp_path / "out")]
+    steps = ["--max-steps", "2", "--prompts-per-step", "1"]
+    return ["--tasks", str(tasks), "--tasks-sha256", digest, "--out", str(tmp_path / "out"), *steps]
 
 
 def test_prepare_only_zapisuje_meta_bez_gpu(argv: list[str], tmp_path: Path) -> None:
     assert main([*argv, "--prepare-only"]) == 0
     meta = json.loads((tmp_path / "out" / "grpo.meta.json").read_text())
-    assert meta["tasks_used"] == 1
+    assert meta["tasks_used"] == 2
     assert meta["settings"]["reward_weights"] == {"file": 0.5, "line": 0.5}
 
 
-def test_main_odmawia_innych_danych_i_nadpisania(argv: list[str], tmp_path: Path) -> None:
+@pytest.mark.parametrize("journal", ["rollouts.jsonl", "validation.jsonl"])
+def test_main_odmawia_innych_danych_i_nadpisania(
+    argv: list[str], tmp_path: Path, journal: str
+) -> None:
     bad = [*argv]
     bad[3] = "0" * 64
     with pytest.raises(TrainingDataError, match="oczekiwana"):
         main(bad)
     (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "rollouts.jsonl").touch()
+    (tmp_path / "out" / journal).touch()
     with pytest.raises(TrainingDataError, match="użyj innego --out"):
         main(argv)
 
@@ -216,7 +223,7 @@ def _resume_dir(argv: list[str], tmp_path: Path, step: int) -> Path:
     checkpoint.mkdir(parents=True)
     (checkpoint / "adapter_model.safetensors").write_bytes(b"wagi")
     seal_checkpoint(checkpoint)
-    rows = [{"step": s, "instance_id": "synthetic__step-1"} for s in range(step + 1)]
+    rows = [{"step": s, "instance_id": f"t{s}"} for s in range(step + 1)]
     write_rows(out / "rollouts.jsonl", rows)
     return out
 
@@ -229,14 +236,14 @@ def test_wznowienie_przycina_dziennik_i_uruchamia_od_punktu(
 
     def train(*args: Any) -> dict[str, Any]:
         seen.append(args[-1])
-        return {"to_step": 20}
+        return {"to_step": 2}
 
     monkeypatch.setattr(grpo, "_train", train)
     assert main([*argv, "--resume"]) == 0
     assert seen == [out / "checkpoints" / "checkpoint-1"]
     assert [r["step"] for r in read_rows(out / "rollouts.jsonl", 99)] == [0]
     meta = json.loads((out / "grpo.meta.json").read_text())
-    assert [(r["from_step"], r["to_step"]) for r in meta["runs"]] == [(1, 20)]
+    assert [(r["from_step"], r["to_step"]) for r in meta["runs"]] == [(1, 2)]
 
 
 def test_wznowienie_odmawia_innych_ustawien_i_konca(argv: list[str], tmp_path: Path) -> None:
@@ -245,6 +252,35 @@ def test_wznowienie_odmawia_innych_ustawien_i_konca(argv: list[str], tmp_path: P
         main([*argv, "--resume", "--lr", "0.1"])
     with pytest.raises(TrainingDataError, match="już na końcu"):
         main([*argv, "--resume", "--max-steps", "1"])
+
+
+def test_przerwanie_przed_pierwszym_punktem_zaczyna_od_zera(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    (out / "checkpoints" / "checkpoint-1").mkdir(parents=True)
+    for name in ("rollouts.jsonl", "validation.jsonl"):
+        write_rows(out / name, [{"step": 0, "instance_id": "t0"}])
+    monkeypatch.setattr(grpo, "_train", lambda *args: {"checkpoint": args[-1]})
+    assert main([*argv, "--resume"]) == 0
+    meta = json.loads((out / "grpo.meta.json").read_text())
+    assert [(r["from_step"], r["checkpoint"]) for r in meta["runs"]] == [(0, None)]
+    assert read_rows(out / "rollouts.jsonl", 99) == read_rows(out / "validation.jsonl", 99) == []
+
+
+def test_main_odmawia_za_malo_zadan(argv: list[str]) -> None:
+    with pytest.raises(TrainingDataError, match="potrzeba 3 różnych zadań, jest 2"):
+        main([*argv, "--max-steps", "3"])
+
+
+def test_urwany_pomiar_jest_powtarzany_w_calosci(tmp_path: Path) -> None:
+    replies = [FINISH] * 2
+    rollouts = _rollouts(tmp_path, replies)
+    write_rows(rollouts.journal, [{"step": 0, "instance_id": "t0", "reward": 0.0}])
+    trainer = SimpleNamespace(state=SimpleNamespace(global_step=0))
+    Validation(rollouts, samples=2).measure(trainer)
+    assert [r["reward"] for r in read_rows(rollouts.journal, 0)] == [1.0, 1.0]
+    assert replies == []
 
 
 def test_walidacja_mierzy_raz_i_zglasza_spadek_po_dwoch_pomiarach(tmp_path: Path) -> None:

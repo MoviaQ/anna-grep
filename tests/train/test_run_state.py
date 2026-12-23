@@ -37,9 +37,12 @@ def test_najnowszy_pelny_punkt_kontrolny(tmp_path: Path) -> None:
     assert last_checkpoint(tmp_path) == good
 
 
-def test_brak_punktu_kontrolnego_to_blad(tmp_path: Path) -> None:
+def test_urwany_pierwszy_zapis_to_brak_punktu_a_wiecej_to_blad(tmp_path: Path) -> None:
+    assert last_checkpoint(tmp_path / "brak") is None
     _checkpoint(tmp_path, 10, sealed=False)
-    with pytest.raises(TrainingDataError, match="brak pełnego punktu"):
+    assert last_checkpoint(tmp_path) is None
+    _checkpoint(tmp_path, 20, sealed=False)
+    with pytest.raises(TrainingDataError, match="żaden z 2 punktów"):
         last_checkpoint(tmp_path)
 
 
