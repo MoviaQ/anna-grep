@@ -17,7 +17,8 @@ bez gramatyki pisze `[{'path': …}]` i `False`, bo tak renderuje je szablon cza
 - w kroku tylko-odpowiedź prefill obejmuje cały początek, na którym gramatyka nie zostawia
   wyboru (`ANSWER_PREFILL`), więc model kończy odpowiedź w JSON, jak w produkcie;
 - `parse_reply` przyjmuje też literał Pythona. Wywołania, którego nie da się odczytać w żadnym
-  z tych zapisów, nie zgadujemy: to `MalformedReply`, czyli strata tury albo nagroda 0.
+  z tych zapisów, nie zgadujemy: to `MalformedReply`, czyli strata tury albo nagroda 0;
+- liczba całkowita w cudzysłowie (`"55"`) to liczba (`_integers`).
 
 Moduł nie importuje PyTorcha ani TRL, więc testy biegną w CI.
 """
@@ -78,16 +79,21 @@ _CDATA_OPEN, _CDATA_CLOSE = "<![CDATA[", "]]>"
 _PARAM_CLOSE = "</param>"
 
 
-def _string_params(tools: Sequence[dict[str, Any]]) -> dict[str, set[str]]:
-    """Parametry typu `string` dla każdego narzędzia: ich wartości nie są JSON-em."""
-    return {
-        t["function"]["name"]: {
-            key
-            for key, spec in t["function"]["parameters"]["properties"].items()
-            if spec.get("type") == "string"
-        }
-        for t in tools
-    }
+def _integers(value: Any, spec: dict[str, Any]) -> Any:
+    """Napis z samych cyfr tam, gdzie schemat chce liczby całkowitej, jako liczba.
+
+    MiniCPM5 bez gramatyki pisze czasem `"start_line": "55"`. Gramatyka llama-server dopuszcza
+    w tym miejscu tylko 55, więc w produkcie ta sama odpowiedź jest poprawna.
+    """
+    kind = spec.get("type")
+    if kind == "integer" and isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        return int(value)
+    if kind == "array" and isinstance(value, list):
+        return [_integers(item, spec["items"]) for item in value]
+    if kind == "object" and isinstance(value, dict):
+        fields = spec["properties"]
+        return {k: _integers(v, fields.get(k, {})) for k, v in value.items()}
+    return value
 
 
 def _param_value(text: str, pos: int) -> tuple[str, int]:
@@ -132,7 +138,7 @@ def parse_reply(text: str, tools: Sequence[dict[str, Any]]) -> tuple[str, list[T
     first = _CALL_OPEN.search(text)
     if first is None:
         return text.strip(), []
-    strings = _string_params(tools)
+    schemas = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in tools}
     calls: list[ToolCall] = []
     match: re.Match[str] | None = first
     while match is not None:
@@ -141,10 +147,11 @@ def parse_reply(text: str, tools: Sequence[dict[str, Any]]) -> tuple[str, list[T
         while (param := _PARAM_OPEN.match(text, pos)) is not None:
             key = param.group(1)
             raw, pos = _param_value(text, param.end())
-            if name not in strings or key in strings[name]:
+            spec = schemas[name].get(key, {}) if name in schemas else {"type": "string"}
+            if spec.get("type") == "string":
                 args[key] = raw
                 continue
-            args[key] = _literal(f"{name}.{key}", raw)
+            args[key] = _integers(_literal(f"{name}.{key}", raw), spec)
         close = _CALL_CLOSE.match(text, pos)
         if close is None:
             raise MalformedReply(f"niedomknięte wywołanie {name!r}")

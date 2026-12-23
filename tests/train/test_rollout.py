@@ -196,6 +196,30 @@ def test_literal_pythona_z_szablonu_jest_przyjmowany() -> None:
     }
 
 
+def test_liczba_zapisana_jako_napis_jest_liczba() -> None:
+    """Zmierzone na L4: `"start_line": "55"`; gramatyka llama-server dopuszcza tylko 55."""
+    text = (
+        '<function name="read"><param name="path">12</param><param name="start_line">"3"</param>'
+        '</function><function name="finish"><param name="locations">'
+        '[{"path": "7", "start_line": "55", "end_line": "162"}]</param></function>'
+    )
+    _, calls = parse_reply(text, TOOL_SPECS)
+    assert json.loads(calls[0].arguments) == {"path": "12", "start_line": 3}
+    assert json.loads(calls[1].arguments) == {
+        "locations": [{"path": "7", "start_line": 55, "end_line": 162}]
+    }
+
+
+@pytest.mark.parametrize("value", ['"55-60"', '" 55"', '"-5"', '"٥"', '""', "5.0", "true"])
+def test_napis_inny_niz_liczba_nie_jest_zgadywany(value: str) -> None:
+    text = (
+        '<function name="finish"><param name="locations">'
+        f'[{{"path": "a.py", "start_line": {value}, "end_line": 9}}]</param></function>'
+    )
+    _, calls = parse_reply(text, TOOL_SPECS)
+    assert json.loads(calls[0].arguments)["locations"][0]["start_line"] == json.loads(value)
+
+
 def test_prefill_zaczyna_sie_jak_w_llama_server() -> None:
     assert ANSWER_PREFILL.startswith(MODELS["minicpm5-2b-q4_k_s"].answer_prefill)
 
