@@ -41,7 +41,6 @@ from anna_grep.limits import AGENT_LIMITS
 from anna_grep.tools import RepoTools
 from anna_grep.train.common import (
     ROOT,
-    TRAIN_DATASET,
     TrainingDataError,
     TrainingTask,
     check_no_leak,
@@ -75,6 +74,22 @@ class ReadyTask:
     task: TrainingTask
     statement: str
     tree: Path
+
+
+TRAIN_DATASETS = ("swegym", "rebench")
+
+
+def load_statements(datasets: Sequence[str] = TRAIN_DATASETS) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    for key in datasets:
+        for instance_id, text in problem_statements(key).items():
+            existing = merged.get(instance_id)
+            if existing is not None and existing != text:
+                raise TrainingDataError(
+                    f"{instance_id}: sprzeczne treści zgłoszenia między zbiorami"
+                )
+            merged[instance_id] = text
+    return merged
 
 
 def prepare_tasks(
@@ -350,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     tasks = load_training_tasks(args.tasks)
     check_no_leak(tasks, load_verified_index(args.cache))
     needed = min(args.max_steps * args.prompts_per_step, len(tasks))
-    ready, failed = prepare_tasks(tasks, problem_statements(TRAIN_DATASET), args.work_dir, needed)
+    ready, failed = prepare_tasks(tasks, load_statements(), args.work_dir, needed)
     args.out.mkdir(parents=True, exist_ok=True)
     meta: dict[str, Any] = {
         "base": {"repo": HF_REPO, "revision": HF_REVISION},

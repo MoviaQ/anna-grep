@@ -186,3 +186,22 @@ def test_main_odmawia_bez_ripgrepa(argv: list[str], monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(grpo.shutil, "which", lambda _: None)
     with pytest.raises(SystemExit, match="ripgrep"):
         main(argv)
+
+
+def test_load_statements_laczy_oba_zbiory_i_wykrywa_konflikt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = {
+        "swegym": {"gym-1": "opis gym"},
+        "rebench": {"rb-1": "opis rebench"},
+    }
+    monkeypatch.setattr(grpo, "problem_statements", lambda key: data[key])
+    assert grpo.load_statements() == {"gym-1": "opis gym", "rb-1": "opis rebench"}
+
+    conflict = {
+        "swegym": {"same-1": "a"},
+        "rebench": {"same-1": "b"},
+    }
+    monkeypatch.setattr(grpo, "problem_statements", lambda key: conflict[key])
+    with pytest.raises(TrainingDataError, match="sprzeczne"):
+        grpo.load_statements()

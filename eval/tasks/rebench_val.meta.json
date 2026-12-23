@@ -1,0 +1,61 @@
+{
+  "dataset": "nebius/SWE-rebench@89cdfbab",
+  "dataset_key": "rebench",
+  "train_target": 2000,
+  "val_target": 150,
+  "val_buffer_multiplier": 1.4,
+  "max_per_repo": 10,
+  "seed": 0,
+  "filter_rejected": {
+    "bad_difficulty_score": 9,
+    "bad_issue_text_score": 1538,
+    "excluded_instance_id": 78,
+    "excluded_repo": 279,
+    "excluded_repo_name": 7,
+    "github_line_link": 628,
+    "ineligible_file_count": 28,
+    "missing_license": 94,
+    "non_permissive_license": 2,
+    "over_repo_cap": 747,
+    "short_statement": 11
+  },
+  "no_signal_filter": "not_applied_no_rollouts",
+  "split": "rebench_val",
+  "tasks": 150,
+  "repos": 76,
+  "build_rejected": {
+    "fetch_failed": 2
+  },
+  "quality": {
+    "issue_text_score": {
+      "0": 74,
+      "1": 76
+    },
+    "difficulty_score": {
+      "0": 44,
+      "1": 67,
+      "2": 37,
+      "3": 2
+    },
+    "scored_files": {
+      "1": 99,
+      "2": 36,
+      "3": 9,
+      "4": 3,
+      "5": 3
+    },
+    "max_tasks_per_repo": 2,
+    "top_licenses": {
+      "MIT License": 76,
+      "Apache License 2.0": 37,
+      "BSD 3-Clause \"New\" or \"Revised\" License": 13,
+      "BSD 2-Clause \"Simplified\" License": 6,
+      "Zope Public License 2.1": 4,
+      "BSD-3-Clause": 4
+    },
+    "statement_len_min": 111,
+    "statement_len_median": 754,
+    "statement_len_max": 16018
+  },
+  "sha256": "4d71a08c8d6edfe9f1fc9e4a0837efb736d7f2134f0f744cb1960bb803a2736a"
+}

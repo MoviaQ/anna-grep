@@ -39,7 +39,6 @@ Kolejność zaakceptowana przez Macieja 2026-12-23. Stan: pilot 20 kroków na A1
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-RL-2 | 1000–2000 nowych zadań z `nebius/SWE-rebench` | 🔴 Trudne | Bez blokad, praca na Macu. Zbiór: 21 336 zadań, w tym 6542 w `filtered`, CC-BY-4.0, rewizja `89cdfba` (2026-12-23); kolumny m.in. `license_name` i oceny jakości zgłoszenia w `meta.llm_score`. Przypiąć w [dataset.py](src/anna_grep/harness/dataset.py) z sumą sha256. Najwyżej kilkanaście zadań z projektu. Bez projektów z SWE-bench Verified, SWE-Gym i `fresh`, także pod nową nazwą na GitHubie. **Odłożyć 100–200 zadań z osobnych projektów** do pomiaru w trakcie treningu; `fresh` do tego nie służy. [grpo.py](src/anna_grep/train/grpo.py) czyta dziś treści zgłoszeń tylko z SWE-Gym (`TRAIN_DATASET`), musi umieć oba zbiory. Dla nowych zadań nie ma zapisanych przebiegów, więc filtr „bez sygnału” z [rl_tasks.py](src/anna_grep/train/rl_tasks.py) wymaga przebiegów na Macu albo świadomej rezygnacji z niego. |
 | AG-RL-3 | Jeden poważny trening GRPO na obu zbiorach | 🔴 Trudne | Po AG-RL-1 i AG-RL-2. **Koszt w USD do akceptacji Macieja przed startem.** Punkt odniesienia: 45 s na krok (2 zadania), A100 z dużą ilością RAM to 13,1 jednostki/h, więc 667 zadań to ok. 55 jednostek, a 2000 ok. 165 (ok. 16 USD). **Maciej nie chce opcji „Duża ilość pamięci RAM”** (używamy ok. 6 GB); sprawdzić, czy przy A100 da się ją wyłączyć i jaka jest wtedy stawka. Tańsza L4 (ok. 1,7 jednostki/h, ok. 200 s na krok) jest na styk z pamięcią: do sprawdzenia `vllm_enable_sleep_mode`. Zapis punktów kontrolnych i wyników na Dysk w trakcie, wznawianie po przerwaniu. Co ustaloną liczbę kroków pomiar na odłożonych projektach; przerwać, gdy F1 spada. |
 
 ### 🔧 Nakładka na `grep`: lepsze wyniki narzędzi dla modelu
@@ -68,6 +67,7 @@ Zasady wspólne:
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
 | AG-RL-1 | Zapis odpowiedzi w treningu taki jak w produkcie | Claude Code | PR #50; próba 2 kroków na L4: 0 zablokowanych z 32 (D-063). |
+| AG-RL-2 | 2000 nowych zadań z `nebius/SWE-rebench` + 150 walidacyjnych | Antigravity | Gałąź `feat/ag-rl-2-rebench`, PR #51; przypięty `nebius/SWE-rebench@89cdfbab` (`filtered`, sha256 `b2f03721...`) w [dataset.py](src/anna_grep/harness/dataset.py); [rebench.py](src/anna_grep/train/rebench.py) z filtrami przecieków (również po nazwie repo), licencji (jawna lista `PERMISSIVE_LICENSES`), `llm_score`, linków `blob/...#L...` i `plan_files` (1–5 plików `.py`); `load_statements()` w [grpo.py](src/anna_grep/train/grpo.py) dla `swegym` i `rebench`. Zbudowane: [rebench_train.jsonl](eval/tasks/rebench_train.jsonl) (2000 zadań, 1223 repo, maks. 3/repo, sha256 `c2eced02...`) i [rebench_val.jsonl](eval/tasks/rebench_val.jsonl) (150 zadań, 76 rozłącznych repo, sha256 `4d71a08c...`). Bez filtra `no_signal` (brak przebiegów na Macu). |
 
 ## Gotowe
 
