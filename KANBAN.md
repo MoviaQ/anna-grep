@@ -21,7 +21,6 @@ Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
-| AG-018 | Włączyć zamrożony zestaw w `locate` | OpenCode | W toku |
 
 ## Gotowe do wzięcia
 
@@ -66,6 +65,7 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
+| AG-018 | Włączyć zamrożony zestaw w `locate` | OpenCode | PR #49, commit `0a23cfb`; `_run_agent` tworzy `RepoTools` z `grep_scope=True` i `grep_rank=True` (D-062), `--mode rg` bez zmian; `uv run pytest tests/test_locate.py -q`: 40 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 803 passed, 1 deselected, pokrycie 89,48%; `ruff`, `ruff format`, `pyright --warnings` OK; przegląd `PASS` (Thermo-nuclear na `0a23cfb`). |
 | AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46, squash `8e372f2`; zmierzone, nie wchodzi do AG-015 (D-061) |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | PR #46, squash `8e372f2`; zestaw `--grep-scope --grep-rank` zamrożony (D-062) |
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | Maciej / agenci | PR #44, squash `b075d18`; przełącznik `--grep-scope`. Na 170 zadaniach ([wyniki](eval/results/ag-017/README.md)) F1 plików +0,035 [+0,010; +0,061], F1 linii +0,013 [-0,012; +0,036]: **wchodzi do AG-015** (D-061). |
