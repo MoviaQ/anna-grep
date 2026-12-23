@@ -139,9 +139,6 @@ def test_schemat_nie_liczy_nazw_pol_z_promptu_systemowego() -> None:
     assert not gate.ok
 
 
-# --- ścieżki zależne od bibliotek zewnętrznych i CLI (atrapy) ----------------------------
-
-
 def test_arch_nieznana_konfiguracja() -> None:
     gate = evaluate_architecture(
         model_type="unknown_type",
@@ -358,7 +355,6 @@ def test_main_zapisuje_raport_i_zwraca_kod_wyjscia(
     assert "INFO  template-history-str" in stdout
     assert "Wagi modelu: 2 plik(ów)" in stdout
 
-    # Zablokowana bramka -> kod 1; błąd pobierania rozmiaru wag nie przerywa raportu.
     monkeypatch.setattr(trl_check, "probe_trl", lambda: (Gate("trl-api", False, "brak"), {}))
 
     def fail_weights(_repo: str) -> dict[str, Any]:

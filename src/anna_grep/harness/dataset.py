@@ -50,8 +50,6 @@ PINS = {
         file="data/test-00000-of-00001.parquet",
         sha256="438e281d80587aa7be470896ce410557002fde02d2ceee3e099331d308f62dd3",
     ),
-    # Zbiór treningowy (D-005): 2438 zadań z 11 repozytoriów, licencja MIT (karta zbioru).
-    # Rewizja z API Hub 2026-12-14; sha256 policzony z pobranego pliku (43 644 473 B).
     "swegym": DatasetPin(
         name="SWE-Gym/SWE-Gym",
         revision="bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb",
@@ -81,8 +79,6 @@ def _download(pin: DatasetPin, target: Path) -> None:
     try:
         with urllib.request.urlopen(pin.url, timeout=120) as response:
             partial.write_bytes(response.read())
-        # Sprawdzamy przed przeniesieniem: zła kopia nigdy nie trafia pod docelową nazwę,
-        # więc następne uruchomienie pobierze plik od nowa zamiast utknąć na złej kopii.
         verify_sha256(partial, pin.sha256)
         partial.replace(target)
     finally:
@@ -97,8 +93,6 @@ def fetch(pin: DatasetPin, cache_dir: Path) -> Path:
     try:
         verify_sha256(target, pin.sha256)
     except DatasetError:
-        # Uszkodzony wpis cache (przerwany zapis, podmiana) nie może blokować na stałe:
-        # usuwamy go i pobieramy raz jeszcze. Zła treść z serwera nadal kończy się błędem.
         target.unlink()
         _download(pin, target)
         verify_sha256(target, pin.sha256)

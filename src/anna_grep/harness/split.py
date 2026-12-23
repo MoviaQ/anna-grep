@@ -10,7 +10,6 @@ from collections.abc import Iterable
 from fractions import Fraction
 
 SPLIT_SIZES = {"dev-tune": 50, "dev-select": 100, "test": 350}
-# Ziarno to data decyzji D-026. Zmiana ziarna zmienia podział, więc wymaga nowego wpisu.
 SEED = 20261207
 
 

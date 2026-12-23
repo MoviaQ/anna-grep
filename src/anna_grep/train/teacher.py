@@ -57,23 +57,18 @@ from anna_grep.train.tasks import load_verified_index
 
 log = logging.getLogger("teacher")
 BASE_URL = "https://router.huggingface.co/v1"
-# Tylko wagi na licencji MIT albo Apache-2.0 (D-010).
 TEACHERS = {
     "deepseek-v4.1-flash": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
     "glm-5.3-flash": "zai-org/GLM-5.3-Flash",
     "mimo-v2.6-flash": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
     "qwen4-35b": "Qwen/Qwen4-35B-A3B",
 }
-# Dostawca jest przypięty, bo różni dostawcy podają różne kwantyzacje.
 PROVIDER = "deepinfra"
-MAX_TOKENS = 8192  # razem z rozumowaniem, które nie trafia do historii
+MAX_TOKENS = 8192
 ATTEMPTS = 4
 RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
-# Odrzucone jest samo zapytanie (np. za długi kontekst): dotyczy zadania, nie całego API.
 REJECTED_STATUS = frozenset({400, 413, 422})
-# Inny powód zakończenia (np. brak zasobów) to awaria dostawcy, nie odpowiedź modelu.
 MODEL_FINISH_REASONS = frozenset({None, "stop", "tool_calls", "length", "eos"})
-# Przekierowanie wysłałoby token pod inny adres, więc 3xx to błąd.
 _OPENER = urllib.request.build_opener(NoRedirectHandler)
 
 
@@ -109,7 +104,7 @@ class Price:
         try:
             return (prompt_tokens * self.input + completion_tokens * self.output) / 1e6
         except OverflowError:
-            return math.inf  # wywołujący traktuje to jak brak wiarygodnej kwoty
+            return math.inf
 
 
 def _number(value: Any) -> TypeGuard[int | float]:
@@ -304,7 +299,6 @@ class TeacherPolicy:
                 "max_tokens": MAX_TOKENS,
             }
         ).encode()
-        # Token ma co najmniej jeden bajt, więc liczba bajtów to górna granica wejścia.
         worst_case = self.price.cost(len(body), MAX_TOKENS)
         error = ""
         for attempt in range(ATTEMPTS):
@@ -321,12 +315,8 @@ class TeacherPolicy:
             with self.ledger.hold(worst_case) as claim:
                 try:
                     with self.open_url(request, timeout=self.timeout) as response:
-                        # Token wycinamy przed parsowaniem: komunikat błędu jest przycinany i
-                        # połówki tokenu nie dałoby się już znaleźć.
                         payload = json.loads(self._redact(response.read().decode("utf-8-sig")))
                 except urllib.error.HTTPError as exc:
-                    # 4xx to odmowa przed generowaniem. Przy 408 i 5xx dostawca mógł już policzyć
-                    # odpowiedź, więc zostaje najgorszy przypadek.
                     billed = worst_case if exc.code == 408 or exc.code >= 500 else 0.0
                     claim.settle(billed, note=f"HTTP {exc.code}")
                     try:
@@ -341,7 +331,6 @@ class TeacherPolicy:
                     log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
                     continue
                 except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
-                    # Odpowiedź mogła powstać i zostać policzona, więc liczymy najgorszy przypadek.
                     error = self._redact(f"{type(exc).__name__}: {exc}")
                     claim.settle(worst_case, note=error)
                     log.warning("próba %d/%d: %s", attempt + 1, ATTEMPTS, error)
@@ -353,17 +342,14 @@ class TeacherPolicy:
         try:
             turn = parse_response(payload)
         except PolicyError as exc:
-            # Zapytanie poszło, więc kosztuje; zła odpowiedź 200 to awaria API, nie błąd modelu.
             reason = str(exc)
             claim.settle(worst_case, note=f"zła odpowiedź: {reason}")
             if _has_tool_calls(payload):
-                # Model odpowiedział, ale wywołanie jest nie do użycia: dotyczy tego zadania.
                 raise TaskRejected(f"zepsute wywołanie narzędzia: {reason}") from None
             raise TeacherAbort(f"nieoczekiwana odpowiedź API: {reason}") from None
         if turn.finish_reason not in MODEL_FINISH_REASONS:
             note = f"dostawca zakończył odpowiedź: {turn.finish_reason}"
             claim.settle(worst_case, note=note)
-            # Filtr treści dotyczy tego zadania i przy wznowieniu zadziałałby znowu.
             if turn.finish_reason == "content_filter":
                 raise TaskRejected(note)
             raise TeacherAbort(note)
@@ -372,7 +358,6 @@ class TeacherPolicy:
             raise TeacherAbort("odpowiedź bez liczby tokenów, nie da się policzyć kosztu")
         cost = self.price.cost(turn.prompt_tokens, turn.completion_tokens)
         reported = payload["usage"].get("cost")
-        # Gdy dostawca podaje wyższą kwotę niż wynika z tokenów, liczymy jego.
         if _number(reported):
             cost = max(cost, reported)
         if not math.isfinite(cost):
@@ -383,7 +368,6 @@ class TeacherPolicy:
             completion_tokens=turn.completion_tokens,
             reported_usd=reported,
         )
-        # Kwota wyższa niż rezerwacja mogła przebić limit: zapisana, ale przebieg nie jest udany.
         if self.ledger.spent > self.ledger.max_usd:
             raise TeacherAbort(
                 f"limit {self.ledger.max_usd} USD przekroczony: wydano {self.ledger.spent:.4f}"

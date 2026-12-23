@@ -46,7 +46,6 @@ from anna_grep.harness.scoring import GoldTask, score_task
 from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.train.sft import IM_END, Encode, Render
 
-# Oba tokeny z `eos_token_id` w konfiguracji MiniCPM5; llama-server też kończy na nich turę.
 END_TOKENS = (IM_END, "</s>")
 
 
@@ -62,15 +61,11 @@ class Sampled:
     logprobs: Sequence[float | None] | None = None
 
 
-# Gramatyka llama.cpp po `<function name="finish">` (D-038) dopuszcza tylko ten ciąg albo pustą
-# listę, która i tak jest porażką. Model nic tu nie wybiera, więc tokeny są poza maską straty.
 ANSWER_PREFILL = '<function name="finish"><param name="locations">[{"path": "'
 
 Submit = Callable[[list[int]], Sampled]
 GenerateBatch = Callable[[list[list[int]]], list[Sampled]]
 
-
-# --- odczyt wywołań -----------------------------------------------------------------------
 
 _CALL_OPEN = re.compile(r'<function name="([^"]*)">')
 _PARAM_OPEN = re.compile(r'\s*<param name="([^"]*)">')
@@ -114,7 +109,7 @@ def _param_value(text: str, pos: int) -> tuple[str, int]:
 def _python_literal(where: str, raw: str) -> Any:
     try:
         value = ast.literal_eval(raw.strip())
-        json.dumps(value)  # np. zbiór albo bajty: literał Pythona, ale nie argument narzędzia
+        json.dumps(value)
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError) as exc:
         raise MalformedReply(f"{where}: ani JSON, ani literał Pythona ({exc})") from None
     return value
@@ -182,9 +177,6 @@ def template_messages(messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
-# --- zapis tokenów ------------------------------------------------------------------------
-
-
 @dataclass
 class Trajectory:
     """Jeden przebieg jako sekwencja tokenów dla trenera."""
@@ -228,8 +220,8 @@ class TokenPolicy:
     max_tokens: int
     max_context: int
     trajectory: Trajectory = field(default_factory=Trajectory)
-    _accounted: int = 0  # ile wiadomości historii jest już w sekwencji
-    _tail: str = ""  # czego po ostatniej turze modelu brakuje do tekstu szablonu
+    _accounted: int = 0
+    _tail: str = ""
     _reply_text: str = ""
 
     def _advance(self, messages: list[dict[str, Any]]) -> None:
@@ -242,7 +234,6 @@ class TokenPolicy:
             return
         before = self.render(history[: self._accounted], True)
         done = self._accounted
-        # Po `MalformedReply` pętla nie dopisuje tury modelu, tylko notę: wtedy nic nie pomijamy.
         replied = messages[done]["role"] == "assistant"
         done += replied
         base = self.render(history[:done], False)
@@ -284,9 +275,6 @@ class TokenPolicy:
         )
 
 
-# --- nagroda ------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class RewardWeights:
     """Wagi F1 plików i F1 linii; suma 1, więc nagroda jest w [0, 1]."""
@@ -314,9 +302,6 @@ def score_answer(
     score = score_task(kept, gold)
     line_f1 = None if score.lines is None else score.lines.f1
     return reward_from_scores(score.files.f1, line_f1, weights), score.files.f1, line_f1
-
-
-# --- wiele przebiegów naraz ---------------------------------------------------------------
 
 
 def run_parallel[T](episodes: Sequence[Callable[[Submit], T]], generate: GenerateBatch) -> list[T]:
@@ -356,7 +341,6 @@ def run_parallel[T](episodes: Sequence[Callable[[Submit], T]], generate: Generat
             if len(replies) != len(batch):
                 raise RolloutError(f"{len(replies)} odpowiedzi na {len(batch)} zapytań")
         finally:
-            # Czekające wątki muszą dostać odpowiedź także wtedy, gdy `generate` zawiódł.
             for i, (_, future) in enumerate(batch):
                 if len(replies) == len(batch):
                     future.set_result(replies[i])
@@ -368,7 +352,6 @@ def run_parallel[T](episodes: Sequence[Callable[[Submit], T]], generate: Generat
         while True:
             with ready:
                 ready.wait_for(lambda: len(pending) == alive)
-                # Kolejność przebiegów, nie wątków: ten sam seed daje te same próby.
                 batch = [pending[i] for i in sorted(pending)]
                 pending.clear()
             if not batch:

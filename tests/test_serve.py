@@ -18,7 +18,6 @@ from anna_grep import cli, serve
 
 MODEL = "minicpm5-2b-q4_k_s"
 
-# Atrapa llama-server: zapisuje argumenty i PID, odpowiada 200 na /health.
 FAKE_SERVER = """
 import json, os, signal, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -45,7 +44,6 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(args[args.index("--port") + 1])), Handler).serve_forever()
 """
 
-# Proces potomny testu: prawdziwe CLI, tylko bez pobierania wag.
 RUNNER = """
 import sys
 from pathlib import Path
@@ -157,7 +155,7 @@ def test_serve_second_signal_kills_server_that_ignores_sigterm(
         proc.stdout.readline()
         child = json.loads(state.read_text())["pid"]
         proc.send_signal(signal.SIGTERM)
-        time.sleep(0.5)  # serve czeka już na zakończenie serwera
+        time.sleep(0.5)
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=10) == 0
         assert not _alive(child)

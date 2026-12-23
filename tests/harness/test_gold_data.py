@@ -25,7 +25,6 @@ GOLD = ROOT / "eval" / "tasks" / "gold.jsonl"
 def tasks():
     loaded = load_tasks(fetch(PINS["verified"], ROOT / "eval" / "cache"))
     missing = sorted({t.repo for t in loaded if not repo_dir(REPOS, t.repo).exists()})
-    # Celowo błąd, nie `skip`: ktoś, kto uruchamia `-m data`, chce wyniku, a nie pominięcia.
     assert not missing, f"brak klonów w {REPOS}: {missing}"
     return loaded
 

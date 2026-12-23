@@ -197,8 +197,8 @@ def test_fetch_model_refuses_pin_over_weight_limit(tmp_path: Path, monkeypatch) 
 
 def test_only_measured_references_are_exempt_from_weight_limit() -> None:
     assert sorted(k for k, pin in llama.MODELS.items() if pin.reference_only) == [
-        "colgrep-agent-2b-q8_0",  # rywal (D-022)
-        "qwen3.5-4b-q4_k_s",  # większy model, tylko pomiar (AG-016)
+        "colgrep-agent-2b-q8_0",
+        "qwen3.5-4b-q4_k_s",
     ]
 
 
@@ -209,7 +209,6 @@ def test_ag016_candidate_is_a_product_model() -> None:
 
 @pytest.mark.parametrize("key", sorted(k for k, p in llama.MODELS.items() if not p.reference_only))
 def test_pinned_models_fit_weight_limit(key: str) -> None:
-    # D-019: limit dotyczy pliku wag; GB liczone dziesiętnie, jak w D-033 (1,107 GB).
     assert llama.MODELS[key].weights_size <= llama.MAX_WEIGHTS_BYTES
 
 
@@ -248,7 +247,6 @@ def _quant_pin(tmp_path: Path, monkeypatch) -> ModelPin:
     quant = Quantization("Q4_K_S", "6e782a1", "m-q4.gguf", _sha(QUANTIZED), len(QUANTIZED))
     pin = _pin(hub, quant)
     monkeypatch.setitem(llama.MODELS, "test", pin)
-    # Źródło jest większe od limitu, a wynik się mieści: limit dotyczy wag, które ładujemy.
     monkeypatch.setattr(llama, "MAX_WEIGHTS_BYTES", len(SOURCE) - 1)
     _place(tmp_path, hub, SOURCE)
     return pin
@@ -258,7 +256,6 @@ def test_fetch_model_quantizes_and_verifies(tmp_path: Path, monkeypatch) -> None
     _quant_pin(tmp_path, monkeypatch)
     path = fetch_model("test", tmp_path, _fake_quantize(tmp_path))
     assert path.name == "m-q4.gguf" and path.read_bytes() == QUANTIZED
-    # Drugie wywołanie nie kwantyzuje ponownie, tylko sprawdza plik.
     assert fetch_model("test", tmp_path, None) == path
 
 
@@ -308,7 +305,7 @@ def test_answer_step_gets_prefill() -> None:
     history = [{"role": "user", "content": "hi"}]
     body = policy.request_body(history, TOOLS, FINISH_CHOICE)
     assert body["messages"] == [*history, {"role": "assistant", "content": "<tool_call>\n"}]
-    assert history == [{"role": "user", "content": "hi"}]  # historia pętli bez zmian
+    assert history == [{"role": "user", "content": "hi"}]
     assert policy.request_body(history, TOOLS, "auto")["messages"] == history
 
 
@@ -386,14 +383,12 @@ def test_parse_response_rejects_malformed_shapes(payload: object) -> None:
 def test_policy_ignores_proxy_and_refuses_redirects(
     server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Proxy na martwy port nie może przechwycić żądania loopback.
     monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     _Handler.reply = (200, OK)
     turn = _policy(server)([{"role": "user", "content": "hi"}], TOOLS, "auto")
     assert turn.tool_calls[0].name == "grep"
 
-    # Przekierowanie 302 musi zakończyć się PolicyError bez podążania za Location.
     class _RedirectHandler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             self.send_response(302)
@@ -439,9 +434,6 @@ def test_policy_turns_invalid_json_and_utf8_into_policy_error() -> None:
     finally:
         httpd.shutdown()
         httpd.server_close()
-
-
-# --- AG-017: `finish` zapisany literałem Pythona ---------------------------------------
 
 
 def _python_policy(httpd: HTTPServer) -> LlamaServerPolicy:

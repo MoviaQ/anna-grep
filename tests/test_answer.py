@@ -16,8 +16,8 @@ def tools(tmp_path: Path) -> RepoTools:
 def test_validate_accepts_and_rejects_without_fixing(tools: RepoTools) -> None:
     raw = [
         {"path": "a.py", "start_line": 2, "end_line": 4},
-        {"path": "./b.py", "start_line": 1, "end_line": 2},  # normalizowana ścieżka
-        {"path": "a.py", "start_line": 5, "end_line": 11},  # poza plikiem: nie przycinamy
+        {"path": "./b.py", "start_line": 1, "end_line": 2},
+        {"path": "a.py", "start_line": 5, "end_line": 11},
         {"path": "a.py", "start_line": 0, "end_line": 1},
         {"path": "a.py", "start_line": 3, "end_line": 2},
         {"path": "a.py", "start_line": "1", "end_line": 2},
@@ -41,7 +41,7 @@ def test_validate_requires_list(tools: RepoTools) -> None:
 def test_truncate_file_limit_stops_the_list() -> None:
     locs = [Location("a", 1, 10), Location("b", 1, 5), Location("a", 20, 20), Location("c", 1, 1)]
     out = truncate(locs, max_files=2, max_lines=None)
-    assert out.locations == locs[:3]  # "a" 20-20 to już znany plik, więc wchodzi
+    assert out.locations == locs[:3]
     assert out.truncated and out.omitted_lines == 1
 
 

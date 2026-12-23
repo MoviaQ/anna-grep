@@ -43,12 +43,6 @@ STEP_LIMITS = Limits(
     glob_timeout_s=10.0,
 )
 
-# Opis odpowiedzi dla parsera TRL/transformers. Potrzebny, bo TRL 1.20 zna szablony
-# Qwena, Llama, Gemmy i innych, a MiniCPM5 nie: `add_response_schema` rzuca
-# „Unrecognized chat template”. Format wzięty z szablonu w repozytorium modelu:
-# `<|im_start|>assistant` + `<function name="grep">` + `<param name="pattern">…` + `</param>`
-# + `</function>` + `<|im_end|>`.
-# To ta sama rodzina co Qwen3.5 (`<function=…>`), więc opis jest jego odpowiednikiem.
 MINICPM5_RESPONSE_TEMPLATE: dict[str, Any] = {
     "defaults": {"role": "assistant"},
     "start_anchor": "<|im_start|>assistant\n",
@@ -99,8 +93,6 @@ class MiniRepoEnv:
         self._tools = RepoTools(Path(repo_path), STEP_LIMITS)
         self._gold = gold_task_from_record(gold)
         self._answer = None
-
-    # --- narzędzia (te same nazwy, co w pętli llama.cpp) -----------------------------
 
     def grep(
         self,
@@ -158,10 +150,6 @@ class MiniRepoEnv:
         Returns:
             Confirmation that the answer was recorded.
         """
-        # Nazwy pól nie zmieszczą się w schemacie z typu: `transformers` 5.27 nie zna
-        # dataclass ani TypedDict w typach narzędzi (sprawdzone: `get_json_schema` rzuca
-        # TypeHintParsingException). Dlatego są w opisie argumentu powyżej. To różnica
-        # względem ewaluacji, gdzie trzyma je `prompts.TOOL_SPECS` razem z `maxItems`.
         self._answer = [dict(loc) for loc in locations]
         return f"Answer recorded: {len(locations)} location(s)."
 
@@ -173,8 +161,6 @@ class MiniRepoEnv:
         except ToolError as exc:
             return f"Błąd: {exc}"
         return result.text
-
-    # --- nagroda --------------------------------------------------------------------
 
     def get_reward(self) -> float:
         """F1 plików z `score_task` (D-006); brak `finish` to 0,0, brak `reset` to błąd.
@@ -189,9 +175,6 @@ class MiniRepoEnv:
         validated = validate_answer(self._answer, self._tools)
         kept = truncate(validated.locations, max_files=MAX_FILES, max_lines=None).locations
         return score_task(kept, self._gold).files.f1
-
-
-# --- syntetyczne zadanie ----------------------------------------------------------------
 
 
 def make_synthetic_task(root: Path) -> tuple[dict[str, Any], str]:
@@ -278,8 +261,6 @@ def main(argv: list[str] | None = None) -> int:
     tokenizer = AutoTokenizer.from_pretrained(args.repo)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    # Ustawiamy przed `GRPOTrainer`: gdy `response_template` jest już na tokenizerze,
-    # TRL nie woła `add_response_schema`, które MiniCPM5 odrzuca.
     tokenizer.response_template = MINICPM5_RESPONSE_TEMPLATE
     model = AutoModelForCausalLM.from_pretrained(args.repo, dtype=dtype)
 

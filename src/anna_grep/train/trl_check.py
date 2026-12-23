@@ -35,8 +35,6 @@ from anna_grep.agent.prompts import SYSTEM_PROMPT, TOOL_SPECS
 REQUIRED_TRAINER_PARAMS = ("environment_factory",)
 REQUIRED_CONFIG_PARAMS = ("max_tool_calling_iterations", "num_generations", "max_completion_length")
 TOOL_NAMES = tuple(spec["function"]["name"] for spec in TOOL_SPECS)
-# Nazwy pól argumentów, których model musi się dowiedzieć z promptu. Szablon, który podaje
-# tylko nazwy narzędzi bez schematu, zostawia model zgadujący `path` i `start_line`.
 SCHEMA_FIELD = "start_line"
 
 
@@ -45,8 +43,6 @@ class Gate:
     name: str
     ok: bool
     detail: str
-    # `info`: obserwacja, która nie blokuje treningu (np. format argumentów w historii),
-    # ale musi być widoczna w raporcie, bo różnica między treningiem a inferencją to ryzyko.
     info: bool = False
 
 
@@ -135,9 +131,6 @@ def evaluate_architecture(
     )
 
 
-# --- część zależna od zainstalowanych bibliotek -----------------------------------------
-
-
 def load_trl() -> tuple[Any, Any, Any]:
     """Importuje `transformers` i TRL; zwraca też `GRPOTrainer` i `GRPOConfig`."""
     try:
@@ -147,8 +140,6 @@ def load_trl() -> tuple[Any, Any, Any]:
         raise SystemExit(
             f"brak zależności treningu ({exc.name}); uruchom `uv sync --group train`"
         ) from exc
-    # Przez `getattr`, a nie `from trl import ...`: TRL 1.20 nie ma `__all__`, więc nazwy
-    # są „prywatne” dla statycznej analizy. Brak którejkolwiek to jawny błąd, nie `None`.
     trainer = getattr(trl, "GRPOTrainer", None)
     config = getattr(trl, "GRPOConfig", None)
     if trainer is None or config is None:
@@ -260,9 +251,6 @@ def probe_architecture(repo: str, trust_remote_code: bool) -> tuple[Gate, dict[s
     config = transformers.AutoConfig.from_pretrained(repo, trust_remote_code=trust_remote_code)
     model_type = str(getattr(config, "model_type", ""))
     architectures = tuple(str(a) for a in (getattr(config, "architectures", None) or ()))
-    # Publiczne sprawdzenie bez budowania 2,6 mld parametrów: konfiguracja musi być
-    # rejestrowana w `AutoConfig`, a klasa z `architectures` musi istnieć w `transformers`
-    # i być `PreTrainedModel`. Ostatecznym dowodem jest dopiero `from_pretrained` z wagami.
     try:
         transformers.AutoConfig.for_model(model_type)
         config_known = True
@@ -333,7 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     report["architecture"] = arch_details
     try:
         report["weights"] = probe_weight_size(args.repo)
-    except (OSError, ValueError) as exc:  # sieć albo zmiana API Hub; to tylko informacja
+    except (OSError, ValueError) as exc:
         report["weights"] = {"error": f"{type(exc).__name__}: {exc}"}
 
     for gate in gates:

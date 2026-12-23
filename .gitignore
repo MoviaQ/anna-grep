@@ -1,11 +1,9 @@
-# Sekrety: nigdy do repozytorium (repo jest publiczne)
 .env
 .env.*
 *.pem
 *.key
 secrets/
 
-# Python
 __pycache__/
 *.py[cod]
 .venv/
@@ -19,7 +17,6 @@ htmlcov/
 dist/
 build/
 
-# Modele i wagi (duże; publikujemy osobno)
 *.gguf
 *.safetensors
 *.bin
@@ -27,26 +24,21 @@ build/
 models/
 adapters/
 
-# Pobrane dane i klony repozytoriów do ewaluacji
 eval/cache/
 eval/repos/
 eval/work/
 eval/models/
 data/raw/
 
-# Duże wyniki; małe pliki wyników commitujemy ręcznie w eval/results/
 *.log
 *.tmp
 *.part
 
-# Edytory i system
 .DS_Store
 .idea/
 .vscode/
 
-# Cache narzędzia impeccable (skanuje eval/work, wynik nie jest artefaktem projektu)
 .impeccable/
 
-# Przebiegi nauczyciela to dane treningowe: nie publikujemy ich
 eval/results/teacher-*.jsonl
 !eval/results/teacher-*.usage.jsonl

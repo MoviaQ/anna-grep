@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from anna_grep.tools import Limits
 
-MAX_FILES = 5  # D-029, D-015
-DEFAULT_MAX_LINES = 200  # D-029, D-032
-RG_MAX_MATCHES = 2000  # próg „nazwa zbyt ogólna” w baseline rg (D-022)
+MAX_FILES = 5
+DEFAULT_MAX_LINES = 200
+RG_MAX_MATCHES = 2000
 
-# Limity narzędzi baseline'u. Baseline nie ma kontekstu modelu, więc limity są szerokie;
-# RG_MAX_MATCHES to próg algorytmu, a nie ochrona kontekstu.
 RG_LIMITS = Limits(
     max_read_lines=100_000,
     max_grep_matches=RG_MAX_MATCHES,
@@ -19,8 +17,6 @@ RG_LIMITS = Limits(
     glob_timeout_s=60.0,
 )
 
-# Limity narzędzi agenta: chronią kontekst małego modelu. Wartości to propozycja D-032,
-# do sprawdzenia na dev-tune (raport podaje, ile wyników zostało uciętych).
 AGENT_LIMITS = Limits(
     max_read_lines=200,
     max_grep_matches=50,

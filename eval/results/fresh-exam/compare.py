@@ -71,7 +71,6 @@ def main() -> None:
     for group, ids in task_groups(tasks, failed["oracle"]).items():
         print(f"## {group} ({len(ids)} zadań)")
         for name, run in scores.items():
-            # Zadanie bez wzorca linii nie ma F1 linii w żadnym systemie.
             files = [(i, run[i].files.f1, scores[BASE][i].files.f1) for i in repo if i in ids]
             lines = [
                 (i, run[i].lines.f1, scores[BASE][i].lines.f1)

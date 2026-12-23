@@ -13,8 +13,6 @@ wspieranej wersji. Kompromis: zmiana komentarza też wymaga regeneracji wzorca.
 import hashlib
 from pathlib import Path
 
-# Moduły, które kształtują zawartość `gold.jsonl`. Zmiana w którymkolwiek wymaga
-# regeneracji, bo inaczej wzorzec nie odpowiada już kodowi.
 FINGERPRINT_FILES = (
     "build_gold.py",
     "dataset.py",

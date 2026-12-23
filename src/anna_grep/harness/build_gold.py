@@ -83,7 +83,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.dataset == "verified":
         splits = assign_splits((t.repo, t.instance_id) for t in tasks)
     else:
-        # Lite służy tylko do kontroli harnessu (D-027), więc nie dzielimy go.
         splits = {t.instance_id: args.dataset for t in tasks}
 
     args.repos.mkdir(parents=True, exist_ok=True)

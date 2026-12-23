@@ -34,14 +34,11 @@ from typing import Any
 from anna_grep.answer import Location, truncate
 from anna_grep.limits import MAX_FILES
 
-LINE_THRESHOLDS = (100, 200, 300)  # D-029
+LINE_THRESHOLDS = (100, 200, 300)
 
 
 class ScoringError(Exception):
     """Dane wejściowe punktacji są niespójne (np. brak odpowiedzi dla zadania)."""
-
-
-# --- wzorzec ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -49,8 +46,8 @@ class GoldFile:
     path: str
     line_scored: bool
     changed_lines: tuple[int, ...]
-    insertions: tuple[tuple[int | None, int | None], ...]  # kotwice (przed, po)
-    regions: tuple[tuple[int, int], ...]  # domknięte, od 1
+    insertions: tuple[tuple[int | None, int | None], ...]
+    regions: tuple[tuple[int, int], ...]
 
     def region_lines(self) -> set[int]:
         return {i for start, end in self.regions for i in range(start, end + 1)}
@@ -104,7 +101,7 @@ def load_gold(path: Path, split: str | None = None) -> list[GoldTask]:
         for line in fh:
             record = json.loads(line)
             if not record["eligible"]:
-                continue  # D-015: egzamin obejmuje zadania z 1–5 plikami; powód jest w rekordzie
+                continue
             if split is None or record["split"] == split:
                 tasks.append(gold_task_from_record(record))
     if not tasks:
@@ -121,9 +118,6 @@ def oracle_answer(task: GoldTask) -> list[Location]:
         else:
             out.append(Location(f.path, 1, 1))
     return out
-
-
-# --- jedno zadanie ---------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -144,14 +138,14 @@ def _prf(precision: float, recall: float) -> PRF:
 @dataclass(frozen=True)
 class TaskScore:
     files: PRF
-    lines: PRF | None  # None: zadanie bez jednostek linii
+    lines: PRF | None
     tightness: float | None
     n_units: int
     n_units_hit: int
     n_lines_correct: int
     n_lines_wrong: int
     n_lines_unscored: int
-    n_lines_repeated: int  # linie zwrócone więcej niż raz (D-031): zjadają budżet, nic nie dają
+    n_lines_repeated: int
 
 
 def score_task(predicted: Sequence[Location], gold: GoldTask) -> TaskScore:
@@ -222,9 +216,6 @@ def score_at_thresholds(
     return out
 
 
-# --- przebieg i agregacja --------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Failed:
     """Jawna awaria systemu dla zadania (D-015). Liczy się jako pusta odpowiedź."""
@@ -258,11 +249,11 @@ def score_run(
 @dataclass(frozen=True)
 class Summary:
     mean: float
-    ci_low: float  # 95%, bootstrap grupowy po repozytoriach
+    ci_low: float
     ci_high: float
-    n: int  # zadania z wartością metryki
-    n_missing: int  # zadania, dla których metryka jest None
-    per_repo: dict[str, tuple[float, int]]  # repo -> (średnia, liczba zadań)
+    n: int
+    n_missing: int
+    per_repo: dict[str, tuple[float, int]]
 
 
 def cluster_bootstrap_ci(

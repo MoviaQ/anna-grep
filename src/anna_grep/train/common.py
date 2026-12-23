@@ -19,7 +19,7 @@ from anna_grep.train.tasks import VerifiedIndex, assert_no_overlap
 
 log = logging.getLogger("train_common")
 ROOT = Path(__file__).resolve().parents[3]
-TRAIN_DATASET = "swegym"  # D-005: zbiór treningowy to SWE-Gym, rozłączny z Verified
+TRAIN_DATASET = "swegym"
 
 
 class TrainingDataError(Exception):

@@ -50,8 +50,6 @@ from anna_grep.harness.run_baseline import git_commit
 log = logging.getLogger(__name__)
 
 HF_REPO = "openbmb/MiniCPM5-2B"
-# Rewizja wag i szablonu. Szablon tej rewizji daje dla naszych danych ten sam tekst
-# co szablon w przypiętym GGUF (`openbmb/MiniCPM5-2B-GGUF@8ad02b7`).
 HF_REVISION = "42433e90dad95123ab87729fd7011e7110629556"
 IM_END = "<|im_end|>"
 IGNORE = -100
@@ -208,8 +206,6 @@ def chat_renderer(tokenizer: Any, tools: list[dict[str, Any]]) -> Render:
     return render
 
 
-# `notebooks/sft_colab.ipynb` importuje starą nazwę i jest przypięty do commita sprzed zmiany;
-# alias sprawia, że podniesienie `COMMIT` go nie zepsuje.
 _renderer = chat_renderer
 
 

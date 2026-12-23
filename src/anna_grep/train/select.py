@@ -36,7 +36,6 @@ from anna_grep.agent.loop import D020, REQUIRED_ARGS, SAME_CALL_PREFIX, answer_l
 from anna_grep.agent.prompts import tool_specs
 from anna_grep.answer import Location
 
-# Powody odrzucenia w kolejności sprawdzania; pierwszy pasujący wygrywa i trafia do statystyki.
 REASONS = (
     "status",
     "budget",
@@ -52,7 +51,6 @@ REASONS = (
     "limit",
 )
 MAX_TOOL_TURNS = D020.max_tool_turns
-# Jaką część podanych linii model musiał zobaczyć w wynikach `grep` i `read` (D-055).
 MIN_SEEN_SHARE = 0.8
 REQUIRED_FIELDS = (
     "instance_id",
@@ -68,7 +66,6 @@ REQUIRED_FIELDS = (
     "answer_lines_total",
     "messages",
 )
-# Pola, których nie mają przebiegi zebrane przed D-055; dopisuje je `train.migrate_seen`.
 _MIGRATED_FIELDS = ("answer_lines_seen", "answer_lines_total")
 
 
@@ -258,7 +255,6 @@ def _candidate(record: Mapping[str, Any], where: str) -> Candidate | Rejection:
         return Rejection(instance_id, sample, "file_f1")
     line_f1 = record["line_f1"]
     if not isinstance(line_f1, (int, float)) or isinstance(line_f1, bool):
-        # Brak metryki linii to zadanie bez jednostek linii; nie da się go porównać z progiem.
         return Rejection(instance_id, sample, "line_f1")
     where = f"{instance_id} sample={sample}"
     messages = sft_messages(record["messages"], where)
@@ -300,7 +296,6 @@ def select(
             counts[outcome.reason] += 1
             continue
         candidate = outcome
-        # `not >=` zamiast `<`: NaN też jest odrzucane, a nie przechodzi jako „nie mniejsze”.
         if not candidate.line_f1 >= min_line_f1:
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "line_f1"))
             counts["line_f1"] += 1
@@ -313,8 +308,6 @@ def select(
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "tool_arguments"))
             counts["tool_arguments"] += 1
             continue
-        # Droga do odpowiedzi: odrzucamy tu, przed limitem na zadanie, żeby zły przebieg
-        # nie zajął miejsca dobremu.
         if _has_empty_turn(candidate.messages):
             rejections.append(Rejection(candidate.instance_id, candidate.sample, "empty_turn"))
             counts["empty_turn"] += 1
@@ -329,7 +322,6 @@ def select(
             continue
         passed.append(candidate)
 
-    # Najlepszy pierwszy: wyższy F1 linii, potem mniej tur, potem niższy numer próby.
     passed.sort(key=lambda c: (c.instance_id, -c.line_f1, c.tool_turns, c.sample))
     for candidate in passed:
         key = (candidate.instance_id, candidate.locations)

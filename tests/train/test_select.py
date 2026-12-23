@@ -17,7 +17,6 @@ from anna_grep.train.select import (
 )
 
 FINISH_ARGS = '{"locations": [{"path": "a.py", "start_line": 1, "end_line": 2}]}'
-# Wynik `grep` pokazuje wszystkie linie, które podają przykłady w tym pliku.
 GREP_RESULT = "\n".join([*(f"a.py:{n}:bar" for n in range(1, 10)), "b.py:1:bar"])
 MESSAGES: list[dict[str, Any]] = [
     {"role": "system", "content": "Jesteś agentem."},
@@ -65,7 +64,6 @@ def _record(**overrides: Any) -> dict[str, Any]:
         "messages": json.loads(json.dumps(MESSAGES)),
     }
     record.update(overrides)
-    # Domyślnie model widział wszystkie linie, które podaje.
     total = len({(path, n) for path, a, b in record["locations"] for n in range(a, b + 1)})
     record.setdefault("answer_lines_seen", total)
     record.setdefault("answer_lines_total", total)
@@ -88,7 +86,7 @@ def test_konwersja_nie_modyfikuje_wejscia() -> None:
     original = json.loads(json.dumps(MESSAGES))
     converted = sft_messages(MESSAGES)
     assert converted[2]["tool_calls"][0]["function"]["arguments"] == {"pattern": "def bar"}
-    assert original == MESSAGES  # napis JSON zostaje w przebiegu wejściowym
+    assert original == MESSAGES
     assert isinstance(MESSAGES[2]["tool_calls"][0]["function"]["arguments"], str)
 
 
@@ -163,9 +161,6 @@ def test_argumenty_o_zlym_typie_koncza_sie_bledem() -> None:
         )
 
 
-# --- powody odrzucenia -------------------------------------------------------------------
-
-
 def _reasons(records: list[dict[str, Any]], **kwargs: Any) -> dict[str, int]:
     selection = select(records, **kwargs)
     assert not selection.kept
@@ -215,16 +210,12 @@ def test_brak_pola_konczy_sie_wyjatkiem() -> None:
         select([record])
 
 
-# --- deduplikacja i limit ----------------------------------------------------------------
-
-
 def test_duplikat_tej_samej_odpowiedzi_jest_odrzucany() -> None:
     first = _record(sample=0, messages=_messages_with("pierwsza"))
     second = _record(sample=1, tool_turns=2, messages=_messages_with("druga"))
     selection = select([first, second])
     assert len(selection.kept) == 1
     assert selection.counts == {"duplicate": 1}
-    # zostaje próba z mniejszą liczbą tur (tu: pierwsza)
     assert selection.kept[0]["messages"][0]["content"] == "pierwsza"
 
 
@@ -259,7 +250,7 @@ def test_limit_na_zadanie_zostawia_najwyzsze_line_f1() -> None:
     assert len(selection.kept) == 2
     assert selection.counts == {"limit": 1}
     kept = {r["messages"][0]["content"] for r in selection.kept}
-    assert kept == {"0,95", "0,90"}  # wypada 0,85
+    assert kept == {"0,95", "0,90"}
 
 
 def test_remis_line_f1_rozstrzyga_mniej_tur() -> None:
@@ -297,9 +288,6 @@ def test_raport_pokazuje_wszystkie_powody() -> None:
     assert "status 1" in report and "budget 1" in report
     assert "przykłady SFT: 1" in report
     assert "zadania z co najmniej jednym przykładem: 1" in report
-
-
-# --- CLI ---------------------------------------------------------------------------------
 
 
 def test_cli_zapisuje_dane_sft(tmp_path: Path) -> None:
@@ -344,9 +332,6 @@ def test_powod_line_f1_wygrywa_z_tool_arguments() -> None:
     messages[2]["tool_calls"][0]["function"]["arguments"] = "{}"
     selection = select([_record(messages=messages, line_f1=0.5)])
     assert dict(selection.counts) == {"line_f1": 1}
-
-
-# --- droga do odpowiedzi: puste tury i powtórzone wywołania --------------------------------
 
 
 def _call(name: str, arguments: str, call_id: str) -> dict[str, Any]:
@@ -420,7 +405,6 @@ def test_kolejnosc_kluczy_argumentow_nie_ma_znaczenia() -> None:
 
 
 def test_komunikat_petli_same_call_odrzuca_przebieg() -> None:
-    # Pętla sama wykryła powtórkę; nawet gdy argumenty w historii wyglądają inaczej.
     messages = _run(
         _call("grep", '{"pattern": "bar"}', "g0"),
         _tool(GREP_RESULT, "g0"),
@@ -509,7 +493,6 @@ def test_stary_rekord_bez_licznikow_linii_wskazuje_migracje(missing: str) -> Non
     [(0, 0), (None, 2), ("2", 2), (1.5, 2), (True, 2), (-1, 2), (3, 2), (2, 10)],
 )
 def test_zle_albo_nieaktualne_liczniki_to_blad(seen: Any, total: Any) -> None:
-    # (2, 10): liczniki sprzed przycięcia odpowiedzi nie pasują do `locations`.
     with pytest.raises(SelectError, match="migrate_seen"):
         select([_record(answer_lines_seen=seen, answer_lines_total=total)])
 

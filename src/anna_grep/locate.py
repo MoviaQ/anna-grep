@@ -24,9 +24,8 @@ from anna_grep.tools import Limits, RepoTools, ToolError
 SCHEMA_VERSION = 1
 SOURCE_NAME = "anna-grep"
 
-# Domyślny budżet znaków zgodny z `Policy.max_context_chars` w `windup-gate`.
 DEFAULT_MAX_SNIPPET_CHARS = 12_000
-DEFAULT_MAX_TOKENS = 1024  # D-033
+DEFAULT_MAX_TOKENS = 1024
 DEFAULT_REQUEST_TIMEOUT_S = 120.0
 
 LocateMode = Literal["agent", "rg"]

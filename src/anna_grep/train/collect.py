@@ -71,7 +71,6 @@ from anna_grep.train.tasks import load_verified_index
 
 log = logging.getLogger("collect")
 
-# Parametry polityki wspólne dla wszystkich prób; temperaturę i seed ustawia przebieg.
 POLICY_PARAMS: dict[str, Any] = {
     key: value for key, value in D033_POLICY.items() if key not in ("temperature", "seed")
 }
@@ -120,8 +119,6 @@ def _resume_pairs(path: Path, model: str) -> set[tuple[str, int]]:
     return pairs
 
 
-# Ustawienia, które decydują o tym, co jest w pliku próbek. Wznowienie musi je mieć
-# takie same; liczba prób, limit zadań i commit mogą się zmienić (dopisanie prób).
 META_IDENTITY = (
     "model",
     "gold",
@@ -144,7 +141,7 @@ def write_or_check_meta(path: Path, meta: Mapping[str, Any]) -> None:
     """
     if path.exists():
         previous = json.loads(path.read_text("utf-8"))
-        current = json.loads(json.dumps(meta))  # krotki jak w pliku: jako listy
+        current = json.loads(json.dumps(meta))
         changed = [key for key in META_IDENTITY if previous.get(key) != current.get(key)]
         if changed:
             raise TrainingDataError(
@@ -226,7 +223,6 @@ def sample_record(
     }
 
 
-# Tyle odrzuconych zadań z rzędu (nie prób) znaczy, że zawodzi konfiguracja, a nie zadanie.
 MAX_REJECTED_IN_A_ROW = 5
 PolicyFor = Callable[[int, float], Policy]
 CheckoutFn = Callable[[Path, str, str], Path]
@@ -361,7 +357,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(error)
 
     tasks = load_training_tasks(args.gold)
-    # Przeciek sprawdzamy PRZED pobraniem wag i startem serwera.
     check_no_leak(tasks, load_verified_index(args.cache))
     if args.max_tasks:
         tasks = tasks[: args.max_tasks]
@@ -378,7 +373,6 @@ def main(argv: list[str] | None = None) -> int:
         "server": asdict(config),
         "policy": POLICY_PARAMS,
     }
-    # Zgodność wznowienia sprawdzamy przed pobraniem wag i startem serwera.
     write_or_check_meta(args.out.with_name(args.out.name + ".meta.json"), meta)
     model = fetch_model(args.model, ROOT / "eval" / "models", args.llama_quantize)
     log_path = args.out.with_name(args.out.name + ".server.log")

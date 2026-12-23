@@ -74,7 +74,6 @@ def test_gold_matches_pinned_dataset():
                 )
             ]
             if entry["line_scored"] is False:
-                # Plik, którego `ast` nie czyta: zostaje w metryce plików, ale bez linii.
                 assert entry["regions"] == []
                 assert entry["unit_kinds"] == {}
                 continue

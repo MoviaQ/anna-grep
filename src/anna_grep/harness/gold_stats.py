@@ -24,7 +24,7 @@ from anna_grep.harness.dataset import PINS, Task, fetch, load_tasks
 def pct(values: list[int], q: float) -> int:
     """Percentyl metodą „najbliższej rangi”: zawsze wartość, która wystąpiła w danych."""
     ordered = sorted(values)
-    rank = max(1, -(-len(ordered) * q // 100))  # sufit bez importu math
+    rank = max(1, -(-len(ordered) * q // 100))
     return ordered[int(rank) - 1]
 
 
@@ -65,7 +65,7 @@ def patch_stats(tasks: list[Task]) -> list[str]:
     ]
 
 
-LINE_THRESHOLDS = (100, 200, 300)  # D-029: progi, dla których raportujemy wyniki
+LINE_THRESHOLDS = (100, 200, 300)
 
 
 def _fits(values: list[int]) -> str:
@@ -95,8 +95,6 @@ def gold_stats(records: list[dict[str, Any]]) -> list[str]:
         total = function_total = 0
         for f in r["files"]:
             task_kinds.update(f["unit_kinds"])
-            # Regiony mogą się nakładać (kotwica w instrukcji), więc liczymy sumę linii
-            # jako rozmiar zbioru linii, a nie sumę długości.
             covered: set[int] = set()
             covered_functions: set[int] = set()
             for reg in f["regions"]:

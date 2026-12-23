@@ -39,10 +39,10 @@ def _finish(*paths: str) -> dict:
 
 def test_mentions_take_explicit_paths_from_tools_and_finish() -> None:
     record = _record(
-        _call("grep", {"pattern": "x"}),  # bez `path`: domyślne `.` nie jest wymysłem modelu
+        _call("grep", {"pattern": "x"}),
         _call("grep", {"pattern": "x", "path": "pkg"}),
         _call("read", {"path": "src/app.py"}, status="error"),
-        _call("glob", {"pattern": "**/*.py"}),  # wzorzec, nie ścieżka
+        _call("glob", {"pattern": "**/*.py"}),
         _call("read", "{zepsuty json", status="malformed"),
         _finish("pkg/mod.py", "src/app.py"),
     )
@@ -71,7 +71,7 @@ def test_count_paths_missing_and_copies(tmp_path: Path) -> None:
     record = _record(
         _call("read", {"path": "src/app.py"}),
         _call("read", {"path": "setup.py"}),
-        _call("read", {"path": "../outside.py"}),  # poza repozytorium = nie istnieje w nim
+        _call("read", {"path": "../outside.py"}),
         _call("read", {"path": "/etc/hosts"}),
         _finish("src/app.py", "setup.py", "pkg/mod.py", "pkg/nope.py"),
     )
@@ -80,7 +80,6 @@ def test_count_paths_missing_and_copies(tmp_path: Path) -> None:
     assert counts["finish_total"] == 4 and counts["finish_missing"] == 2
     assert counts["tool_copy_fixed"] == 1 and counts["finish_copy_fixed"] == 1
     assert counts["tool_copy_repo"] == 1 and counts["finish_copy_repo"] == 1
-    # Przykład z repozytorium bywa poprawną odpowiedzią: kopie w zbiorze wzorca osobno.
     assert counts["finish_copy_repo_gold"] == 1 and counts["finish_copy_fixed_gold"] == 0
 
 
@@ -113,9 +112,6 @@ def test_common_tasks_drop_skipped_ones_from_every_run() -> None:
     assert common_task_ids([a, c]) == ({"t1"}, {"t2"})
     with pytest.raises(ScoringError, match="różne zadania"):
         common_task_ids([a, [{"instance_id": "t1", "status": "ok"}]])
-
-
-# --- report() od plików do tabeli ---------------------------------------------------------
 
 
 def _write_run(tmp_path: Path, variant: str, records: list[dict], meta: dict | None = None) -> Path:
@@ -173,8 +169,7 @@ def test_report_end_to_end(tmp_path: Path, tree: Path) -> None:
         in text
     )
     rows = [line for line in text.splitlines() if line.startswith("| agent-m |")]
-    assert len(rows) == 5  # 3 przebiegi + 2 różnice
-    # `src/app.py` nie istnieje w drzewie: 49 ścieżek spoza repo, 49 kopii przykładu.
+    assert len(rows) == 5
     assert rows[1].split(" | ")[4:7] == ["49 / 49", "0 / 0", "49 (0), 0 (0)"]
     assert rows[2].split(" | ")[4:7] == ["0 / 49", "0 / 0", "0 (0), 0 (0)"]
 
@@ -197,8 +192,6 @@ def test_report_refuses_runs_without_d042_meta_or_with_wrong_example(
 
 
 def test_report_without_repo_variant_needs_no_root_py(tmp_path: Path) -> None:
-    # Powtórka A/B po D-042: bez przebiegu `repo` drzewo bez pliku `.py` w katalogu głównym
-    # (jak sphinx-doc__sphinx-10614) nie jest błędem, a kolumna kopii z repo jest pusta.
     bare = tmp_path / "bare"
     bare.mkdir()
     (bare / "README.rst").write_text("x\n")

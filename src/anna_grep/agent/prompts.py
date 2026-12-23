@@ -128,8 +128,6 @@ def tool_specs(example: str | None) -> list[dict[str, Any]]:
             {
                 "locations": {
                     "type": "array",
-                    # D-041: gramatyka llama.cpp zamyka listę po 10 pozycjach; bez tego małe
-                    # modele pisały listę do limitu tokenów i ucięta odpowiedź przepadała.
                     "maxItems": MAX_LOCATIONS,
                     "items": {
                         "type": "object",

@@ -268,15 +268,14 @@ def build_trainer(
         per_device_train_batch_size=1,
         gradient_accumulation_steps=per_step,
         num_generations=args.num_generations,
-        max_completion_length=D033_POLICY["max_tokens"],  # limit jednej tury, nie przebiegu
+        max_completion_length=D033_POLICY["max_tokens"],
         temperature=args.temperature,
-        # Dr. GRPO: bez dzielenia przez długość i przez odchylenie grupy; bez kary KL.
         loss_type="dr_grpo",
         scale_rewards="none",
         beta=0.0,
         gradient_checkpointing=True,
         bf16=use_vllm,
-        shuffle_dataset=False,  # kolejność z `rl_tasks` przeplata projekty
+        shuffle_dataset=False,
         logging_steps=1,
         save_strategy="steps",
         save_steps=args.save_steps,
@@ -300,7 +299,6 @@ def build_trainer(
             task_type="CAUSAL_LM",
         ),
     )
-    # TRL przekazuje tę listę do vLLM jako `stop_token_ids`.
     missing = set(tokenizer.convert_tokens_to_ids(list(END_TOKENS))) - set(trainer.eos_token_ids)
     if missing:
         raise TrainingDataError(f"silnik nie kończy tury na tokenach {sorted(missing)}")
@@ -340,7 +338,6 @@ def main(argv: list[str] | None = None) -> int:
     if digest != args.tasks_sha256:
         raise TrainingDataError(f"{args.tasks}: suma {digest}, oczekiwana {args.tasks_sha256}")
     if shutil.which("rg") is None:
-        # Bez `rg` każdy grep byłby dla modelu błędem narzędzia, a trening biegłby dalej.
         raise SystemExit("nie znaleziono `rg` (ripgrep) w PATH")
     if (args.out / "rollouts.jsonl").exists():
         raise TrainingDataError(f"{args.out}: jest tu już przebieg, użyj innego --out")
@@ -386,7 +383,6 @@ def _train(
 
     if not torch.cuda.is_available():
         raise SystemExit("trening GRPO wymaga GPU CUDA (np. Colab); --prepare-only działa bez")
-    # Ścieżka lokalna, nie nazwa: vLLM ładuje model po nazwie bez rewizji, więc wziąłby najnowszą.
     base = snapshot_download(HF_REPO, revision=HF_REVISION)
     tokenizer = AutoTokenizer.from_pretrained(base)
     model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16)

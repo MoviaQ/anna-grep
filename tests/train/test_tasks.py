@@ -127,9 +127,6 @@ def test_blad_budowania_z_nieznanym_id_przerywa() -> None:
         split_failures(["zzz: coś"], {"a__a-1": "a/a"})
 
 
-# --- load_verified_index, build_training_gold i main() ------------------------------------
-
-
 def test_load_verified_index_czyta_parquet_i_odrzuca_pusty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

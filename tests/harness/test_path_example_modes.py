@@ -31,7 +31,6 @@ def test_path_example_modes(tmp_path: Path) -> None:
     tools = _repo(tmp_path, ["setup.py", "conftest.py", "README.rst"], dirs=("aaa.py", "pkg"))
     assert path_example("none", tools) is None
     assert path_example("fixed", tools) == FIXED_PATH_EXAMPLE == "src/app.py"
-    # Pierwszy plik .py z listy, którą widzi model (posortowanej); katalog `aaa.py/` się nie liczy.
     assert path_example("repo", tools) == repo_path_example(tools) == "conftest.py"
 
 
@@ -39,7 +38,6 @@ def test_repo_without_root_py_file_is_refused(tmp_path: Path) -> None:
     tools = _repo(tmp_path, ["README.rst"], dirs=("pkg.py",))
     with pytest.raises(PathExampleUnavailable, match=re.escape("brak pliku .py")) as exc:
         path_example("repo", tools)
-    # Komunikat trafia do pliku wyników w publicznym repo: bez lokalnej ścieżki.
     assert str(tmp_path) not in str(exc.value)
 
 

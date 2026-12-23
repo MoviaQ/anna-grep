@@ -25,7 +25,7 @@ from anna_grep.harness.regions import (
     unit_for_line,
 )
 
-MAX_SCORED_FILES = 5  # D-015: egzamin obejmuje zadania z 1–5 plikami we wzorcu
+MAX_SCORED_FILES = 5
 
 
 class GoldError(Exception):
@@ -55,7 +55,6 @@ def _line_gold(fd: FileDiff, path: str, source: bytes) -> tuple[dict[str, Any], 
     try:
         spans = find_spans(source)
     except RegionError as exc:
-        # Wzorzec plików i linii zostaje; brakuje tylko regionów (precyzji linii).
         return entry, str(exc)
 
     kinds: Counter[str] = Counter()
@@ -82,7 +81,6 @@ def plan_files(task: Task) -> tuple[list[FileDiff], list[dict[str, str]]]:
             excluded.append({"path": fd.new_path or "", "reason": "added_file"})
             continue
         path = fd.old_path
-        # Przy zmianie nazwy sprawdzamy obie ścieżki: plik przeniesiony do testów to test.
         reason = exclusion_reason(path) or (
             exclusion_reason(fd.new_path) if fd.status == "renamed" and fd.new_path else None
         )
@@ -103,7 +101,6 @@ def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> d
         if path is None:
             raise GoldError("plan_files zwrócił plik bez starej ścieżki")
 
-        # Czytamy plik także dla usuniętych: brak pliku w base_commit to błąd patcha.
         source = repo.show(task.base_commit, path)
         entry: dict[str, Any] = {"path": path, "status": fd.status}
         if fd.status == "renamed":
@@ -119,9 +116,6 @@ def build_record(task: Task, repo: GitRepo, split: str, dataset_label: str) -> d
             )
         else:
             line_entry, error = _line_gold(fd, path, source)
-            # Bez regionów nie da się policzyć precyzji linii; plik nadal liczy się
-            # w metryce plików, ale metryka linii musi go pominąć, a nie traktować
-            # pustego zbioru regionów jako poprawnej odpowiedzi.
             entry.update(line_scored=error is None, **line_entry)
             if error:
                 errors.append({"path": path, "reason": error})
