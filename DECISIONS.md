@@ -823,7 +823,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 ## D-060: Przygotowanie GRPO (AG-ML-2): trening w naszej pętli i plan pilota
 
 - **Data:** 2026-12-22
-- **Status:** Kod i dane gotowe. Warunki startu niżej spełnione 2026-12-23 (D-062, zgoda Macieja na koszt pilota)
+- **Status:** Pilot zakończony 2026-12-23 (wyniki na końcu wpisu); pełny trening czeka na decyzję Macieja
 - **Uzupełnia:** D-045, D-048, D-056
 - **Kod:** `anna_grep/train/rollout.py` (przebieg na tokenach), `grpo.py` (trener), `rl_tasks.py` (wybór zadań), `notebooks/grpo_colab.ipynb`.
 - **Pętla:** trening używa `run_episode`, a nie `environment_factory` z TRL, więc model widzi ten sam schemat `finish`, noty o budżecie i krok tylko-odpowiedź co w użyciu. TRL (`rollout_func`, `env_mask`) liczy tylko stratę i aktualizuje LoRA.
@@ -845,6 +845,10 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Nie sprawdzone:** nic nie działało jeszcze na CUDA ani z vLLM (wersje w `notebooks/grpo-requirements.txt` tylko się rozwiązują); prawdziwe wagi w tej pętli; zużycie pamięci i czas; jak często model zapisuje turę inaczej niż szablon (`drift_turns` w dzienniku). Dane pochodzą z 11 projektów, więc ryzyko z D-056 (model uczy się projektów) zostaje; oceniamy na `dev-tune`.
 - **Próba na GPU 2026-12-23 (L4, 23 GB; Colab nie miał wolnego A100):** instalacja, vLLM, 2 kroki treningu i zapis adaptera przeszły (torch 2.13.0, vLLM 0.30.0, TRL 1.20.0). Szczyt pamięci 21,4 GB, 406 s na 2 kroki, `drift_turns` 0, tokeny sekwencji zgodne z ponownym kodowaniem w 64 z 64 tur. Dlatego pilot dalej wymaga A100, a notatnik odmawia pracy na innej karcie.
 - **Znaleziony błąd:** 6 z 32 prób zakończyło się porażką (w llama.cpp na 40 zadaniach 4,2%). Zbadany krok 0 (5 porażek): model pisał numery linii w cudzysłowie (`"start_line": "55"`), czego gramatyka llama-server nie dopuszcza. Trening przyjmuje teraz taki zapis jako liczbę; niedomknięty cudzysłów (`"53}]`) dalej daje nagrodę 0.
+- **Pilot 2026-12-23 (A100 80 GB, commit `7bd275e`, 20 kroków, 40 zadań, 320 prób): przeszedł bez awarii.** 892 s treningu (45 s na krok), szczyt pamięci 37,5 GB, `drift_turns` 0, najdłuższa sekwencja 15 927 tokenów. Średnia nagroda 0,488 (punkt odniesienia 0,486), więc pętla treningowa zgadza się z produktem. Bez sygnału 3 z 40 grup. Adapter zapisany i zamieniony na GGUF. Wyniki: Dysk Google Macieja, `anna-grep/grpo-runs/grpo-pilot` (`adapter.gguf` sha256 `79e6109e…1edf82ea`). O jakości adaptera pilot nic nie mówi.
+- **Złe odpowiedzi w pilocie:** 15 z 320 (4,7%): 10 bez poprawnych pozycji, 5 nieczytelnych. Wśród odpowiedzi z pierwszego kroku jest `"end_line": -1`, czego gramatyka llama-server nie dopuszcza. Przed pełnym treningiem do rozważenia: gramatyka w kroku odpowiedzi także w vLLM.
+- **Koszt:** maszyna A100 z dużą ilością RAM zużywa 13,1 jednostki Colaba na godzinę (odczyt z Colaba). Jedno przejście przez 667 zadań to ok. 334 kroki, czyli ok. 4,2 h i 55 jednostek przy tej stawce. Maciej nie chce opcji dużej ilości RAM (używaliśmy ok. 6 ze 167 GB).
+
 
 ## D-061: `--grep-scope` wchodzi do zestawu narzędzi, `finish` w zapisie Pythona nie (AG-011, AG-017)
 
