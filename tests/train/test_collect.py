@@ -167,7 +167,6 @@ def test_zbieranie_zapisuje_pelny_rekord(tmp_path: Path) -> None:
     assert first["messages"][0]["role"] == "system"
     assert first["messages"][1]["content"].startswith("Budget: at most 4 turns")
     assert "<issue>\nZgłoszenie do train__a-1\n</issue>" in first["messages"][1]["content"]
-    # próba 0 jest deterministyczna, kolejne mają temperaturę z CLI; seed rośnie z numerem
     assert [(r["seed"], r["temperature"]) for r in records] == [
         (7, 0.0),
         (8, 0.8),
@@ -325,9 +324,6 @@ def test_temperatura_zero_przy_wielu_probach_jest_odrzucana(tmp_path: Path) -> N
         )
 
 
-# --- blokada przecieku -------------------------------------------------------------------
-
-
 def test_przeciek_z_verified_konczy_sie_wyjatkiem() -> None:
     record = _gold_record("astropy__astropy-12907", "pkg/mod.py", 1, 2, 1)
     task = TrainingTask(gold_task_from_record(record), "a" * 40)
@@ -359,9 +355,6 @@ def test_przeciek_nie_rusza_modelu(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     with pytest.raises(OverlapError):
         main(["--model", "minicpm5-1b-q4_k_m", "--gold", str(gold), "--out", str(out)])
     assert not out.exists()
-
-
-# --- wznawianie i pochodzenie próbek ------------------------------------------------------
 
 
 def test_rekord_ma_model(tmp_path: Path) -> None:
@@ -410,7 +403,7 @@ def test_zly_json_w_srodku_pliku_to_blad_i_plik_zostaje(tmp_path: Path) -> None:
     out.write_text(broken, "utf-8")
     with pytest.raises(TrainingDataError, match=":1: zły JSON"):
         _run_collect(tasks, repo, out, samples=1)
-    assert out.read_text("utf-8") == broken  # nic nie ucięte, skoro plik jest odrzucony
+    assert out.read_text("utf-8") == broken
 
 
 def test_plik_bez_pola_model_ma_jasny_komunikat(tmp_path: Path) -> None:
@@ -437,11 +430,10 @@ def test_meta_wznowienie_z_wieksza_liczba_prob_i_nowym_commitem_jest_dozwolone(
     path = tmp_path / "s.jsonl.meta.json"
     write_or_check_meta(path, _meta())
     write_or_check_meta(path, _meta(samples=4, anna_grep_commit="def"))
-    assert json.loads(path.read_text("utf-8"))["samples"] == 1  # pierwszy zapis zostaje
+    assert json.loads(path.read_text("utf-8"))["samples"] == 1
 
 
 def test_meta_wznowienie_z_krotka_w_ustawieniach_jest_dozwolone(tmp_path: Path) -> None:
-    # `asdict(D033_SERVER)` ma krotkę `extra_args`; JSON zapisuje ją jako listę.
     path = tmp_path / "s.jsonl.meta.json"
     server = {"context": 32768, "threads": 12, "extra_args": ()}
     write_or_check_meta(path, _meta(server=server))
@@ -484,9 +476,6 @@ def test_meta_keeps_temperature_from_the_first_run(tmp_path: Path) -> None:
 )
 def test_sampling_error(samples: int, temperature: float) -> None:
     assert sampling_error(samples, temperature)
-
-
-# --- dane treningowe ----------------------------------------------------------------------
 
 
 def test_brak_base_commit_to_blad_danych(tmp_path: Path) -> None:

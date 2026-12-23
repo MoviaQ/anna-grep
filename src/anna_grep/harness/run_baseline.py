@@ -64,8 +64,6 @@ from anna_grep.limits import AGENT_LIMITS, RG_LIMITS
 from anna_grep.tools import RepoTools, ToolError
 
 log = logging.getLogger("run_baseline")
-# Systemy: rg (baseline bez modelu), agent (model przez llama.cpp) i oracle-agent
-# (sprawdzian harnessu: agent znający wzorzec, nie system do porównań).
 ROOT = Path(__file__).resolve().parents[3]
 HELDOUT = "heldout"
 
@@ -91,8 +89,7 @@ def problem_statements(dataset_key: str) -> dict[str, str]:
     return {r["instance_id"]: r["problem_statement"] for r in rows}
 
 
-# D-033: ustawienia modelu bez treningu w konkursie baz (D-023).
-D033_SERVER = ServerConfig(context=D033_CONTEXT, threads=1)  # threads nadpisuje uruchomienie
+D033_SERVER = ServerConfig(context=D033_CONTEXT, threads=1)
 D033_POLICY: dict[str, Any] = {
     "max_tokens": 1024,
     "temperature": 0.0,
@@ -128,7 +125,6 @@ Body = Callable[[GoldTask, Path, str], dict[str, Any]]
 def run(body: Body, system: str, split: str, work_dir: Path, out: Path, max_tasks: int | None):
     """Uruchamia `body` dla zadań podziału; każdy rekord zapisuje od razu (dopisanie do pliku)."""
     gold = gold_path(split)
-    # Plik `heldout` ma w rekordach podział `dev-tune` (D-056), więc bierzemy go w całości.
     tasks = load_gold(gold, None if split == HELDOUT else split)[:max_tasks]
     statements = split_statements(split)
     with gold.open(encoding="utf-8") as fh:
@@ -224,7 +220,6 @@ def results_name(
     variant = f"-path-{example_mode}" if system == "agent" else ""
     adapter = f"-lora-{lora[:8]}" if lora else ""
     if lora and lora_scale != 1.0:
-        # Pełna precyzja (`repr`), żeby różne skale nie dzieliły nazwy; całkowite bez `.0`.
         short = int(lora_scale) if lora_scale.is_integer() else lora_scale
         adapter += f"-x{short}"
     answer = f"-answer-{answer_format}" if answer_format != "json" else ""
@@ -295,7 +290,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
-        # D-026: test jest zamknięty do końca projektu.
         parser.error("podział test jest zamknięty (D-026)")
     if (args.system == "agent") != (args.model is not None):
         parser.error("--model jest wymagane dla --system agent i tylko dla niego")
@@ -386,7 +380,6 @@ def main(argv: list[str] | None = None) -> int:
             policy=D033_POLICY,
             budget=asdict(D020),
             tool_limits=asdict(AGENT_LIMITS),
-            # Tryb (`none`/`fixed`/`repo`); sam przykład jest w każdym rekordzie.
             path_example=args.path_example,
             answer_format=args.answer_format,
             grep_scope=args.grep_scope,

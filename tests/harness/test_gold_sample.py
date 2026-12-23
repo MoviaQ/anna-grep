@@ -69,7 +69,7 @@ def test_raw_url_quotes_path_but_keeps_directories():
 
 
 class _FakeGit(GitRepo):
-    def __init__(self, source: bytes = b"a\nb\nc\nd\ne\n") -> None:  # nie dotykamy dysku
+    def __init__(self, source: bytes = b"a\nb\nc\nd\ne\n") -> None:
         self.source = source
 
     def show(self, commit: str, path: str) -> bytes:

@@ -43,7 +43,6 @@ def count_seen(record: Mapping[str, Any], tools: RepoTools) -> tuple[int, int]:
             function = pending.pop(0)
             name, text = function["name"], message["content"]
             path = None
-            # Nieudany `read` nie ma numerowanych linii, więc jego ścieżki nie rozwiązujemy.
             if name == "read" and text.partition(":")[0].isdigit():
                 argument = json.loads(function["arguments"])["path"]
                 path = tools.resolve(argument).relative_to(tools.root).as_posix()
@@ -63,7 +62,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.out.resolve() in {path.resolve() for path in (args.inp, *args.gold)}:
         parser.error("--out musi być innym plikiem niż --in i --gold")
-    # Przed pobieraniem repozytoriów, żeby brak katalogu nie zmarnował całej pracy.
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
     tasks = {t.instance_id: t for path in args.gold for t in load_training_tasks(path)}

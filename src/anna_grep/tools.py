@@ -40,13 +40,12 @@ _GLOB_SKIP_NAMES = frozenset(name.casefold() for name in _GLOB_SKIP_DIRS)
 _IGNORE_FILES = (".gitignore", ".ignore", ".rgignore")
 _MAX_IGNORE_BYTES = 1_048_576
 _MAX_PATH_HINTS = 3
-_MIN_HINT_SIMILARITY = 0.6  # poniżej tego nazwa pliku nie przypomina szukanej
+_MIN_HINT_SIMILARITY = 0.6
 _GREP_ROW = re.compile(r"^(.+?):(\d+):")
 
-# AG-013: kolejność trafień `grep` za przełącznikiem `grep_rank`.
 _GREP_ROW_PATH = re.compile(r"^(.+?):\d+:")
-_GREP_PER_FILE = 10  # tyle trafień pliku ma pierwszeństwo, gdy wynik trzeba uciąć
-_GREP_HIDDEN_FILES = 10  # tyle pominiętych plików wymieniamy z nazwy
+_GREP_PER_FILE = 10
+_GREP_HIDDEN_FILES = 10
 _CODE_SUFFIXES = frozenset(
     [
         ".c",
@@ -110,8 +109,8 @@ class Limits:
 class ToolResult:
     text: str
     truncated: bool
-    omitted: int  # ile pozycji (linii, trafień, ścieżek) pominięto przez limit
-    resolved_path: str | None = None  # kanoniczna ścieżka względna dla `read` (bez wyścigu w logu)
+    omitted: int
+    resolved_path: str | None = None
 
 
 class RepoTools:
@@ -135,11 +134,9 @@ class RepoTools:
             raise ToolError(f"korzeń repozytorium nie jest katalogiem: {root}")
         self.root = resolved
         self.limits = limits
-        self.path_hints = path_hints  # AG-012: domyślnie wyłączone (baseline D-022 bez zmian)
+        self.path_hints = path_hints
         self.grep_rank = grep_rank
         self.grep_scope = grep_scope
-
-    # --- ścieżki -------------------------------------------------------------------------
 
     def resolve(self, rel_path: str) -> Path:
         """Zamienia ścieżkę względną na realpath w repozytorium albo zgłasza ToolError."""
@@ -164,7 +161,7 @@ class RepoTools:
             real = candidate.resolve(strict=True)
         except FileNotFoundError:
             raise _MissingPath(f"nie ma takiej ścieżki: {rel_path}") from None
-        except (OSError, RuntimeError) as exc:  # pętla dowiązań, brak uprawnień
+        except (OSError, RuntimeError) as exc:
             raise ToolError(f"nie można rozwiązać ścieżki {rel_path}: {exc}") from None
         if not real.is_relative_to(self.root):
             raise ToolError(f"ścieżka wychodzi poza repozytorium: {rel_path}")
@@ -190,7 +187,7 @@ class RepoTools:
                 try:
                     real = self._resolve(rel)
                 except ToolError:
-                    continue  # dowiązanie poza repozytorium, do .git albo zepsute: nie proponujemy
+                    continue
                 if real.is_file():
                     found.append(rel)
                 if len(found) == _MAX_PATH_HINTS:
@@ -204,8 +201,6 @@ class RepoTools:
 
     def _rel(self, real: Path) -> str:
         return real.relative_to(self.root).as_posix()
-
-    # --- read ----------------------------------------------------------------------------
 
     def _read_file_with_path(
         self, rel_path: str, *, max_bytes: int | None = None, hints: bool = True
@@ -261,10 +256,7 @@ class RepoTools:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            # Odmowa zamiast cichego `errors="replace"`: model nie może dostać przekłamanej treści.
             raise ToolError(f"plik nie jest w UTF-8: {rel_path} ({exc.reason})") from None
-        # Tylko "\n" kończy linię, tak jak w gicie, rg i gold (`regions.count_lines`).
-        # `str.splitlines()` dzieli też na \f, \x1c i \u2028, co przesuwa numerację.
         lines = text.split("\n")
         if lines[-1] == "":
             lines.pop()
@@ -311,8 +303,6 @@ class RepoTools:
             resolved_path=canonical,
         )
 
-    # --- glob ----------------------------------------------------------------------------
-
     def glob(self, pattern: str) -> ToolResult:
         """Pliki pasujące do wzorca (składnia `pathlib`, `**` dla podkatalogów), posortowane.
 
@@ -328,13 +318,10 @@ class RepoTools:
             raise ToolError(f"wzorzec musi być względny: {pattern}")
         if ".." in pure.parts:
             raise ToolError(f"wzorzec nie może zawierać '..': {pattern}")
-        # pathlib w Pythonie 3.12 wywraca się na tych wzorcach (IndexError, AttributeError,
-        # ValueError), więc odrzucamy je tu z czytelnym powodem.
         if not pure.parts:
             raise ToolError(f"wzorzec {pattern!r} nie wybiera plików; podaj np. `*` albo `**/*.py`")
         if any("**" in part and part != "**" for part in pure.parts):
             raise ToolError(f"wzorzec: `**` musi być całym członem ścieżki: {pattern}")
-        # W pathlib 3.12 wzorzec z ukośnikiem na końcu albo `**` na końcu pasuje tylko katalogi.
         if pattern.endswith("/") or pure.parts[-1] == "**":
             return ToolResult(text="", truncated=False, omitted=0)
         found: set[str] = set()
@@ -355,7 +342,6 @@ class RepoTools:
         omitted = len(ordered) - len(shown)
         text = "\n".join(shown)
         if rejected:
-            # Jawnie: model ma wiedzieć, że coś pominięto i dlaczego.
             text += f"\n[pominięto {rejected} ścieżek poza repozytorium, w .git lub zepsutych]"
         return ToolResult(text=text.strip("\n"), truncated=omitted > 0, omitted=omitted)
 
@@ -460,8 +446,6 @@ class RepoTools:
             raise ToolError(f"{tool} zakończył się błędem: {stderr}")
         return proc
 
-    # --- katalog główny -------------------------------------------------------------------
-
     def top_level(self) -> str:
         """Wpisy katalogu głównego (katalogi z `/`), posortowane, bez `.git` (D-035).
 
@@ -500,8 +484,6 @@ class RepoTools:
             entries.append(entry.name + ("/" if real.is_dir() else ""))
         return entries[: self.limits.max_glob_results], len(entries), skipped
 
-    # --- grep ----------------------------------------------------------------------------
-
     def grep(
         self,
         pattern: str,
@@ -523,26 +505,23 @@ class RepoTools:
             raise ToolError(f"nie można odczytać ścieżki {rel_path}: {exc}") from None
         args = [
             rg,
-            "--no-config",  # ignoruje RIPGREP_CONFIG_PATH użytkownika
+            "--no-config",
             "--line-number",
             "--no-heading",
             "--with-filename",
             "--color=never",
             "--no-follow",
-            "--sort=path",  # powtarzalna kolejność trafień (bez tego zależy od wątków)
+            "--sort=path",
             "--glob=!.git",
         ]
         if ignore_case:
             args.append("--ignore-case")
         if file_glob is not None:
-            # Tylko zawężenie listy plików (np. "*.py"); ścieżki i tak ogranicza `rel_path`.
             if not file_glob or "\x00" in file_glob or "/" in file_glob or file_glob[0] == "!":
                 raise ToolError(f"zły filtr plików: {file_glob!r} (oczekiwano np. '*.py')")
             args.append(f"--glob={file_glob}")
         input_data: bytes | None = None
         if target_is_file:
-            # Plik czytamy przez bezpieczny fd i podajemy rg na stdin: jawne `rg -- ścieżka`
-            # podąża za podmienionym dowiązaniem mimo `--no-follow`.
             canonical, data = self._read_file_with_path(rel_path)
             target = canonical
             args += ["-e", pattern, "-"]
@@ -561,14 +540,12 @@ class RepoTools:
                 raise ToolError(f"ścieżka zmieniła się w trakcie wyszukiwania: {exc}") from None
             if after_target != target:
                 raise ToolError(f"ścieżka zmieniła się w trakcie wyszukiwania: {rel_path}")
-        # Jak w `read_lines`: tylko "\n" rozdziela trafienia (linia może zawierać \u2028).
         out = proc.stdout.decode("utf-8", errors="backslashreplace").split("\n")
         if out[-1] == "":
             out.pop()
         if target_is_file:
             out = [f"{target}:{line.removeprefix('<stdin>:')}" for line in out]
         elif target == ".":
-            # Dla katalogu głównego rg poprzedza ścieżki „./”; reszta API używa ścieżek bez niego.
             out = [line.removeprefix("./") for line in out]
         limit = self.limits.max_grep_matches
         hidden: list[tuple[str, int]] = []
@@ -658,7 +635,6 @@ def _similarity(a: str, b: str) -> float:
 def _find_rg() -> str:
     rg = shutil.which("rg")
     if rg is None:
-        # Bez tego użytkownik dostawał FileNotFoundError z subprocess, bez podpowiedzi.
         raise ToolError(
             "nie znaleziono `rg` (ripgrep) w PATH; grep go wymaga — "
             "zainstaluj ripgrep: `brew install ripgrep` (macOS) "
@@ -672,7 +648,6 @@ def _grep_file_class(path: str) -> int:
     pure = PurePosixPath(path)
     if pure.suffix not in _CODE_SUFFIXES or _DOC_DIRS.intersection(pure.parts[:-1]):
         return 2
-    # Sam katalog `test/` to nie testy: np. `django/test/` jest kodem biblioteki.
     if (
         "tests" in pure.parts[:-1]
         or pure.name == "conftest.py"
@@ -693,7 +668,7 @@ def _rank_grep_rows(rows: list[str], limit: int) -> tuple[list[str], list[tuple[
     for row in rows:
         match = _GREP_ROW_PATH.match(row)
         files.setdefault(match.group(1) if match else row, []).append(row)
-    order = sorted(files, key=_grep_file_class)  # sortowanie stabilne: w klasie kolejność rg
+    order = sorted(files, key=_grep_file_class)
     taken: dict[str, int] = {}
     free = limit
     for path in order:

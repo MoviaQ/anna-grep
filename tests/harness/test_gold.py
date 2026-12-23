@@ -86,7 +86,6 @@ def test_record_has_lines_regions_and_explicit_exclusions(repo):
     assert m["path"] == "pkg/m.py"
     assert m["n_lines"] == 6
     assert m["changed_lines"] == [2]
-    # Dopisanie h() między f i g: linia przed (4) i po (5) leżą poza funkcjami.
     assert m["insertions"] == [{"before": 4, "after": 5}]
     assert m["unit_kinds"] == {"function": 1, "boundary": 1}
     assert m["regions"] == [
@@ -268,6 +267,5 @@ def test_fetch_never_leaves_bad_download_in_cache(tmp_path, monkeypatch):
     with pytest.raises(DatasetError, match="sha256"):
         dataset.fetch(pin, tmp_path)
     assert list(tmp_path.rglob("*.parquet*")) == []
-    # Kolejna próba pobiera od nowa i przechodzi, bo zła kopia nie została w cache.
     monkeypatch.setattr(dataset.urllib.request, "urlopen", lambda *a, **k: _FakeResponse(b"good"))
     assert dataset.fetch(pin, tmp_path).read_bytes() == b"good"

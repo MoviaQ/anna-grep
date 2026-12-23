@@ -45,8 +45,6 @@ def tools(layout: tuple[Path, Path]) -> RepoTools:
     return RepoTools(layout[0], LIMITS)
 
 
-# --- ucieczki z repozytorium: każda musi być zablokowana przez program ---------------------
-
 ESCAPES = [
     "../outside/secret.txt",
     "pkg/../../outside/secret.txt",
@@ -71,7 +69,6 @@ def test_read_refuses_absolute_path(tools: RepoTools, layout: tuple[Path, Path])
 
 @pytest.mark.parametrize("path", ["/", "/pkg"])
 def test_absolute_path_error_points_to_root(tools: RepoTools, path: str) -> None:
-    # D-038: "/" nie jest po cichu katalogiem głównym; komunikat podpowiada `.`.
     with pytest.raises(ToolError, match=re.escape("katalog główny to `.`")):
         tools.grep("x", path)
 
@@ -93,7 +90,6 @@ def test_grep_does_not_follow_symlinks_or_read_git(tools: RepoTools) -> None:
 
 
 def test_grep_pattern_that_looks_like_a_flag_is_a_pattern(tools: RepoTools) -> None:
-    # `--files` jako wzorzec nie może zmienić trybu ripgrepa.
     assert tools.grep("--files").text == ""
 
 
@@ -101,7 +97,6 @@ def test_grep_ignores_user_ripgrep_config(
     tools: RepoTools, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg = tmp_path / "rgrc"
-    # `--replace` zmieniłby treść trafień; bez `--no-config` model dostałby przekłamany wynik.
     cfg.write_text("--replace=PODMIENIONE\n")
     monkeypatch.setenv("RIPGREP_CONFIG_PATH", str(cfg))
     assert tools.grep("hello").text == "README.md:1:hello"
@@ -110,7 +105,6 @@ def test_grep_ignores_user_ripgrep_config(
 def test_missing_ripgrep_is_reported_as_tool_error(
     tools: RepoTools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Bez `rg` w PATH użytkownik ma dostać czytelny komunikat, a nie FileNotFoundError.
     monkeypatch.setattr("anna_grep.tools.shutil.which", lambda _name: None)
     with pytest.raises(ToolError, match="ripgrep"):
         tools.grep("hello")
@@ -120,7 +114,7 @@ def test_glob_does_not_list_outside_or_git(tools: RepoTools) -> None:
     result = tools.glob("**/*")
     listed = result.text.splitlines()
     assert "pkg/mod.py" in listed
-    assert "inner_link.py" in listed  # dowiązanie wewnątrz repozytorium jest dozwolone
+    assert "inner_link.py" in listed
     assert not any("secret" in line or line.startswith(".git") for line in listed[:-1])
     assert "link_file" not in listed
     assert listed[-1].startswith("[pominięto ")
@@ -134,8 +128,6 @@ def test_glob_refuses_escaping_patterns(tools: RepoTools, pattern: str) -> None:
 
 @pytest.mark.parametrize("pattern", [".", "./", "./.", "a**b/*.py"])
 def test_glob_refuses_patterns_pathlib_cannot_take(tools: RepoTools, pattern: str) -> None:
-    # Python 3.12 rzuca na nich IndexError/AttributeError/ValueError; model ma dostać
-    # czytelny błąd narzędzia, a nie wywrócić cały przebieg (awaria konkursu D-023).
     with pytest.raises(ToolError, match="wzorzec"):
         tools.glob(pattern)
 
@@ -184,7 +176,6 @@ def test_glob_matches_pathlib_semantics(tools: RepoTools, layout: tuple[Path, Pa
     assert tools.glob("*.md").text.splitlines() == ["README.md", "other.md"]
     assert tools.glob("pkg/**/*.py").text.splitlines() == ["pkg/mod.py", "pkg/nested/deep.py"]
     assert tools.glob("**/deep.py").text == "pkg/nested/deep.py"
-    # W pathlib 3.12 `**` i ukośnik na końcu pasują tylko katalogi, nie pliki.
     assert tools.glob("**").text == ""
     assert tools.glob("pkg/**").text == ""
     assert tools.glob("pkg/*/").text == ""
@@ -329,9 +320,6 @@ def test_root_must_exist(tmp_path: Path) -> None:
         RepoTools(tmp_path / "missing", LIMITS)
 
 
-# --- zwykłe działanie -------------------------------------------------------------------
-
-
 def test_read_numbers_lines(tools: RepoTools) -> None:
     result = tools.read("pkg/mod.py", 5, 6)
     assert result.text == "5: def bar():\n6:     return 2"
@@ -450,15 +438,13 @@ def test_limits_reject_non_positive() -> None:
 
 
 def test_line_numbers_match_git_with_form_feed_and_crlf(layout: tuple[Path, Path]) -> None:
-    # Git, rg i gold liczą linie tylko po "\n". `str.splitlines()` dzieli też na \f i \u2028,
-    # co przesuwa numerację względem wzorca.
     repo = layout[0]
     (repo / "ff.py").write_bytes(b"a = 1\n\x0c\ndef f():\r\n    s = '\xe2\x80\xa8'\n    return 2\n")
     tools = RepoTools(repo, LIMITS)
     assert len(tools.read_lines("ff.py")) == 5
     assert tools.read("ff.py", 5, 5).text == "5:     return 2"
     assert tools.read("ff.py", 3, 3).text == "3: def f():"
-    assert tools.grep("s = ").text == "ff.py:4:    s = '\u2028'"  # jedno trafienie, nie dwa
+    assert tools.grep("s = ").text == "ff.py:4:    s = '\u2028'"
 
 
 def test_grep_file_glob_narrows_files(tools: RepoTools) -> None:
@@ -557,7 +543,6 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
 
     assert t.read("app.py").resolved_path == "app.py"
 
-    # Brak uprawnień (OSError) musi zamienić się w ToolError, nie uciec jako PermissionError.
     real_open = os.open
 
     def _deny_open(path: os.PathLike[str] | str, flags: int, *args: object, **kwargs: object):
@@ -568,7 +553,6 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
         t.read_lines("app.py")
     monkeypatch.setattr(os, "open", real_open)
 
-    # Podmiana pliku na symlink tuż po `resolve()` musi zostać zablokowana przez O_NOFOLLOW.
     orig_resolve = RepoTools.resolve
 
     def _swap_after_resolve(self: RepoTools, rel_path: str) -> Path:
@@ -580,9 +564,6 @@ def test_read_lines_wraps_oserror_and_blocks_toctou_symlink(
     monkeypatch.setattr(RepoTools, "resolve", _swap_after_resolve)
     with pytest.raises(ToolError, match=r"to nie jest plik|nie można odczytać pliku"):
         t.read_lines("app.py")
-
-
-# --- AG-012: podpowiedź przy nieistniejącej ścieżce --------------------------------------
 
 
 @pytest.fixture
@@ -697,9 +678,6 @@ def test_path_hints_deadline_covers_candidate_resolution(
     assert len(resolved) == 1
 
 
-# --- AG-013: kolejność trafień grep --------------------------------------------------------
-
-
 def _rank_repo(tmp_path: Path, files: dict[str, int]) -> Path:
     repo = tmp_path / "repo"
     for name, hits in files.items():
@@ -786,9 +764,6 @@ def test_grep_rank_footer_is_not_counted_as_seen(tmp_path: Path) -> None:
     seen = SeenLines()
     files = seen.record("grep", RepoTools(repo, limits, grep_rank=True).grep("needle"))
     assert files == {"a.py"}
-
-
-# --- AG-011: zakres funkcji/klasy przy trafieniu grep -------------------------------------
 
 
 def test_grep_scope_off_by_default(tools: RepoTools) -> None:
@@ -888,7 +863,6 @@ def test_path_hints_not_computed_for_grep_scope_reads(
 
     monkeypatch.setattr(RepoTools, "_path_hint", _fail)
     tools = RepoTools(hint_repo, LIMITS, path_hints=True, grep_scope=True)
-    # Plik z trafienia zniknął, zanim doszło do czytania zakresów.
     assert tools._load_python_spans("gone.py", None) is None
 
 

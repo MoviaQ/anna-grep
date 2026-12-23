@@ -59,7 +59,7 @@ def test_reset_czysci_odpowiedz_z_poprzedniego_przebiegu(tmp_path: Path) -> None
 
 
 def test_prompt_zbioru_jest_promptem_z_ewaluacji(tmp_path: Path) -> None:
-    pytest.importorskip("datasets")  # grupa `train`; CI jej nie instaluje
+    pytest.importorskip("datasets")
     record, statement = make_synthetic_task(tmp_path / "repo")
     dataset = build_dataset(tmp_path / "repo", record, statement)
     prompt = dataset[0]["prompt"]
@@ -104,7 +104,6 @@ def test_wszystkie_narzedzia_maja_schemat_dla_trl() -> None:
         assert transformers.__version__
     finish = get_json_schema(MiniRepoEnv.finish)["function"]["parameters"]
     assert finish["required"] == ["locations"]
-    # Nazwy pól żyją w opisie, bo typ wielopoziomowego obiektu ich nie uniesie.
     assert "start_line" in finish["properties"]["locations"]["description"]
 
 
@@ -113,14 +112,12 @@ def test_nagroda_przycina_odpowiedz_po_plikach_jak_ewaluacja(tmp_path: Path) -> 
     env, _ = _env(tmp_path)
     readme = [{"path": "README.md", "start_line": n, "end_line": n} for n in (1, 2, 3, 1, 2)]
     env.finish([*readme, {"path": "src/app.py", "start_line": 3, "end_line": 3}])
-    # README i src/app.py to 2 pliki (limit 5), więc trafienie zostaje: P=1/2, R=1, F1=2/3.
     assert env.get_reward() == pytest.approx(2 / 3)
 
 
 def test_reset_bez_repozytorium_albo_wzorca_to_blad(tmp_path: Path) -> None:
     record, _ = make_synthetic_task(tmp_path / "repo")
     env = MiniRepoEnv()
-    # Wiersz zbioru bez kolumny: TRL woła `reset(**wiersz)`, więc słownik jak w treningu.
     without_repo: dict = {"gold": record, "prompt": []}
     without_gold: dict = {"repo_path": str(tmp_path / "repo"), "prompt": []}
     with pytest.raises(TypeError):

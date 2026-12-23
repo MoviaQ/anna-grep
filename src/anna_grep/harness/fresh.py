@@ -46,13 +46,10 @@ ROOT = Path(__file__).resolve().parents[3]
 SPLIT = "fresh"
 GOLD_PATH = ROOT / "eval" / "tasks" / "gold_fresh.jsonl"
 PROBLEMS_PATH = ROOT / "eval" / "cache" / "fresh" / "problems.jsonl"
-# Dzień po ostatniej zmianie wag ColGrep-Agent-2B na Hugging Face (2026-10-11).
 MERGED_SINCE = "2026-10-12"
 MIN_STATEMENT_CHARS = 150
 MAX_CHANGED_FILES = 40
 MAX_REPO_KB = 500_000
-# Przedziały gwiazdek: jedno zapytanie zwraca najwyżej 1000 repozytoriów, a sortowanie po
-# gwiazdkach w jednym przedziale dałoby same największe projekty.
 STAR_SLICES = ("200..400", "401..700", "701..1200", "1201..2500", "2501..6000", ">6000")
 
 PULLS_QUERY = """
@@ -82,7 +79,7 @@ class Candidate:
     merge_commit: str
     statement: str
     issue: int
-    counts: tuple[int, int, int]  # pliki, linie dodane, linie usunięte według GitHuba
+    counts: tuple[int, int, int]
 
 
 def gh_api(*args: str) -> Any:
@@ -134,7 +131,6 @@ def reject_reason(pull: dict[str, Any], repo: str, since: str) -> str | None:
         return "issue_in_other_repo"
     if issue["createdAt"] >= pull["createdAt"]:
         return "issue_after_pull"
-    # Zgłoszenie zmienione po otwarciu PR może zdradzać rozwiązanie.
     if issue["lastEditedAt"] and issue["lastEditedAt"] >= pull["createdAt"]:
         return "issue_edited_after_pull"
     if len(issue["body"].strip()) < MIN_STATEMENT_CHARS:
@@ -204,8 +200,6 @@ def build_fresh_record(
     span = (task.base_commit, candidate.merge_commit)
     if numstat_counts(_git(path, "diff", "--numstat", *span).decode()) != candidate.counts:
         return None, "diff_differs_from_pull"
-    # Bez quotePath git zapisuje `mód.py` jako "m\\303\\263d.py" i plik wypada ze wzorca.
-    # Bez --no-textconv `.gitattributes` obcego repozytorium wybiera program z konfiguracji gita.
     patch = _git(
         path, "-c", "core.quotePath=false",
         "diff", "--no-ext-diff", "--no-textconv", "--no-color", *span,
@@ -219,7 +213,7 @@ def build_fresh_record(
     if not record["eligible"]:
         return None, record["ineligible_reason"]
     try:
-        checkout(work_dir, task.repo, task.base_commit)  # egzamin musi umieć odtworzyć to drzewo
+        checkout(work_dir, task.repo, task.base_commit)
     except DirtyTreeError as exc:
         log.warning("%s: %s", task.instance_id, exc)
         return None, "dirty_checkout"
@@ -270,7 +264,7 @@ def collect(
         found: list[Candidate],
     ) -> list[tuple[Candidate, dict[str, Any] | None, str | None]]:
         out = []
-        for candidate in found:  # jedno repozytorium to jeden katalog, więc po kolei
+        for candidate in found:
             try:
                 record, reason = build_fresh_record(candidate, work_dir)
             except (CheckoutError, GitError, subprocess.TimeoutExpired) as exc:
@@ -281,7 +275,7 @@ def collect(
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         for batch in batches(repos, 24):
-            groups = list(batches(batch, 3))  # większe zapytania kończyły się HTTP 502
+            groups = list(batches(batch, 3))
             pulls = {k: v for part in pool.map(fetch_pulls, groups) for k, v in part.items()}
             scanned += len(batch)
             work = [candidates_from(r, pulls[r], per_repo, seed, reasons) for r in batch]
@@ -309,7 +303,6 @@ def load_statements(path: Path = PROBLEMS_PATH, gold: Path = GOLD_PATH) -> dict[
         digest = hashlib.sha256(data).hexdigest()
         if digest != meta[key]:
             raise FreshError(f"{file} ma sha256 {digest}, meta oczekuje {meta[key]}")
-    # Nie `str.splitlines`: treść zgłoszenia może zawierać U+2028, które ono też dzieli.
     rows = map(json.loads, raw.splitlines())
     return {r["instance_id"]: r["problem_statement"] for r in rows}
 

@@ -30,8 +30,8 @@ class Insertion:
 
 @dataclass(frozen=True)
 class FileDiff:
-    old_path: str | None  # None dla nowego pliku
-    new_path: str | None  # None dla usuniętego pliku
+    old_path: str | None
+    new_path: str | None
     status: FileStatus
     changed_lines: tuple[int, ...]
     insertions: tuple[Insertion, ...]
@@ -40,15 +40,12 @@ class FileDiff:
 def _strip_prefix(name: str) -> str | None:
     if name == "/dev/null":
         return None
-    # git dopisuje "a/" po starej stronie i "b/" po nowej.
     if name.startswith(("a/", "b/")):
         return name[2:]
     return name
 
 
 def _status(patched_file) -> FileStatus:
-    # Status bierzemy z nagłówków "/dev/null", a nie z kształtu hunków: `unidiff` uznaje
-    # za nowy także istniejący pusty plik, który dostaje treść ("@@ -0,0 +1,2 @@").
     if patched_file.source_file == "/dev/null":
         return "added"
     if patched_file.target_file == "/dev/null":
@@ -61,8 +58,6 @@ def _status(patched_file) -> FileStatus:
 def _scan_hunk(hunk) -> tuple[list[int], list[Insertion]]:
     changed: list[int] = []
     insertions: list[Insertion] = []
-    # Numer starej linii, która przyjdzie jako następna. Przy nagłówku "-5,0" (diff bez
-    # kontekstu) git zapisuje numer linii, ZA którą wstawia, więc następna stara linia to 6.
     next_old = hunk.source_start if hunk.source_length > 0 else hunk.source_start + 1
     in_block = False
     block_has_removed = False
@@ -73,7 +68,7 @@ def _scan_hunk(hunk) -> tuple[list[int], list[Insertion]]:
             insertions.append(Insertion(insert_before=block_insert_before))
 
     for line in hunk:
-        if line.line_type == "\\":  # "\ No newline at end of file" to nie jest linia kodu
+        if line.line_type == "\\":
             continue
         if line.is_context:
             close_block()
@@ -99,7 +94,6 @@ def parse_patch(patch: str) -> list[FileDiff]:
         status = _status(patched_file)
         changed: list[int] = []
         insertions: list[Insertion] = []
-        # W nowym pliku nie ma starej strony, więc nie ma czego kotwiczyć.
         if status != "added":
             for hunk in patched_file:
                 hunk_changed, hunk_insertions = _scan_hunk(hunk)

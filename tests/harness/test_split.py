@@ -35,7 +35,6 @@ def test_split_sizes_and_proportions():
     splits = assign_splits(_tasks(), seed=1)
     assert Counter(splits.values()) == Counter(SPLIT_SIZES)
     by_repo = Counter((iid.rsplit("-", 1)[0], s) for iid, s in splits.items())
-    # django ma 46,2% zadań, więc dostaje 46,2% ± 1 zadanie w każdej części.
     for split, size in SPLIT_SIZES.items():
         assert abs(by_repo[("django", split)] - size * 231 / 500) < 1.0 + 1e-9
 

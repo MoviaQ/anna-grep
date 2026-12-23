@@ -78,9 +78,6 @@ def test_unknown_path_example_is_refused(capsys) -> None:
     assert "invalid choice" in capsys.readouterr().err
 
 
-# --- D-042, wariant `repo` bez pliku .py w katalogu głównym (decyzja właściciela) ---------
-
-
 def _finish_policy(
     messages: list[dict[str, Any]], tools: list[dict[str, Any]], tool_choice: ToolChoice
 ) -> AssistantTurn:
@@ -115,9 +112,6 @@ def test_repo_variant_without_root_py_is_skipped_not_run(tmp_path: Path) -> None
 def test_agent_record_refuses_unknown_mode(tmp_path: Path) -> None:
     with pytest.raises(UnknownPathExampleMode):
         agent_record(_never_called, _tools(tmp_path, ["a.py"]), "bug", "inny")
-
-
-# --- adapter LoRA z treningu SFT -----------------------------------------------------------
 
 
 def test_lora_results_name_contains_adapter_hash() -> None:
@@ -245,9 +239,6 @@ def test_main_records_the_scale_and_passes_it_to_the_server(tmp_path: Path, monk
 def test_fresh_split_has_its_own_gold() -> None:
     assert run_baseline.gold_path("fresh").name == "gold_fresh.jsonl"
     assert run_baseline.gold_path("dev-tune").name == "gold.jsonl"
-
-
-# --- pozostałe ścieżki CLI, zapisu i obsługi błędów ----------------------------------------
 
 
 def test_problem_statements_reads_parquet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

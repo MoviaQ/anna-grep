@@ -24,8 +24,6 @@ eval = [
     "unidiff>=1.0.1",
 ]
 train = [
-    # Sonda TRL i przyszłe środowisko treningowe (D-043). Poza grupami domyślnymi:
-    # CI i testy jednostkowe nie pobierają PyTorcha. Instalacja: `uv sync --group train`.
     "accelerate>=1.0",
     "datasets>=3.0",
     "peft>=0.14",
@@ -42,13 +40,10 @@ build-backend = "hatchling.build"
 packages = ["src/anna_grep"]
 
 [tool.uv]
-# Grupa `eval` (parquet i parser diffów) jest potrzebna testom harnessu, więc CI ją instaluje.
 default-groups = ["dev", "eval"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Testy z markerem `data` potrzebują klonów repozytoriów i pobranego zbioru (eval/repos, eval/cache),
-# których CI nie ma. Domyślnie są pomijane; uruchamia się je ręcznie: `uv run pytest -m data`.
 addopts = "-ra --strict-markers -m 'not data and not network'"
 markers = [
     "data: wymaga pobranego zbioru SWE-bench i klonów repozytoriów (uruchamiane ręcznie)",
@@ -61,14 +56,6 @@ target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-# E/W: styl PEP 8, F: błędy (nieużywane importy, niezdefiniowane nazwy),
-# I: kolejność importów, B: typowe pułapki (np. mutowalne argumenty domyślne),
-# UP: nowsza składnia Pythona, BLE: zakaz łapania gołego Exception,
-# S110: zakaz `except: pass` (zasada „żadnych cichych skrótów”),
-# SIM/C4/PIE/RET/PERF: uproszczenia i zbędne konstrukcje,
-# PLW: ostrzeżenia (np. nadpisana zmienna pętli), RUF: błędy swoiste dla Ruffa
-# (np. mutowalne atrybuty klasy, nieużywane `noqa`, nieregeksowe `match=`),
-# PT011: `pytest.raises(...)` z `match=` albo konkretniejszym wyjątkiem.
 select = [
     "E",
     "W",
@@ -87,7 +74,6 @@ select = [
     "RUF",
     "PT011",
 ]
-# Polskie komentarze i komunikaty używają półpauzy `–` oraz minusa `−`.
 ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.pyright]

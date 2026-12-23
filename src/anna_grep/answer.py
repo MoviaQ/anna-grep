@@ -16,9 +16,9 @@ _KEYS = frozenset({"path", "start_line", "end_line"})
 
 @dataclass(frozen=True)
 class Location:
-    path: str  # ścieżka względna, POSIX, znormalizowana przez realpath w repozytorium
-    start_line: int  # od 1, domknięty
-    end_line: int  # domknięty
+    path: str
+    start_line: int
+    end_line: int
 
     @property
     def n_lines(self) -> int:
@@ -27,7 +27,7 @@ class Location:
 
 @dataclass(frozen=True)
 class Rejected:
-    index: int  # pozycja w surowej odpowiedzi modelu
+    index: int
     item: object
     reason: str
 
@@ -42,7 +42,7 @@ class ValidatedAnswer:
 class TruncatedAnswer:
     locations: list[Location]
     truncated: bool
-    omitted_lines: int  # linie odpowiedzi (liczone po zakresach), które nie weszły
+    omitted_lines: int
 
 
 def validate_answer(raw: object, tools: RepoTools) -> ValidatedAnswer:

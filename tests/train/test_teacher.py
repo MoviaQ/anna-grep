@@ -418,7 +418,7 @@ def test_unknown_finish_reason_aborts(tmp_path: Path) -> None:
 def test_overflowing_cost_is_recorded_as_worst_case(tmp_path: Path) -> None:
     usage = {"prompt_tokens": 10**308, "completion_tokens": 10**308}
     policy = _policy(tmp_path, FakeApi(_reply(usage=usage)))
-    policy.price = Price(10, 10)  # dopiero przy wyższej cenie iloczyn daje nieskończoność
+    policy.price = Price(10, 10)
     policy.ledger.max_usd = 10.0
     policy([], [], "auto")
     assert Ledger(tmp_path / "usage.jsonl", 10.0).spent >= policy.price.cost(0, 8192)

@@ -44,7 +44,6 @@ def test_pure_addition_in_the_middle_is_one_insertion():
     )
     f = _one(patch)
     assert f.changed_lines == ()
-    # Dwie dopisane linie pod rząd to jedno miejsce wstawienia (D-025): przed starą linią 2.
     assert f.insertions == (Insertion(insert_before=2),)
 
 
@@ -55,12 +54,10 @@ def test_addition_at_start_of_file():
 
 def test_addition_at_end_of_file():
     patch = "diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n@@ -2 +2,2 @@\n last = 1\n+new = 2\n"
-    # Wstawienie za ostatnią linią (2) = przed nieistniejącą linią 3.
     assert _one(patch).insertions == (Insertion(insert_before=3),)
 
 
 def test_zero_context_addition_uses_git_convention():
-    # Przy `-U0` nagłówek "-5,0" oznacza wstawienie ZA linią 5, czyli przed linią 6.
     patch = "diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n@@ -5,0 +6 @@\n+x = 1\n"
     assert _one(patch).insertions == (Insertion(insert_before=6),)
 
@@ -82,7 +79,6 @@ def test_deletion_marks_removed_lines():
 
 
 def test_mixed_hunk_replacement_is_not_an_insertion():
-    # Blok "-b +B +B2" to zamiana (liczy się usunięta linia 2), a osobne "+d" to dopisanie.
     patch = (
         "diff --git a/m.py b/m.py\n"
         "--- a/m.py\n"
@@ -184,9 +180,7 @@ def test_new_and_deleted_files():
 
 
 def test_status_comes_from_dev_null_headers_not_hunk_shape():
-    # Istniejący pusty plik, który dostaje treść, to zmiana, a nie nowy plik.
     filled = "diff --git a/e.py b/e.py\n--- a/e.py\n+++ b/e.py\n@@ -0,0 +1,2 @@\n+a\n+b\n"
-    # Plik opróżniony, ale nieusunięty: zmienione linie zostają we wzorcu.
     emptied = "diff --git a/e.py b/e.py\n--- a/e.py\n+++ b/e.py\n@@ -1,2 +0,0 @@\n-a\n-b\n"
     f = _one(filled)
     assert f.status == "modified"

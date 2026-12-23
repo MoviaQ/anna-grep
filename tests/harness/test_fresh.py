@@ -218,7 +218,7 @@ def test_repo_attributes_cannot_start_a_configured_textconv(
     config = tmp_path / "gitconfig"
     config.write_text(f'[diff "evil"]\n\ttextconv = "touch \'{marker}\'; cat"\n')
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
-    for _attempt in range(2):  # za drugim razem `.gitattributes` leży już w katalogu roboczym
+    for _attempt in range(2):
         record, _ = fresh.build_fresh_record(
             candidate(base, merge, (1, 1, 1)), tmp_path / "work", repo.as_uri()
         )

@@ -15,9 +15,8 @@ concurrency:
 jobs:
   check:
     strategy:
-      fail-fast: false  # wynik jednego systemu nie może ukryć wyniku drugiego
+      fail-fast: false
       matrix:
-        # D-018: macOS i Linux. PR: sam Linux; macOS po merge na main (D-057).
         os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -26,7 +25,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Zainstaluj ripgrep (wymagany przez narzędzie grep)
         env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"  # macOS: bez wolnego `brew update`
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update

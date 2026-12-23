@@ -51,8 +51,6 @@ def _st(start: int, end: int, name: str) -> Span:
     return Span(start, end, "statement", name)
 
 
-# D-028: poza funkcją regionem jest najmniejsza instrukcja; linia bez instrukcji
-# (pusta, komentarz) jest regionem sama dla siebie.
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -60,8 +58,8 @@ def _st(start: int, end: int, name: str) -> Span:
         (1, ("module", _st(1, 1, "Import"))),
         (16, ("module", _st(16, 16, "Assign"))),
         (10, ("class", _st(10, 10, "Assign"))),
-        (9, ("class", _st(9, 9, "class_header"))),  # nagłówek klasy, nie cała klasa
-        (8, ("module", Span(8, 8, "line", ""))),  # pusta linia
+        (9, ("class", _st(9, 9, "class_header"))),
+        (8, ("module", Span(8, 8, "line", ""))),
     ],
 )
 def test_unit_for_line(spans, line, expected):
@@ -83,7 +81,6 @@ def test_class_header_includes_decorators_and_multiline_bases():
 
 def test_unit_for_insertion(spans):
     assert unit_for_insertion(spans, anchors_for(6, 16)) == ("function", (G,))
-    # Granica: regionem są same kotwice, nie funkcja f.
     assert unit_for_insertion(spans, anchors_for(8, 16)) == (
         "boundary",
         (Span(7, 7, "anchor", "before"), Span(8, 8, "anchor", "after")),
@@ -99,12 +96,12 @@ def test_unit_for_insertion(spans):
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        (6, G),  # funkcja zagnieżdżona: wygrywa najmniejsza
+        (6, G),
         (7, F),
-        (3, F),  # linia dekoratora należy do funkcji
-        (13, M),  # metoda async z dekoratorem
-        (10, C),  # ciało klasy poza metodą
-        (16, None),  # poziom modułu
+        (3, F),
+        (13, M),
+        (10, C),
+        (16, None),
     ],
 )
 def test_region_for_line(spans, line, expected):
@@ -118,7 +115,6 @@ def test_anchors_at_file_edges():
 
 
 def test_count_lines_matches_git_not_splitlines():
-    # str.splitlines() dzieli też na \f i \x1c; git liczy tylko \n.
     assert count_lines("a\fb\nc\n") == 2
     assert count_lines("a\nb") == 2
     assert count_lines("") == 0
@@ -132,7 +128,6 @@ def test_syntax_error_is_explicit():
 @pytest.mark.parametrize(
     ("source", "insert_before", "expected_kind"),
     [
-        # Dopisanie przed definicją w linii 1 albo za ostatnią funkcją: granica, nie funkcja.
         ("@dec\ndef f():\n    pass\n", 1, "boundary"),
         ("@dec\ndef f():\n    pass\n", 4, "boundary"),
         ("x = 1\n", 2, "module"),
@@ -145,13 +140,10 @@ def test_file_edge_counts_as_module_side(source, insert_before, expected_kind):
 
 
 def test_lone_carriage_return_is_explicit_error():
-    # git nie traktuje samego \r jako końca linii, a ast tak: numeracja by się rozjechała.
     with pytest.raises(RegionError, match="lone_cr"):
         find_spans(b"a = 1\rdef f():\r    pass\r")
 
 
-# Poprawki po review D-028: nagłówek instrukcji złożonej to osobny region (od pierwszej
-# linii do dwukropka), a linie bez kodu i linie else:/finally: są regionem same dla siebie.
 COMPOUND = """\
 class C:
     # komentarz
@@ -179,15 +171,15 @@ match a:
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        (1, ("class", _st(1, 1, "class_header"))),  # komentarz pod nagłówkiem już nie
+        (1, ("class", _st(1, 1, "class_header"))),
         (2, ("class", Span(2, 2, "line", ""))),
         (3, ("class", Span(3, 3, "line", ""))),
         (5, ("module", _st(5, 5, "Try_header"))),
         (7, ("module", _st(7, 7, "ExceptHandler_header"))),
-        (9, ("module", Span(9, 9, "line", ""))),  # else:
-        (11, ("module", Span(11, 11, "line", ""))),  # finally:
+        (9, ("module", Span(9, 9, "line", ""))),
+        (11, ("module", Span(11, 11, "line", ""))),
         (14, ("module", _st(13, 15, "If_header"))),
-        (16, ("module", Span(16, 16, "line", ""))),  # pusta linia w bloku if
+        (16, ("module", Span(16, 16, "line", ""))),
         (18, ("module", _st(18, 18, "Match_header"))),
         (19, ("module", _st(19, 19, "match_case_header"))),
         (20, ("module", _st(20, 20, "Assign"))),

@@ -59,7 +59,7 @@ def report(title: str, runs: Path, gold: Path, groups: dict[str, set[str]]) -> N
     for name, sha in {"bez treningu": None, **ADAPTERS}.items():
         path = runs / f"{STEM}{f'-lora-{sha}' if sha else ''}.predictions.jsonl"
         if sha == SFT_V2 and not path.exists():
-            path = HERE.parent / path.name  # pomiar z D-049
+            path = HERE.parent / path.name
         if not path.exists():
             print(f"{name}: nie zmierzono")
             continue

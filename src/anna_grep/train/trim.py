@@ -56,7 +56,6 @@ def hits_gold(location: Location, gold: GoldTask) -> bool:
     return False
 
 
-# (rekord z nową odpowiedzią) -> (linie widziane w narzędziach, wszystkie linie), D-055.
 Recount = Callable[[Mapping[str, Any]], tuple[int, int]]
 
 
@@ -106,7 +105,7 @@ def trim_record(record: Mapping[str, Any], gold: GoldTask, recount: Recount) -> 
     raw_args["locations"] = kept_entries
     calls[0]["function"]["arguments"] = json.dumps(raw_args, ensure_ascii=False)
     out.update(scored_fields(kept, gold))
-    out["rejected"] = []  # odrzuconych pozycji nie ma już w `finish`
+    out["rejected"] = []
     out["answer_lines_seen"], out["answer_lines_total"] = recount(out)
     return out
 
@@ -151,20 +150,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     for flag, source in (("--in", args.inp), ("--gold", args.gold)):
-        # `samefile` łapie też dowiązania i inną wielkość liter na macOS.
         if args.out.resolve() == source.resolve() or (
             args.out.exists() and source.exists() and args.out.samefile(source)
         ):
             parser.error(f"--out nie może nadpisać {flag}")
     tasks = load_training_tasks(args.gold)
-    # D-005: wzorzec wolno wykorzystać tylko na zadaniach rozłącznych z Verified.
     check_no_leak(tasks, load_verified_index(args.cache))
     by_id = {task.instance_id: task for task in tasks}
     trees: dict[str, RepoTools] = {}
 
     def recount_for(instance_id: str) -> Recount:
         def recount(record: Mapping[str, Any]) -> tuple[int, int]:
-            # Drzewo zadania tylko dla rekordów, które faktycznie przycinamy.
             if instance_id not in trees:
                 task = by_id[instance_id]
                 tree = checkout(args.work_dir, task.gold.repo, task.base_commit)

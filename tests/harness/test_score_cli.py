@@ -29,7 +29,7 @@ def test_oracle_predictions_report_ones(tmp_path: Path) -> None:
     assert "Podział `dev-tune`, 50 zadań" in text
     assert "awarie (liczone jako 0): 1 z 50" in text
     f1_row = next(line for line in text.splitlines() if line.startswith("| F1 plików |"))
-    assert f1_row.split("|")[-2].strip().startswith("0.980")  # 49/50 bez progu
+    assert f1_row.split("|")[-2].strip().startswith("0.980")
 
 
 def test_report_refuses_partial_or_duplicate_runs(tmp_path: Path) -> None:
@@ -91,7 +91,7 @@ def test_trace_section_reports_d014_measures(tmp_path: Path) -> None:
     assert "wyniki narzędzi ucięte limitem (D-032): 3 z 101 wywołań" in text
     assert "powtórzone identyczne wywołania (niewykonane, D-035): 0; nieczytelne" in text
     assert "tokeny promptu na turę: mediana 1250.0, maks. 1500" in text
-    assert "prefill" not in text  # brak `timings` (np. wyrocznia): sekcja czasów się nie pojawia
+    assert "prefill" not in text
 
 
 def test_trace_section_reports_llama_timings(tmp_path: Path) -> None:
@@ -120,8 +120,6 @@ def test_partial_traces_are_refused(tmp_path: Path) -> None:
 
 
 def test_skipped_tasks_count_as_zero_and_are_listed(tmp_path: Path) -> None:
-    # Pominięcie (D-042, wariant `repo`) to zadanie niepróbowane: 0 jak awaria (D-015),
-    # bez przebiegu agenta, wymienione osobno.
     tasks = load_gold(GOLD, "dev-tune")
     trace = {
         "tool_turns": 1,

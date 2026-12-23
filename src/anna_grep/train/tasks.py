@@ -46,7 +46,6 @@ class TrainingBuildError(Exception):
     """Nie udało się zbudować wzorca; nic nie zapisano."""
 
 
-# Cokolwiek, co ma `instance_id` i `repo`: `Task` ze zbioru albo rekord gold z pliku.
 Identified = Task | dict[str, Any]
 
 
@@ -187,15 +186,11 @@ def build_training_gold(
             f"po odfiltrowaniu nie zostało żadne zadanie (pominięto {len(skipped)})"
         )
 
-    # Blokada przed budowaniem: nie klonujemy i nie liczymy patcha zadania, które przecieka.
     assert_no_overlap(kept, verified)
 
     repos_dir.mkdir(parents=True, exist_ok=True)
     splits = {task.instance_id: TRAIN_SPLIT for task in kept}
     records, failures = build_all(kept, repos_dir, pin.label, splits)
-    # Inaczej niż Verified (tam każdy błąd przerywa): zbiór treningowy jest duży i część
-    # patchy z SWE-Gym się nie nakłada (12 z 2438). Pomijamy je jawnie, z listą w logu
-    # i liczbą w metadanych; zbiór treningowy nie musi być kompletny.
     build_skips = split_failures(failures, {t.instance_id: t.repo for t in kept})
     for skip in build_skips:
         log.warning("pominięte przy budowaniu %s: %s", skip.instance_id, skip.reason[:120])
@@ -206,7 +201,6 @@ def build_training_gold(
     text = "".join(lines)
     _write_text(out, text)
 
-    # Blokada na gotowym pliku: czytamy to, co faktycznie trafi na dysk.
     written = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     assert_no_overlap(written, verified)
 

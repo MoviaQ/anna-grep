@@ -36,7 +36,7 @@ def _record(locations: list[list[Any]]) -> dict[str, Any]:
         "file_f1": 0.5,
         "line_f1": 0.1,
         "locations": locations,
-        "answer_lines_seen": 999,  # liczniki pełnej odpowiedzi, po przycięciu nieaktualne
+        "answer_lines_seen": 999,
         "answer_lines_total": 999,
         "rejected": [{"index": 3, "reason": "x"}],
         "messages": [{"role": "assistant", "content": "", "tool_calls": [call]}],
@@ -50,7 +50,7 @@ def test_drops_other_files_and_ranges_that_miss_the_change() -> None:
     assert finish == {"locations": [{"path": "a.py", "start_line": 4, "end_line": 6}]}
     assert (out["file_f1"], out["line_f1"], out["rejected"]) == (1.0, 1.0, [])
     assert len(select([out]).kept) == 1
-    assert len(record["locations"]) == 3  # wejście nietknięte
+    assert len(record["locations"]) == 3
 
 
 def test_run_without_hits_is_unchanged() -> None:
