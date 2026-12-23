@@ -878,3 +878,12 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Uwaga do pilota (D-060):** nagroda odniesienia 0,486 pochodzi ze starych narzędzi, więc z nowymi może być trochę inna.
 - **Otwarte:** `locate` (produkt) nie włącza jeszcze tych przełączników; zadanie AG-018.
 - **Nie sprawdzone:** inny `seed`, GPU.
+
+## D-063: Złe odpowiedzi w treningu losujemy od nowa, bez gramatyki w vLLM (AG-RL-1)
+
+- **Data:** 2026-12-23
+- **Uzupełnia:** D-060
+- **Przyczyny (pilot, 320 prób, 322 zapisane tury z `finish`):** 15 porażek = 10 „bez poprawnych pozycji” i 5 „nieczytelne”. Z 12 złych zapisów 11 gramatyka llama-server by zablokowała: 5 niedomkniętych cudzysłowów (`"53}]`), 5 pozycji bez `end_line` lub `start_line`, 1 `end_line: -1`. Jeden (`end_line` < `start_line`) i pozostałe porażki (np. zła ścieżka) gramatyka przepuszcza, więc w produkcie też są porażką.
+- **Decyzja:** turę z `finish` niezgodnym ze schematem narzędzia albo nieczytelnym losujemy od nowa (najwyżej 8 prób). Do sekwencji idzie tylko przyjęta, z logprobami modelu bez maski. Dziennik ma `rejected_answers` i `blocked_answer`.
+- **Czemu nie gramatyka:** TRL 1.20.0 w ścieżce `rollout_func` ustawia `sampling_mask = None`, więc logproby po odcięciu tokenów dałyby obciążoną poprawkę importance sampling; do tego parametry próbkowania w trybie `colocate` są wspólne dla wszystkich tur.
+- **Różnica wobec produktu:** to losowanie warunkowe całej tury, a gramatyka odcina tokeny po jednym, więc rozkłady nie są identyczne. Zapisy, które parser czyta na te same wartości (`"55"`, literał Pythona), zostają przyjęte jak w D-060.

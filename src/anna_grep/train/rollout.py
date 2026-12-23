@@ -18,7 +18,11 @@ bez gramatyki pisze `[{'path': …}]` i `False`, bo tak renderuje je szablon cza
   wyboru (`ANSWER_PREFILL`), więc model kończy odpowiedź w JSON, jak w produkcie;
 - `parse_reply` przyjmuje też literał Pythona. Wywołania, którego nie da się odczytać w żadnym
   z tych zapisów, nie zgadujemy: to `MalformedReply`, czyli strata tury albo nagroda 0;
-- liczba całkowita w cudzysłowie (`"55"`) to liczba (`_integers`).
+- liczba całkowita w cudzysłowie (`"55"`) to liczba (`_integers`);
+- turę z wywołaniem `finish`, którego gramatyka by nie przepuściła (nieczytelne albo niezgodne
+  ze schematem po odczycie jak wyżej), losujemy od nowa, najwyżej `MAX_ANSWER_ATTEMPTS` razy.
+  Gramatyki w vLLM nie włączamy: TRL 1.20.0 przy `rollout_func` gubi `sampling_mask`, więc
+  logproby po odcięciu tokenów zepsułyby poprawkę importance sampling.
 
 Moduł nie importuje PyTorcha ani TRL, więc testy biegną w CI.
 """
@@ -35,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from anna_grep.agent.loop import (
+    FINISH,
     AssistantTurn,
     MalformedReply,
     PolicyError,
@@ -62,6 +67,8 @@ class Sampled:
 
 
 ANSWER_PREFILL = '<function name="finish"><param name="locations">[{"path": "'
+
+MAX_ANSWER_ATTEMPTS = 8
 
 Submit = Callable[[list[int]], Sampled]
 GenerateBatch = Callable[[list[list[int]]], list[Sampled]]
@@ -156,6 +163,38 @@ def parse_reply(text: str, tools: Sequence[dict[str, Any]]) -> tuple[str, list[T
     return text[: first.start()].strip(), calls
 
 
+def _conforms(value: Any, spec: dict[str, Any]) -> bool:
+    kind = spec["type"]
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return type(value) is int and value >= spec["minimum"]
+    if kind == "array":
+        return (
+            isinstance(value, list)
+            and len(value) <= spec["maxItems"]
+            and all(_conforms(item, spec["items"]) for item in value)
+        )
+    fields = spec["properties"]
+    return (
+        isinstance(value, dict)
+        and set(spec["required"]) <= value.keys() <= fields.keys()
+        and all(_conforms(v, fields[k]) for k, v in value.items())
+    )
+
+
+def grammar_blocks(text: str, tools: Sequence[dict[str, Any]]) -> bool:
+    """Czy tura z wywołaniem `finish` ma postać, której gramatyka llama-server nie przepuści."""
+    if f'<function name="{FINISH}">' not in text:
+        return False
+    try:
+        _, calls = parse_reply(text, tools)
+    except MalformedReply:
+        return True
+    spec = next(t["function"]["parameters"] for t in tools if t["function"]["name"] == FINISH)
+    return any(not _conforms(json.loads(c.arguments), spec) for c in calls if c.name == FINISH)
+
+
 def template_messages(messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Historia pętli w postaci dla szablonu: argumenty jako obiekt, nie napis JSON (D-045)."""
     out: list[dict[str, Any]] = []
@@ -187,6 +226,8 @@ class Trajectory:
     logprobs: list[float | None] = field(default_factory=list)
     has_logprobs: bool = True
     drift_turns: int = 0
+    rejected_answers: int = 0
+    blocked_answer: bool = False
 
     @property
     def context(self) -> list[int]:
@@ -244,6 +285,24 @@ class TokenPolicy:
         self.trajectory.add_context(self.encode(self._tail + full[len(base) :]))
         self._accounted = len(messages)
 
+    def _sample(
+        self, context: list[int], prefill: str, tools: list[dict[str, Any]]
+    ) -> tuple[Sampled, str, str]:
+        """Tura modelu, jej tekst i token końca; odrzucone losowania nie trafiają do sekwencji."""
+        rejected = 0
+        while True:
+            sampled = self.submit(context)
+            if not sampled.ids:
+                raise RolloutError("silnik zwrócił pustą turę")
+            text = self.decode(sampled.ids)
+            end = next((token for token in END_TOKENS if text.endswith(token)), "")
+            blocked = grammar_blocks(prefill + text.removesuffix(end), tools)
+            if not blocked or rejected == MAX_ANSWER_ATTEMPTS - 1:
+                self.trajectory.rejected_answers += rejected
+                self.trajectory.blocked_answer |= blocked
+                return sampled, text, end
+            rejected += 1
+
     def __call__(
         self,
         messages: list[dict[str, Any]],
@@ -257,12 +316,8 @@ class TokenPolicy:
         context = self.trajectory.context
         if len(context) + self.max_tokens > self.max_context:
             raise PolicyError(f"kontekst {len(context)} tokenów nie mieści się w limicie")
-        sampled = self.submit(context)
-        if not sampled.ids:
-            raise RolloutError("silnik zwrócił pustą turę")
+        sampled, text, end = self._sample(context, prefill, tools)
         self.trajectory.add_sampled(sampled)
-        text = self.decode(sampled.ids)
-        end = next((token for token in END_TOKENS if text.endswith(token)), "")
         self._reply_text = prefill + text
         self._tail = "\n" if end == IM_END else f"{IM_END}\n"
         content, calls = parse_reply(prefill + text.removesuffix(end), tools)
