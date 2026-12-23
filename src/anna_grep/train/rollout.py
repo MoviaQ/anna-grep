@@ -18,11 +18,7 @@ bez gramatyki pisze `[{'path': …}]` i `False`, bo tak renderuje je szablon cza
   wyboru (`ANSWER_PREFILL`), więc model kończy odpowiedź w JSON, jak w produkcie;
 - `parse_reply` przyjmuje też literał Pythona. Wywołania, którego nie da się odczytać w żadnym
   z tych zapisów, nie zgadujemy: to `MalformedReply`, czyli strata tury albo nagroda 0;
-- liczba całkowita w cudzysłowie (`"55"`) to liczba (`_integers`);
-- turę z wywołaniem `finish`, którego gramatyka by nie przepuściła (nieczytelne albo niezgodne
-  ze schematem po odczycie jak wyżej), losujemy od nowa, najwyżej `MAX_ANSWER_ATTEMPTS` razy.
-  Gramatyki w vLLM nie włączamy: TRL 1.20.0 przy `rollout_func` gubi `sampling_mask`, więc
-  logproby po odcięciu tokenów zepsułyby poprawkę importance sampling.
+- liczba całkowita w cudzysłowie (`"55"`) to liczba (`_integers`).
 
 Moduł nie importuje PyTorcha ani TRL, więc testy biegną w CI.
 """
@@ -184,7 +180,6 @@ def _conforms(value: Any, spec: dict[str, Any]) -> bool:
 
 
 def grammar_blocks(text: str, tools: Sequence[dict[str, Any]]) -> bool:
-    """Czy tura z wywołaniem `finish` ma postać, której gramatyka llama-server nie przepuści."""
     if f'<function name="{FINISH}">' not in text:
         return False
     try:
@@ -288,7 +283,6 @@ class TokenPolicy:
     def _sample(
         self, context: list[int], prefill: str, tools: list[dict[str, Any]]
     ) -> tuple[Sampled, str, str]:
-        """Tura modelu, jej tekst i token końca; odrzucone losowania nie trafiają do sekwencji."""
         rejected = 0
         while True:
             sampled = self.submit(context)
