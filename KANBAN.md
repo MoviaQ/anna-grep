@@ -24,7 +24,7 @@ Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 ## Gotowe do wzięcia
 
-Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**). Nie wymagają gotowego adaptera SFT/GRPO.
+**1 zadanie = 1 PR.** Trening RL ma osobną sekcję; pozostałe zadania nie wymagają gotowego adaptera.
 
 ### 🔴 Trudne
 
@@ -33,9 +33,19 @@ Zadania poza trenowaniem modelu (**1 zadanie = 1 PR**). Nie wymagają gotowego a
 | AG-007 | Wsparcie innych języków niż Python w `--mode rg` | 🔴 Trudne | Brak blokad (nie ruszać zamrożonego benchmarku D-022 dla SWE-bench). Rozszerzyć `--mode rg` w [locate.py](src/anna_grep/locate.py) / [rg_baseline.py](src/anna_grep/baselines/rg_baseline.py) poza `*.py` (TS/JS, Go, Swift itd.) z oknami linii tam, gdzie nie ma Pythonowego `ast`. |
 | AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | 🔴 Trudne | Decyzja Macieja, czy zostajemy przy serwerze MCP (jak w [README.md](README.md)), czy CLI `locate` + skill wystarczą. Jeśli tak: cienki serwer MCP po `stdio` wystawiający narzędzie `locate` nad `anna_grep.locate.locate`. |
 
+### 🎯 Trening RL: droga do poważnego treningu
+
+Kolejność zaakceptowana przez Macieja 2026-12-23. Stan: pilot 20 kroków na A100 przeszedł, kod jest na `main` (PR #45, D-060), narzędzia zamrożone (D-062). Mamy 667 zadań, ale tylko z 11 projektów, a po SFT model częściej gubił pliki w nowych projektach (D-056). Dlatego najpierw nowe projekty, potem jeden trening na obu zbiorach.
+
+| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
+|---|---|---|---|
+| AG-RL-1 | Zapis odpowiedzi w treningu taki jak w produkcie | 🔴 Trudne | Bez blokad. W pilocie 15 z 320 odpowiedzi było złych (4,7%), np. `"end_line": -1` albo niedomknięty cudzysłów; llama-server blokuje to gramatyką, vLLM w treningu nie. Zacząć od policzenia przyczyn z `rollouts.jsonl` (pola `status`, `reason`, `calls`) i `answers.jsonl` na Dysku Macieja, `anna-grep/grpo-runs/grpo-pilot`. `answers.jsonl` ma surowy tekst odpowiedzi; `grpo.py` go nie zapisuje, zrobiła to jednorazowa nakładka `pilot.py` z tego samego folderu. Zmiana dotyczy tylko tury odpowiedzi w [rollout.py](src/anna_grep/train/rollout.py) i [grpo.py](src/anna_grep/train/grpo.py). **Pułapka:** z gramatyką vLLM podaje logproby po odcięciu zabronionych tokenów, a TRL 1.20.0 w ścieżce `rollout_func` nie przekazuje `sampling_mask`, więc poprawka importance sampling byłaby obciążona. Trzeba to rozwiązać albo pokazać liczbami, że gramatyka nie jest potrzebna. Gotowe: test, a na GPU próba 2 kroków bez odpowiedzi, które gramatyka by zablokowała. |
+| AG-RL-2 | 1000–2000 nowych zadań z `nebius/SWE-rebench` | 🔴 Trudne | Bez blokad, praca na Macu. Zbiór: 21 336 zadań, w tym 6542 w `filtered`, CC-BY-4.0, rewizja `89cdfba` (2026-12-23); kolumny m.in. `license_name` i oceny jakości zgłoszenia w `meta.llm_score`. Przypiąć w [dataset.py](src/anna_grep/harness/dataset.py) z sumą sha256. Najwyżej kilkanaście zadań z projektu. Bez projektów z SWE-bench Verified, SWE-Gym i `fresh`, także pod nową nazwą na GitHubie. **Odłożyć 100–200 zadań z osobnych projektów** do pomiaru w trakcie treningu; `fresh` do tego nie służy. [grpo.py](src/anna_grep/train/grpo.py) czyta dziś treści zgłoszeń tylko z SWE-Gym (`TRAIN_DATASET`), musi umieć oba zbiory. Dla nowych zadań nie ma zapisanych przebiegów, więc filtr „bez sygnału” z [rl_tasks.py](src/anna_grep/train/rl_tasks.py) wymaga przebiegów na Macu albo świadomej rezygnacji z niego. |
+| AG-RL-3 | Jeden poważny trening GRPO na obu zbiorach | 🔴 Trudne | Po AG-RL-1 i AG-RL-2. **Koszt w USD do akceptacji Macieja przed startem.** Punkt odniesienia: 45 s na krok (2 zadania), A100 z dużą ilością RAM to 13,1 jednostki/h, więc 667 zadań to ok. 55 jednostek, a 2000 ok. 165 (ok. 16 USD). **Maciej nie chce opcji „Duża ilość pamięci RAM”** (używamy ok. 6 GB); sprawdzić, czy przy A100 da się ją wyłączyć i jaka jest wtedy stawka. Tańsza L4 (ok. 1,7 jednostki/h, ok. 200 s na krok) jest na styk z pamięcią: do sprawdzenia `vllm_enable_sleep_mode`. Zapis punktów kontrolnych i wyników na Dysk w trakcie, wznawianie po przerwaniu. Co ustaloną liczbę kroków pomiar na odłożonych projektach; przerwać, gdy F1 spada. |
+
 ### 🔧 Nakładka na `grep`: lepsze wyniki narzędzi dla modelu
 
-Cel: model bez treningu częściej trafia we właściwe pliki i linie, bo narzędzia pokazują mu więcej. Wyszukiwanie dalej robi `rg`; bez indeksu i bez drugiego modelu. **Te zadania zamykamy przed treningiem RL (AG-ML-2)**, bo model przyzwyczaja się w treningu do swoich narzędzi.
+Cel: model bez treningu częściej trafia we właściwe pliki i linie, bo narzędzia pokazują mu więcej. Wyszukiwanie dalej robi `rg`; bez indeksu i bez drugiego modelu. **Te zadania zamykamy przed treningiem RL (AG-RL-3)**, bo model przyzwyczaja się w treningu do swoich narzędzi.
 
 Do AG-015 wchodzą AG-011 (`--grep-scope`, D-061) i AG-013 (`--grep-rank`); AG-014 działa zawsze. AG-012 i AG-017 nie wchodzą.
 
@@ -50,7 +60,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Trudność | Warunek startu / status |
 |---|---|---|---|
-| AG-ML-2 | Trening GRPO i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Kod, dane i notatnik pilota gotowe (D-060, gałąź `feat/grpo-prep`). Warunek „najpierw dodatni SFT” zniesiony przez Macieja 2026-12-22. Narzędzia zamrożone (D-062), koszt pilota zaakceptowany przez Macieja 2026-12-23. Pilot 20 kroków przeszedł 2026-12-23 (D-060). Następny krok: ta sama gramatyka odpowiedzi w treningu co w produkcie, potem plan i koszt pełnego treningu do decyzji Macieja. |
+| AG-ML-2 | Ocena wytrenowanego modelu na nietkniętym `dev-select` / `test` | 🔴 Trudne | Po AG-RL-3. |
 | AG-ML-3 | ColGrep-Agent-2B z jego własnymi narzędziami na `fresh` | 🟡 Średnie | **Czeka na zgodę Macieja na instalację programu `colgrep`.** Dopiero to pokaże, ile dało RL firmy LightOn (D-058). W tym samym harnessie zmierzyć też zwykły MiniCPM5-2B. Pomiar tylko dla wiedzy o rywalu, bez strojenia naszych narzędzi na `fresh`. |
 | AG-INT-1 | Integracja `anna-grep locate` jako adapter `mode="enrich"` w `windup-gate` | 🟡 Średnie | Po stronie `windup-gate` (`WG-022`); kontrakt JSON `schema_version=1` gotowy w PR #14. |
 
@@ -65,7 +75,8 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
-| AG-018 | Włączyć zamrożony zestaw w `locate` | OpenCode | PR #49, commit `0a23cfb`; `_run_agent` tworzy `RepoTools` z `grep_scope=True` i `grep_rank=True` (D-062), `--mode rg` bez zmian; `uv run pytest tests/test_locate.py -q`: 40 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 803 passed, 1 deselected, pokrycie 89,48%; `ruff`, `ruff format`, `pyright --warnings` OK; przegląd `PASS` (Thermo-nuclear na `0a23cfb`). |
+| AG-018 | Włączyć zamrożony zestaw w `locate` | OpenCode | PR #49, commit `0a23cfb`; `_run_agent` tworzy `RepoTools` z `grep_scope=True` i `grep_rank=True` (D-062), `--mode rg` bez zmian; `uv run pytest tests/test_locate.py -q`: 40 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 803 passed, 1 deselected, pokrycie 89,48%; `ruff`, `ruff format`, `pyright --warnings` OK. |
+| Pilot GRPO | Pętla treningowa, 667 zadań i pilot 20 kroków | Claude Code | PR #45, squash `abc885e`; 45 s na krok, 37,5 GB, nagroda 0,488 (punkt odniesienia 0,486), D-060 |
 | AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46, squash `8e372f2`; zmierzone, nie wchodzi do AG-015 (D-061) |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | PR #46, squash `8e372f2`; zestaw `--grep-scope --grep-rank` zamrożony (D-062) |
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | Maciej / agenci | PR #44, squash `b075d18`; przełącznik `--grep-scope`. Na 170 zadaniach ([wyniki](eval/results/ag-017/README.md)) F1 plików +0,035 [+0,010; +0,061], F1 linii +0,013 [-0,012; +0,036]: **wchodzi do AG-015** (D-061). |
@@ -94,6 +105,7 @@ Zasady wspólne:
 
 ## Historia przekazania
 
+- 2026-12-23: Pilot GRPO przeszedł, PR #45 scalony. Następny krok: AG-RL-1 i AG-RL-2 (niezależne, można równolegle), potem AG-RL-3. Żadna maszyna w Colabie nie działa.
 - 2026-12-22: Porządki na tablicy: zmergowane zadania w „Gotowe”, AG-011–AG-014 w „W toku” (PR #40–#42 jeszcze niescalone).
 - 2026-12-22: Egzamin `fresh` i pomiar ColGrep-Agent-2B zapisane (D-058). Następny krok: AG-016, potem AG-010. Treści zgłoszeń do `fresh` (`eval/cache/fresh/problems.jsonl`, poza gitem) leżą lokalnie w głównym katalogu projektu na Macu Macieja; bez nich podział `fresh` się nie uruchomi.
 - 2026-12-20: Przeniesiono PR #16 na `main` jako PR #17 (`e299173`) oraz utworzono tablicę `KANBAN.md` w stylu `windup-gate/KANBAN.md` z 8 zadaniami rozwojowymi poza trenowaniem modelu (AG-001–AG-008) i backlogiem ML/integracji. Tylko dokumentacja; kod, dane i wagi bez zmian.
