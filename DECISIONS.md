@@ -895,7 +895,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Data:** 2026-12-23
 - **Status:** Kod gotowy; trening czeka na zgodę Macieja na koszt
 - **Uzupełnia:** D-060, D-062, D-063
-- **Zadania:** `eval/tasks/rl_mixed.jsonl`, 667 z SWE-Gym i 2000 z SWE-rebench (1228 projektów) w losowej, stałej kolejności. Przeplatanie po projektach (`interleave`) nie pasuje: SWE-rebench ma najwyżej 3 zadania na projekt, więc koniec treningu składałby się z samych 11 projektów SWE-Gym.
+- **Zadania:** `eval/tasks/rl_mixed.jsonl`, 667 z SWE-Gym i 2000 z SWE-rebench (1234 projekty) w losowej, stałej kolejności. Przeplatanie po projektach (`interleave`) nie pasuje: SWE-rebench ma najwyżej 3 zadania na projekt, więc koniec treningu składałby się z samych 11 projektów SWE-Gym.
 - **Etapy:** 300 kroków, potem do 1300 (`--resume`, większe `--max-steps`). Limit 1300 zamiast pełnych 1333 zostawia 67 zadań zapasu na repozytoria, których nie uda się pobrać.
 - **Punkty kontrolne:** co 100 kroków prosto na Dysk, z optymalizatorem. Punkt liczy się dopiero z plikiem `complete.json` (sumy plików), bo maszyna może zniknąć w połowie zapisu. Wznowienie odmawia, gdy zmieniły się ustawienia albo kolejność zadań. Przerwanie przed pierwszym punktem (krok 100) zaczyna trening od zera.
 - **Walidacja:** 150 zadań z osobnych projektów, po 2 próby, w kroku 0 i co 100 kroków, z temperaturą treningu (0,8), a nie zachłannie jak w produkcie: ponowne losowanie odpowiedzi z D-063 przy temperaturze 0 dawałoby w kółko to samo.
