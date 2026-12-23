@@ -889,3 +889,18 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Różnica wobec produktu:** to losowanie warunkowe całej tury, a gramatyka odcina tokeny po jednym, więc rozkłady nie są identyczne. Zapisy, które parser czyta na te same wartości (`"55"`, literał Pythona), zostają przyjęte jak w D-060.
 - **Limit prób:** pierwsza próba na GPU (L4, limit 8) miała 1 na 32 odpowiedzi nadal blokowaną (`pandas-52036`: 8 złych losowań z rzędu; 14 odrzuceń w 32 przebiegach). Błędy są skupione w pojedynczych kontekstach, więc limit to 64. To nie jest gwarancja: taki przypadek zostaje w dzienniku jako `blocked_answer`. Gwarancję dałaby gramatyka jako ostatnia próba z tokenami odpowiedzi poza stratą; nie zrobione.
 - **Próba na GPU 2026-12-23 (L4, A100 niedostępne, commit `e33e9a4`, limit 64):** 2 kroki przeszły, 32 przebiegi, 21 odrzuconych losowań (najwięcej 17 w jednym przebiegu), 0 blokowanych. Trening 416 s, szczyt 20,69 GB z 22. Na L4 potrzebne były `--vllm-memory 0.38` i `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`; przy domyślnych 0.3 vLLM nie startuje, przy 0.4 bez drugiej zmiennej brakło pamięci w 2. kroku.
+
+## D-064: Poważny trening GRPO w dwóch etapach, ze wznawianiem i walidacją (AG-RL-3)
+
+- **Data:** 2026-12-23
+- **Status:** Kod gotowy; trening czeka na zgodę Macieja na koszt
+- **Uzupełnia:** D-060, D-062, D-063
+- **Zadania:** `eval/tasks/rl_mixed.jsonl`, 667 z SWE-Gym i 2000 z SWE-rebench (1228 projektów) w losowej, stałej kolejności. Przeplatanie po projektach (`interleave`) nie pasuje: SWE-rebench ma najwyżej 3 zadania na projekt, więc koniec treningu składałby się z samych 11 projektów SWE-Gym.
+- **Etapy:** 300 kroków, potem do 1300 (`--resume`, większe `--max-steps`). Limit 1300 zamiast pełnych 1333 zostawia 67 zadań zapasu na repozytoria, których nie uda się pobrać.
+- **Punkty kontrolne:** co 100 kroków prosto na Dysk, z optymalizatorem. Punkt liczy się dopiero z plikiem `complete.json` (sumy plików), bo maszyna może zniknąć w połowie zapisu. Wznowienie odmawia, gdy zmieniły się ustawienia albo kolejność zadań.
+- **Walidacja:** 150 zadań z osobnych projektów, po 2 próby, w kroku 0 i co 100 kroków, z temperaturą treningu (0,8), a nie zachłannie jak w produkcie: ponowne losowanie odpowiedzi z D-063 przy temperaturze 0 dawałoby w kółko to samo.
+- **Zatrzymanie:** gdy ta sama miara (F1 plików albo F1 linii) w dwóch pomiarach z rzędu ma cały 95% przedział różnicy do kroku 0 poniżej zera. Jeden pomiar nie wystarcza, bo przy kilkunastu pomiarach fałszywy alarm byłby prawdopodobny.
+- **Najlepszy krok** wybieramy po nagrodzie na walidacji, więc jego wynik na walidacji jest zawyżony. O jakości rozstrzyga `dev-tune` na Macu.
+- **Treść zgłoszenia** bierzemy ze zbioru, z którego pochodzi zadanie. SWE-Gym i SWE-rebench mają 78 wspólnych zadań z różną treścią (zwykle końcowa spacja), więc łączenie obu zbiorów w jeden słownik przerywało każdy start.
+- **Sprawdzone:** prawdziwy `GRPOTrainer` na losowym mini-modelu (Mac): 2 kroki + wznowienie do 4 dają te same wagi i zadania co 4 kroki bez przerwy.
+- **Nie sprawdzone:** wznawianie i walidacja z vLLM na GPU (robi to próba 2 + 2 kroki w notatniku przed treningiem), czas walidacji, stawka A100 bez dużego RAM.

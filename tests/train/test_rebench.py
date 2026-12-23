@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from anna_grep.train import rebench
 from anna_grep.train.common import TrainingDataError
+
+RENAME_TO_DOCS_PATCH = """diff --git a/pkg/mod.py b/docs/mod.rst
+similarity index 100%
+rename from pkg/mod.py
+rename to docs/mod.rst
+"""
 
 GOOD_PATCH = """diff --git a/pkg/mod.py b/pkg/mod.py
 index 1111111..2222222 100644
@@ -125,3 +133,66 @@ def test_build_split_skips_failures_and_stops_at_target() -> None:
     )
     assert len(records) == 2
     assert failures["fetch_failed"] == 1
+
+
+def test_verify_and_build_record_catches_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout"])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(rebench.subprocess, "run", fake_run)
+    record, reason = rebench.verify_and_build_record(_row("a-1", "org/a"), "rebench_val", "lbl")
+    assert record is None
+    assert reason == "fetch_timeout"
+
+
+def test_quality_uses_plan_files_for_rename_to_docs() -> None:
+    row = _row("a-1", "org/a", patch=RENAME_TO_DOCS_PATCH)
+    assert rebench.scored_file_count(row) == 0
+    assert rebench.quality_reject_reason(row) == "ineligible_file_count"
+
+
+def test_permissive_license_uses_normalized_allowlist() -> None:
+    assert rebench.is_permissive_license("Creative Commons Zero v1.0 Universal")
+    assert rebench.is_permissive_license("PostgreSQL License")
+    assert rebench.is_permissive_license("Expat License")
+    assert rebench.is_permissive_license("Academic Free License 3.0")
+    assert not rebench.is_permissive_license("Mozilla Public License 2.0")
+    assert not rebench.is_permissive_license("not MIT")
+
+
+def test_main_raises_when_target_not_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    parquet = tmp_path / "filtered.parquet"
+    pq.write_table(pa.Table.from_pylist([_row("org__a-1", "org/a")]), parquet)
+    monkeypatch.setattr(rebench, "fetch", lambda _pin, _cache: parquet)
+    monkeypatch.setattr(
+        rebench, "load_exclusion_index", lambda _c, _f: rebench.build_exclusion_index([])
+    )
+    monkeypatch.setattr(rebench, "build_split", lambda *a, **kw: ([], rebench.Counter()))
+
+    assert rebench.DEFAULT_TRAIN_TARGET == 2000
+    with pytest.raises(TrainingDataError, match="rebench_train"):
+        rebench.main(
+            [
+                "--cache",
+                str(tmp_path),
+                "--train-out",
+                str(tmp_path / "train.jsonl"),
+                "--val-out",
+                str(tmp_path / "val.jsonl"),
+                "--val-target",
+                "0",
+                "--train-target",
+                "2",
+            ]
+        )
