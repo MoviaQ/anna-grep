@@ -287,8 +287,8 @@ def test_collector_writes_to_custom_paths_and_excludes_gold_repos(
 ) -> None:
     excluded_file = tmp_path / "old.jsonl"
     excluded_file.write_text('{"repo": "Skip/Me"}\n')
-    gold_out = tmp_path / "extra.jsonl"
-    problems_out = tmp_path / "problems_extra.jsonl"
+    gold_out = tmp_path / "newdir" / "extra.jsonl"
+    problems_out = tmp_path / "cache" / "problems_extra.jsonl"
     seen: list[str] = []
 
     monkeypatch.setattr(fresh, "excluded_repos", lambda _: {"base/skip"})
@@ -330,3 +330,39 @@ def test_fetch_pulls_resilient_retries_individually_and_skips_failing_repo(monke
     pulls, failed = fresh.fetch_pulls_resilient(["ok/one", "bad/repo", "ok/two"])
     assert pulls == {"ok/one": [{"number": 1}], "ok/two": [{"number": 1}]}
     assert failed == ["bad/repo"]
+
+
+def test_exclude_gold_validation_reports_parser_error(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(fresh, "excluded_repos", lambda _: pytest.fail("zbieranie ruszyło"))
+    missing = tmp_path / "missing.jsonl"
+    with pytest.raises(SystemExit) as exc:
+        fresh.main(
+            [
+                "--gold-path",
+                str(tmp_path / "g.jsonl"),
+                "--problems-path",
+                str(tmp_path / "p.jsonl"),
+                "--exclude-gold",
+                str(missing),
+            ]
+        )
+    assert exc.value.code == 2
+    assert "missing.jsonl" in capsys.readouterr().err
+
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text('{"instance_id": "a", "problem_statement": "b"}\n')
+    with pytest.raises(SystemExit) as exc:
+        fresh.main(
+            [
+                "--gold-path",
+                str(tmp_path / "g.jsonl"),
+                "--problems-path",
+                str(tmp_path / "p.jsonl"),
+                "--exclude-gold",
+                str(bad),
+            ]
+        )
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "bad.jsonl" in err
+    assert "repo" in err

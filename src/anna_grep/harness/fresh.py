@@ -341,9 +341,18 @@ def _jsonl(rows: Iterable[dict[str, Any]]) -> str:
 def exclude_gold_repos(paths: Sequence[Path]) -> set[str]:
     repos: set[str] = set()
     for path in paths:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                repos.add(json.loads(line)["repo"].lower())
+        if not path.is_file():
+            raise FreshError(f"{path}: plik --exclude-gold nie istnieje")
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise FreshError(f"{path}:{line_no}: niepoprawny JSON ({exc.msg})") from exc
+            if not isinstance(row, dict) or not isinstance(row.get("repo"), str) or not row["repo"]:
+                raise FreshError(f"{path}:{line_no}: brak pola 'repo'")
+            repos.add(row["repo"].lower())
     return repos
 
 
@@ -364,7 +373,11 @@ def main(argv: Collection[str] | None = None) -> int:
         if path.exists():
             parser.error(f"{path} już istnieje; egzaminu nie nadpisujemy")
 
-    excluded = excluded_repos(args.cache) | exclude_gold_repos(args.exclude_gold)
+    try:
+        extra_excluded = exclude_gold_repos(args.exclude_gold)
+    except FreshError as exc:
+        parser.error(str(exc))
+    excluded = excluded_repos(args.cache) | extra_excluded
     repos = [r for r in list_repos(args.pages) if r.lower() not in excluded]
     random.Random(args.seed).shuffle(repos)
     records, statements, reasons, scanned = collect(
@@ -393,6 +406,7 @@ def main(argv: Collection[str] | None = None) -> int:
         meta["excluded_gold"] = [p.name for p in args.exclude_gold]
         meta["excluded_repos"] = len(excluded)
     args.problems_path.parent.mkdir(parents=True, exist_ok=True)
+    args.gold_path.parent.mkdir(parents=True, exist_ok=True)
     args.problems_path.write_text(problems, encoding="utf-8")
     args.gold_path.write_text(gold, encoding="utf-8")
     args.gold_path.with_suffix(".meta.json").write_text(
