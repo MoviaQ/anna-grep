@@ -7,8 +7,9 @@ z budżetem D-020, narzędziami `RepoTools` i nagrodą z `score_task`. Dlaczego 
 Kolumna `prompt` zbioru to samo `instance_id`: właściwy prompt buduje pętla, a TRL używa
 kolumny tylko do grupowania prób. TRL podaje każde zadanie `num_generations` razy.
 
-Wyjście w `--out`: `adapter/` (PEFT), `rollouts.jsonl` (każdy przebieg z nagrodą),
-`log_history.json` i `grpo.meta.json`. Konwersja do GGUF i pomiar jak po SFT (D-046).
+Wyjście w `--out`: `adapter/` (PEFT), `checkpoints/`, `rollouts.jsonl` (każdy przebieg z nagrodą),
+`validation.jsonl`, `log_history.json` i `grpo.meta.json`. `--resume` wznawia przerwany trening
+albo wydłuża go do większego `--max-steps`. Konwersja do GGUF i pomiar jak po SFT (D-046).
 
 Uruchomienie (GPU, zob. `notebooks/grpo_colab.ipynb`); `--prepare-only` sprawdza dane bez GPU:
 
@@ -36,6 +37,7 @@ from anna_grep.agent.llama import D033_CONTEXT
 from anna_grep.agent.loop import D020, run_episode
 from anna_grep.agent.prompts import TOOL_SPECS
 from anna_grep.harness.checkout import CheckoutError, checkout
+from anna_grep.harness.dataset import PINS
 from anna_grep.harness.run_baseline import D033_POLICY, git_commit, problem_statements
 from anna_grep.limits import AGENT_LIMITS
 from anna_grep.tools import RepoTools
@@ -58,6 +60,18 @@ from anna_grep.train.rollout import (
     run_parallel,
     score_answer,
 )
+from anna_grep.train.run_state import (
+    best_step,
+    check_same_order,
+    checkpoint_step,
+    compare_to_start,
+    confirmed_drop,
+    last_checkpoint,
+    measured_steps,
+    read_rows,
+    seal_checkpoint,
+    write_rows,
+)
 from anna_grep.train.sft import HF_REPO, HF_REVISION, chat_renderer
 from anna_grep.train.tasks import load_verified_index
 
@@ -76,20 +90,18 @@ class ReadyTask:
     tree: Path
 
 
-TRAIN_DATASETS = ("swegym", "rebench")
-
-
-def load_statements(datasets: Sequence[str] = TRAIN_DATASETS) -> dict[str, str]:
-    merged: dict[str, str] = {}
-    for key in datasets:
-        for instance_id, text in problem_statements(key).items():
-            existing = merged.get(instance_id)
-            if existing is not None and existing != text:
-                raise TrainingDataError(
-                    f"{instance_id}: sprzeczne treści zgłoszenia między zbiorami"
-                )
-            merged[instance_id] = text
-    return merged
+def load_statements(tasks: Sequence[TrainingTask]) -> dict[str, str]:
+    keys = {pin.label: key for key, pin in PINS.items()}
+    by_label: dict[str, dict[str, str]] = {}
+    for label in sorted({t.dataset for t in tasks}):
+        if label not in keys:
+            raise TrainingDataError(f"nieznany zbiór zadań: {label!r}")
+        by_label[label] = problem_statements(keys[label])
+    return {
+        t.instance_id: by_label[t.dataset][t.instance_id]
+        for t in tasks
+        if t.instance_id in by_label[t.dataset]
+    }
 
 
 def prepare_tasks(
@@ -199,18 +211,26 @@ class Rollouts:
             "blocked_answer": trajectory.blocked_answer,
         }
 
-    def __call__(self, prompts: list[str], trainer: Any) -> dict[str, Any]:
-        started = time.perf_counter()
+    def play(self, prompts: Sequence[str], trainer: Any) -> list[tuple[Trajectory, dict[str, Any]]]:
         episodes = [
             lambda submit, ready=self.tasks[p]: self._episode(ready, submit) for p in prompts
         ]
-        done = run_parallel(episodes, self.generate(trainer))
-        step = trainer.state.global_step
-        records = [record for _, record in done]
+        return run_parallel(episodes, self.generate(trainer))
+
+    def record(
+        self, label: str, step: int, records: Sequence[Mapping[str, Any]], started: float
+    ) -> None:
         with self.journal.open("a", encoding="utf-8") as fh:
             for record in records:
                 fh.write(json.dumps({"step": step, **record}, ensure_ascii=False) + "\n")
-        log.info("krok %d: %s", step, json.dumps(summarize(records, time.perf_counter() - started)))
+        summary = summarize(records, time.perf_counter() - started)
+        log.info("%s %d: %s", label, step, json.dumps(summary))
+
+    def __call__(self, prompts: list[str], trainer: Any) -> dict[str, Any]:
+        started = time.perf_counter()
+        done = self.play(prompts, trainer)
+        records = [record for _, record in done]
+        self.record("krok", trainer.state.global_step, records, started)
         trajectories = [t for t, _ in done]
         has_logprobs = all(t.has_logprobs for t in trajectories)
         return {
@@ -239,6 +259,60 @@ def summarize(records: Sequence[Mapping[str, Any]], seconds: float) -> dict[str,
         "completion_tokens_max": max(r["completion_tokens"] for r in records),
         "seconds": round(seconds, 1),
     }
+
+
+VAL_BATCH = 64
+
+
+class Validation:
+    """Pomiar na odłożonych zadaniach: te same narzędzia, temperatura i losowanie co w treningu."""
+
+    def __init__(self, rollouts: Rollouts, samples: int) -> None:
+        self.rollouts = rollouts
+        self.samples = samples
+        self.repo_of = {i: t.task.gold.repo for i, t in rollouts.tasks.items()}
+
+    def rows(self, step: int) -> list[dict[str, Any]]:
+        return read_rows(self.rollouts.journal, step)
+
+    def measure(self, trainer: Any) -> list[str]:
+        step = trainer.state.global_step
+        if step not in measured_steps(self.rows(step)):
+            started = time.perf_counter()
+            prompts = [i for i in self.rollouts.tasks for _ in range(self.samples)]
+            records: list[dict[str, Any]] = []
+            for start in range(0, len(prompts), VAL_BATCH):
+                done = self.rollouts.play(prompts[start : start + VAL_BATCH], trainer)
+                records += [record for _, record in done]
+            self.rollouts.record("walidacja", step, records, started)
+        if step == 0:
+            return []
+        rows = self.rows(step)
+        change = compare_to_start(rows, step, self.repo_of)
+        log.info("zmiana %d: %s", step, json.dumps(change))
+        return confirmed_drop(rows, self.repo_of)
+
+
+def run_callback(trainer: Any, validation: Validation | None) -> Any:
+    from transformers import TrainerCallback  # pyright: ignore[reportMissingImports]
+
+    class RunCallback(TrainerCallback):
+        def on_train_begin(self, args: Any, state: Any, control: Any, **_: Any) -> None:
+            if validation and state.global_step == 0:
+                validation.measure(trainer)
+
+        def on_step_end(self, args: Any, state: Any, control: Any, **_: Any) -> None:
+            if state.global_step % args.save_steps and state.global_step < state.max_steps:
+                return
+            control.should_save = True
+            if validation and (dropped := validation.measure(trainer)):
+                log.warning("zatrzymuję: spadek w dwóch pomiarach z rzędu: %s", ", ".join(dropped))
+                control.should_training_stop = True
+
+        def on_save(self, args: Any, state: Any, control: Any, **_: Any) -> None:
+            seal_checkpoint(Path(args.output_dir) / f"checkpoint-{state.global_step}")
+
+    return RunCallback()
 
 
 def rollout_reward(
@@ -298,7 +372,6 @@ def build_trainer(
         logging_steps=1,
         save_strategy="steps",
         save_steps=args.save_steps,
-        save_only_model=True,
         report_to=[],
         seed=args.seed,
         **generation,
@@ -340,7 +413,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--grep-rank", action="store_true", help="wariant narzędzi AG-013")
     parser.add_argument("--grep-scope", action="store_true", help="wariant narzędzi AG-011")
     parser.add_argument("--vllm-memory", type=float, default=0.3, help="część GPU dla vLLM")
-    parser.add_argument("--save-steps", type=int, default=10)
+    parser.add_argument(
+        "--save-steps", type=int, default=10, help="co ile kroków punkt kontrolny i walidacja"
+    )
+    parser.add_argument("--val", type=Path, help="odłożone zadania do pomiaru w trakcie")
+    parser.add_argument("--val-sha256", help="oczekiwana suma pliku --val")
+    parser.add_argument("--val-samples", type=int, default=2, help="prób na zadanie walidacyjne")
+    parser.add_argument(
+        "--resume", action="store_true", help="wznów od ostatniego punktu kontrolnego w --out"
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work" / "rl")
     parser.add_argument("--cache", type=Path, default=ROOT / "eval" / "cache")
@@ -350,46 +431,117 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+RESUMABLE_CHANGES = {
+    "cache",
+    "max_steps",
+    "out",
+    "prepare_only",
+    "resume",
+    "tasks",
+    "val",
+    "vllm_memory",
+    "work_dir",
+}
+
+
+def _checked_tasks(path: Path, expected: str | None, cache: Path) -> list[TrainingTask]:
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != expected:
+        raise TrainingDataError(f"{path}: suma {digest}, oczekiwana {expected}")
+    tasks = load_training_tasks(path)
+    check_no_leak(tasks, load_verified_index(cache))
+    return tasks
+
+
+def _write_meta(path: Path, meta: Mapping[str, Any]) -> None:
+    path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", "utf-8")
+
+
+def _previous_meta(path: Path, settings: Mapping[str, Any]) -> dict[str, Any]:
+    previous = json.loads(path.read_text("utf-8"))
+    changed = sorted(k for k, v in settings.items() if previous["settings"].get(k) != v)
+    if changed:
+        raise TrainingDataError(f"wznowienie z innymi ustawieniami: {', '.join(changed)}")
+    return previous
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    digest = hashlib.sha256(args.tasks.read_bytes()).hexdigest()
-    if digest != args.tasks_sha256:
-        raise TrainingDataError(f"{args.tasks}: suma {digest}, oczekiwana {args.tasks_sha256}")
+    tasks = _checked_tasks(args.tasks, args.tasks_sha256, args.cache)
+    val_tasks = _checked_tasks(args.val, args.val_sha256, args.cache) if args.val else []
+    if shared := {t.gold.repo for t in tasks} & {t.gold.repo for t in val_tasks}:
+        raise TrainingDataError(f"projekty wspólne z walidacją: {sorted(shared)[:5]}")
     if shutil.which("rg") is None:
         raise SystemExit("nie znaleziono `rg` (ripgrep) w PATH")
-    if (args.out / "rollouts.jsonl").exists():
+    journal = args.out / "rollouts.jsonl"
+    if journal.exists() and not args.resume:
         raise TrainingDataError(f"{args.out}: jest tu już przebieg, użyj innego --out")
     weights = RewardWeights(file=args.file_weight, line=1 - args.file_weight)
-
-    tasks = load_training_tasks(args.tasks)
-    check_no_leak(tasks, load_verified_index(args.cache))
-    needed = min(args.max_steps * args.prompts_per_step, len(tasks))
-    ready, failed = prepare_tasks(tasks, load_statements(), args.work_dir, needed)
-    args.out.mkdir(parents=True, exist_ok=True)
-    meta: dict[str, Any] = {
+    arguments = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+    settings: dict[str, Any] = {
+        **{k: v for k, v in arguments.items() if k not in RESUMABLE_CHANGES},
         "base": {"repo": HF_REPO, "revision": HF_REVISION},
-        "anna_grep_commit": git_commit(),
-        "tasks_sha256": digest,
-        "tasks_used": len(ready),
-        "tasks_without_tree": failed,
-        "arguments": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         "budget": asdict(D020),
         "tool_limits": asdict(AGENT_LIMITS),
         "reward_weights": asdict(weights),
     }
     meta_path = args.out / "grpo.meta.json"
-    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", "utf-8")
-    log.info("gotowe zadania: %d, pominięte: %d", len(ready), len(failed))
+    checkpoint = last_checkpoint(args.out / "checkpoints") if args.resume else None
+    previous = _previous_meta(meta_path, settings) if checkpoint else {}
+    if checkpoint and checkpoint_step(checkpoint) >= args.max_steps:
+        raise TrainingDataError(f"{checkpoint.name} jest już na końcu --max-steps {args.max_steps}")
+
+    failed: dict[str, str] = previous.get("tasks_without_tree", {})
+    tasks = [t for t in tasks if t.instance_id not in failed]
+    needed = min(args.max_steps * args.prompts_per_step, len(tasks))
+    statements = load_statements([*tasks, *val_tasks])
+    val_ready, _ = prepare_tasks(val_tasks, statements, args.work_dir, len(val_tasks))
+    ready, new_failed = prepare_tasks(tasks, statements, args.work_dir, needed)
+    if checkpoint:
+        step = checkpoint_step(checkpoint)
+        rows = read_rows(journal, step - 1)
+        order = [r.task.instance_id for r in ready]
+        check_same_order(rows, order, args.prompts_per_step, step)
+        write_rows(journal, rows)
+        validation_journal = args.out / "validation.jsonl"
+        write_rows(validation_journal, read_rows(validation_journal, step))
+    args.out.mkdir(parents=True, exist_ok=True)
+    meta: dict[str, Any] = {
+        "settings": settings,
+        "arguments": arguments,
+        "tasks_used": len(ready),
+        "tasks_without_tree": failed | new_failed,
+        "val_tasks_used": len(val_ready),
+        "runs": previous.get("runs", []),
+    }
+    _write_meta(meta_path, meta)
+    log.info(
+        "gotowe zadania: %d, walidacyjne: %d, pominięte: %d",
+        len(ready),
+        len(val_ready),
+        len(failed | new_failed),
+    )
     if args.prepare_only:
         return 0
-    meta |= _train(args, ready, weights)
-    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    run: dict[str, Any] = {
+        "anna_grep_commit": git_commit(),
+        "from_step": checkpoint_step(checkpoint) if checkpoint else 0,
+        "max_steps": args.max_steps,
+    }
+    meta["runs"].append(run)
+    _write_meta(meta_path, meta)
+    run |= _train(args, ready, val_ready, weights, checkpoint)
+    _write_meta(meta_path, meta)
     return 0
 
 
 def _train(
-    args: argparse.Namespace, ready: Sequence[ReadyTask], weights: RewardWeights
+    args: argparse.Namespace,
+    ready: Sequence[ReadyTask],
+    val_ready: Sequence[ReadyTask],
+    weights: RewardWeights,
+    checkpoint: Path | None,
 ) -> dict[str, Any]:
     from importlib.metadata import version
 
@@ -405,27 +557,53 @@ def _train(
     base = snapshot_download(HF_REPO, revision=HF_REVISION)
     tokenizer = AutoTokenizer.from_pretrained(base)
     model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16)
-    rollouts = Rollouts(
-        ready,
-        tokenizer,
-        args.out / "rollouts.jsonl",
-        weights=weights,
-        grep_rank=args.grep_rank,
-        grep_scope=args.grep_scope,
+
+    def rollouts(tasks: Sequence[ReadyTask], journal: str) -> Rollouts:
+        return Rollouts(
+            tasks,
+            tokenizer,
+            args.out / journal,
+            weights=weights,
+            grep_rank=args.grep_rank,
+            grep_scope=args.grep_scope,
+        )
+
+    trainer = build_trainer(
+        model, tokenizer, rollouts(ready, "rollouts.jsonl"), args, use_vllm=True
     )
-    trainer = build_trainer(model, tokenizer, rollouts, args, use_vllm=True)
-    started = time.perf_counter()
-    trainer.train()
-    trainer.model.save_pretrained(args.out / "adapter")
-    (args.out / "log_history.json").write_text(
-        json.dumps(trainer.state.log_history, indent=2) + "\n", "utf-8"
+    validation = (
+        Validation(rollouts(val_ready, "validation.jsonl"), args.val_samples) if val_ready else None
     )
+    result = run_training(trainer, args.out, validation, checkpoint)
     return {
-        "train_seconds": round(time.perf_counter() - started, 1),
+        **result,
         "peak_memory_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2),
         "gpu": torch.cuda.get_device_name(),
         "versions": {n: version(n) for n in ("torch", "transformers", "trl", "peft", "vllm")},
     }
+
+
+def run_training(
+    trainer: Any, out: Path, validation: Validation | None, checkpoint: Path | None
+) -> dict[str, Any]:
+    trainer.add_callback(run_callback(trainer, validation))
+    started = time.perf_counter()
+    trainer.train(resume_from_checkpoint=str(checkpoint) if checkpoint else None)
+    trainer.model.save_pretrained(out / "adapter")
+    (out / "log_history.json").write_text(
+        json.dumps(trainer.state.log_history, indent=2) + "\n", "utf-8"
+    )
+    step = trainer.state.global_step
+    result: dict[str, Any] = {
+        "to_step": step,
+        "train_seconds": round(time.perf_counter() - started, 1),
+    }
+    if validation:
+        rows = validation.rows(step)
+        result["best_step"] = best_step(rows)
+        result["change"] = compare_to_start(rows, step, validation.repo_of)
+        result["dropped"] = confirmed_drop(rows, validation.repo_of)
+    return result
 
 
 if __name__ == "__main__":

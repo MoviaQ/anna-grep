@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from anna_grep.harness.checkout import CheckoutError
+from anna_grep.harness.dataset import PINS
 from anna_grep.harness.scoring import gold_task_from_record
 from anna_grep.tools import RepoTools
 from anna_grep.train import grpo
@@ -18,12 +20,14 @@ from anna_grep.train.common import TrainingDataError, TrainingTask
 from anna_grep.train.grpo import (
     ReadyTask,
     Rollouts,
+    Validation,
     main,
     prepare_tasks,
     rollout_reward,
     trainer_generate,
 )
 from anna_grep.train.rollout import RewardWeights, Sampled
+from anna_grep.train.run_state import read_rows, seal_checkpoint, write_rows
 from anna_grep.train.tasks import VerifiedIndex
 from anna_grep.train.trl_step import make_synthetic_task
 
@@ -150,7 +154,9 @@ def test_silnik_trl_zachowuje_tokeny_i_logproby() -> None:
 def argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     record, _ = make_synthetic_task(tmp_path / "tree")
     tasks = tmp_path / "tasks.jsonl"
-    tasks.write_text(json.dumps({**record, "base_commit": "a" * 40}) + "\n", "utf-8")
+    label = PINS["swegym"].label
+    row = {**record, "base_commit": "a" * 40, "dataset": label}
+    tasks.write_text(json.dumps(row) + "\n", "utf-8")
     monkeypatch.setattr(
         grpo, "load_verified_index", lambda _: VerifiedIndex(frozenset(), frozenset({"x/y"}))
     )
@@ -168,7 +174,7 @@ def test_prepare_only_zapisuje_meta_bez_gpu(argv: list[str], tmp_path: Path) -> 
     assert main([*argv, "--prepare-only"]) == 0
     meta = json.loads((tmp_path / "out" / "grpo.meta.json").read_text())
     assert meta["tasks_used"] == 1
-    assert meta["reward_weights"] == {"file": 0.5, "line": 0.5}
+    assert meta["settings"]["reward_weights"] == {"file": 0.5, "line": 0.5}
 
 
 def test_main_odmawia_innych_danych_i_nadpisania(argv: list[str], tmp_path: Path) -> None:
@@ -188,20 +194,69 @@ def test_main_odmawia_bez_ripgrepa(argv: list[str], monkeypatch: pytest.MonkeyPa
         main(argv)
 
 
-def test_load_statements_laczy_oba_zbiory_i_wykrywa_konflikt(
-    monkeypatch: pytest.MonkeyPatch,
+def test_tresc_zgloszenia_pochodzi_ze_zbioru_zadania(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    data = {
-        "swegym": {"gym-1": "opis gym"},
-        "rebench": {"rb-1": "opis rebench"},
-    }
+    data = {"swegym": {"t0": "gym", "t1": "gym"}, "rebench": {"t0": "rebench", "t1": "rebench"}}
     monkeypatch.setattr(grpo, "problem_statements", lambda key: data[key])
-    assert grpo.load_statements() == {"gym-1": "opis gym", "rb-1": "opis rebench"}
+    first, second = _tasks(tmp_path, 2)
+    tasks = [
+        replace(first, dataset=PINS["swegym"].label),
+        replace(second, dataset=PINS["rebench"].label),
+    ]
+    assert grpo.load_statements(tasks) == {"t0": "gym", "t1": "rebench"}
+    with pytest.raises(TrainingDataError, match="nieznany zbiór"):
+        grpo.load_statements([replace(first, dataset="inny@1")])
 
-    conflict = {
-        "swegym": {"same-1": "a"},
-        "rebench": {"same-1": "b"},
-    }
-    monkeypatch.setattr(grpo, "problem_statements", lambda key: conflict[key])
-    with pytest.raises(TrainingDataError, match="sprzeczne"):
-        grpo.load_statements()
+
+def _resume_dir(argv: list[str], tmp_path: Path, step: int) -> Path:
+    main([*argv, "--prepare-only"])
+    out = tmp_path / "out"
+    checkpoint = out / "checkpoints" / f"checkpoint-{step}"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "adapter_model.safetensors").write_bytes(b"wagi")
+    seal_checkpoint(checkpoint)
+    rows = [{"step": s, "instance_id": "synthetic__step-1"} for s in range(step + 1)]
+    write_rows(out / "rollouts.jsonl", rows)
+    return out
+
+
+def test_wznowienie_przycina_dziennik_i_uruchamia_od_punktu(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _resume_dir(argv, tmp_path, 1)
+    seen = []
+
+    def train(*args: Any) -> dict[str, Any]:
+        seen.append(args[-1])
+        return {"to_step": 20}
+
+    monkeypatch.setattr(grpo, "_train", train)
+    assert main([*argv, "--resume"]) == 0
+    assert seen == [out / "checkpoints" / "checkpoint-1"]
+    assert [r["step"] for r in read_rows(out / "rollouts.jsonl", 99)] == [0]
+    meta = json.loads((out / "grpo.meta.json").read_text())
+    assert [(r["from_step"], r["to_step"]) for r in meta["runs"]] == [(1, 20)]
+
+
+def test_wznowienie_odmawia_innych_ustawien_i_konca(argv: list[str], tmp_path: Path) -> None:
+    _resume_dir(argv, tmp_path, 1)
+    with pytest.raises(TrainingDataError, match="innymi ustawieniami: lr"):
+        main([*argv, "--resume", "--lr", "0.1"])
+    with pytest.raises(TrainingDataError, match="już na końcu"):
+        main([*argv, "--resume", "--max-steps", "1"])
+
+
+def test_walidacja_mierzy_raz_i_zglasza_spadek_po_dwoch_pomiarach(tmp_path: Path) -> None:
+    wrong = FINISH.replace("src/app.py", "README.md")
+    replies = [FINISH, FINISH, wrong, wrong, wrong, wrong]
+    validation = Validation(_rollouts(tmp_path, replies), samples=2)
+
+    def measure(step: int) -> list[str]:
+        return validation.measure(SimpleNamespace(state=SimpleNamespace(global_step=step)))
+
+    assert measure(0) == []
+    assert measure(10) == []
+    assert measure(20) == ["file_f1", "line_f1"]
+    assert measure(20) == ["file_f1", "line_f1"]
+    assert replies == []
