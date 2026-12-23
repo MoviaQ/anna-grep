@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pyarrow.parquet as pq
-from unidiff import UnidiffParseError
+from unidiff.errors import UnidiffParseError
 
 from anna_grep.harness.dataset import PINS, Task, fetch
 from anna_grep.harness.git_repo import GitError, GitRepo
