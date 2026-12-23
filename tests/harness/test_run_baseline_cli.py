@@ -407,3 +407,19 @@ def test_grep_rank_only_for_agent(capsys) -> None:
     with pytest.raises(SystemExit):
         main(["--system", "rg", "--split", "dev-tune", "--grep-rank"])
     assert "--grep-rank" in capsys.readouterr().err
+
+
+def test_fresh_extra_gold_has_407_tasks_from_other_projects() -> None:
+    extra = load_gold(run_baseline.gold_path("fresh-extra"))
+    fresh = load_gold(run_baseline.gold_path("fresh"))
+    assert len(extra) == 407
+    assert not {t.repo for t in extra} & {t.repo for t in fresh}
+
+
+def test_fresh_extra_statements_come_from_the_extra_file(monkeypatch) -> None:
+    monkeypatch.setattr(
+        run_baseline.fresh, "load_statements", lambda path, gold: {path.name: gold.name}
+    )
+    assert run_baseline.split_statements("fresh-extra") == {
+        "problems_extra.jsonl": "gold_fresh_extra.jsonl"
+    }
