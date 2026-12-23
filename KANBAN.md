@@ -21,7 +21,6 @@ Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
-| AG-RL-1 | Zapis odpowiedzi w treningu taki jak w produkcie | Claude Code | Gałąź `feat/ag-rl-1-answer-format`. |
 
 ## Gotowe do wzięcia
 
@@ -72,6 +71,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
+| AG-RL-1 | Zapis odpowiedzi w treningu taki jak w produkcie | Claude Code | PR #50; próba 2 kroków na L4: 0 zablokowanych z 32 (D-063). |
 
 ## Gotowe
 
