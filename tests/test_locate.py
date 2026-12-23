@@ -359,6 +359,89 @@ def test_rg_mode_does_not_reread_files_for_validation(
     assert reads == {"app.py": 2}
 
 
+def test_agent_mode_enables_frozen_grep_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    seen: list[tuple[bool, bool, bool]] = []
+    real_run_episode = locate_mod.run_episode
+
+    def _capture(policy, tools, query, budget, **kwargs):
+        seen.append((tools.grep_scope, tools.grep_rank, tools.path_hints))
+        return real_run_episode(policy, tools, query, budget, **kwargs)
+
+    monkeypatch.setattr(locate_mod, "run_episode", _capture)
+    result = _run_agent(
+        repo,
+        "Bug in compute_invoice_total",
+        _FakePolicy(_finish_turn([{"path": "app.py", "start_line": 1, "end_line": 5}])),
+        "test:model",
+        LocateOptions(),
+        0.0,
+    )
+    assert result.status == "ok"
+    assert seen == [(True, True, False)]
+
+
+def test_agent_mode_grep_uses_rank_and_scope(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        "def compute_invoice_total(items):\n    needle = 1\n    return needle\n",
+        encoding="utf-8",
+    )
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_app.py").write_text(
+        "def test_needle():\n    needle = 2\n    assert needle\n",
+        encoding="utf-8",
+    )
+    replies = [
+        AssistantTurn(
+            content="",
+            tool_calls=[
+                ToolCall(
+                    id="g1",
+                    name="grep",
+                    arguments=json.dumps({"pattern": "needle"}),
+                )
+            ],
+        ),
+        _finish_turn([{"path": "app.py", "start_line": 1, "end_line": 3}]),
+    ]
+
+    class _SequencePolicy:
+        def __init__(self) -> None:
+            self.messages: list[list[dict]] = []
+
+        def __call__(self, messages: list[dict], tools: list[dict], tool_choice: ToolChoice):
+            self.messages.append([dict(message) for message in messages])
+            return replies.pop(0)
+
+    policy = _SequencePolicy()
+    result = _run_agent(repo, "Find needle", policy, "test:model", LocateOptions(), 0.0)
+    assert result.status == "ok"
+    content = next(
+        message["content"] for message in policy.messages[1] if message["role"] == "tool"
+    )
+    assert "app.py:2:    needle = 1  [funkcja compute_invoice_total, linie 1–3]" in content
+    assert content.index("app.py:2:") < content.index("tests/test_app.py:2:")
+
+
+def test_rg_mode_keeps_default_grep_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _make_repo(tmp_path)
+    seen: list[tuple[bool, bool, bool]] = []
+    real_run_rg_baseline = locate_mod.run_rg_baseline
+
+    def _capture(tools, query):
+        seen.append((tools.grep_scope, tools.grep_rank, tools.path_hints))
+        return real_run_rg_baseline(tools, query)
+
+    monkeypatch.setattr(locate_mod, "run_rg_baseline", _capture)
+    result = locate(repo, "Bug in `compute_invoice_total`", mode="rg")
+    assert result.status == "ok"
+    assert seen == [(False, False, False)]
+
+
 def test_locate_agent_against_loopback_http_server(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     seen_bodies: list[dict] = []

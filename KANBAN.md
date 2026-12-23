@@ -55,10 +55,6 @@ Zasady wspólne:
 - **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
 
-| ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
-|---|---|---|---|
-| AG-018 | Włączyć zamrożony zestaw w `locate` | 🟢 Łatwe | Po merge PR #46. [locate.py](src/anna_grep/locate.py) tworzy `RepoTools` bez `grep_scope` i `grep_rank`, więc użytkownik nie dostaje narzędzi z D-062. Włączyć je tylko w trybie agenta; `--mode rg` (D-022) bez zmian. |
-
 ## Backlog
 
 | ID | Zadanie | Trudność | Warunek startu / status |
@@ -79,6 +75,7 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
+| AG-018 | Włączyć zamrożony zestaw w `locate` | OpenCode | PR #49, commit `0a23cfb`; `_run_agent` tworzy `RepoTools` z `grep_scope=True` i `grep_rank=True` (D-062), `--mode rg` bez zmian; `uv run pytest tests/test_locate.py -q`: 40 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 803 passed, 1 deselected, pokrycie 89,48%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | Pilot GRPO | Pętla treningowa, 667 zadań i pilot 20 kroków | Claude Code | PR #45, squash `abc885e`; 45 s na krok, 37,5 GB, nagroda 0,488 (punkt odniesienia 0,486), D-060 |
 | AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46, squash `8e372f2`; zmierzone, nie wchodzi do AG-015 (D-061) |
 | AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | PR #46, squash `8e372f2`; zestaw `--grep-scope --grep-rank` zamrożony (D-062) |
