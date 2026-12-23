@@ -55,7 +55,7 @@ class RgResult:
     locations: list[Location]
     terms: list[str]
     dropped_terms: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)  # pominięte pliki i powody
+    notes: list[str] = field(default_factory=list)
 
 
 def _looks_like_code(word: str) -> bool:
@@ -112,7 +112,6 @@ def _regions(
     try:
         functions = [s for s in find_spans("\n".join(file_lines) + "\n") if s.kind == "function"]
     except RegionError as exc:
-        # Bez `ast` nie ma funkcji: regionami są okna wokół trafień. Zapisujemy to jawnie.
         notes.append(f"{path}: brak funkcji z ast ({exc}), regiony to okna ±{CONTEXT}")
         functions = []
     scored: dict[tuple[int, int], set[str]] = {}

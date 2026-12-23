@@ -12,8 +12,6 @@ from anna_grep.tools import Limits, RepoTools
 
 LIMITS = Limits(200, 50, 100, 300, 10.0, 10.0)
 
-# Tekst promptu po D-041, przepisany literałem: na nim stoi porównywalność przebiegów
-# D-041, D-042 i D-044, więc każda zmiana (także zawinięcia) ma być widoczna w teście.
 PINNED_SYSTEM_PROMPT = "\n\n".join(
     [
         "You are a code localization agent. Given an issue report and a repository checked out "
@@ -56,7 +54,6 @@ def test_none_variant_is_the_pinned_prompt() -> None:
 
 @pytest.mark.parametrize("example", ["src/app.py", "setup.py"])
 def test_example_restores_pre_d041_wording_and_nothing_else(example: str) -> None:
-    # Stan sprzed D-041 (58e61b6^): przykład w zdaniu promptu i w obu opisach `path`.
     assert system_prompt(example) == PINNED_SYSTEM_PROMPT.replace(
         "repository root;", f"repository root, e.g. `{example}`;"
     )
@@ -65,7 +62,6 @@ def test_example_restores_pre_d041_wording_and_nothing_else(example: str) -> Non
         "Default: `.`.",
         "read": f"File, relative, e.g. `{example}`.",
     }
-    # Limit `finish` (D-041) i reszta schematów bez zmian.
     assert _without_path_descriptions(tool_specs(example)) == _without_path_descriptions(
         tool_specs(None)
     )

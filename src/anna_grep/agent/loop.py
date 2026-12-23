@@ -30,13 +30,9 @@ from anna_grep.answer import Location, validate_answer
 from anna_grep.tools import RepoTools, ToolError, ToolResult
 
 FINISH = "finish"
-# Początki wyników narzędzi, po których rozpoznają je `train.select` i `train.sft`;
-# zmiana tu zmienia filtr danych i maskę SFT (wiąże je test w `tests/agent/test_loop.py`).
 TOOL_ERROR_PREFIX = "Błąd: "
 SAME_CALL_PREFIX = "Same call as in turn"
 NO_VALID_LOCATIONS = "no_valid_locations"
-# Krok tylko-odpowiedź (D-034, D-035): gramatyka serwera dopuszcza wyłącznie `finish`,
-# a lista narzędzi w prompcie zostaje ta sama, więc cache prefiksu nie przepada.
 FINISH_CHOICE: dict[str, Any] = {"type": "function", "function": {"name": FINISH}}
 ToolChoice = str | dict[str, Any]
 _SEARCH_TOOLS = ("grep", "glob", "read")
@@ -61,7 +57,7 @@ D020 = Budget(max_tool_turns=4, max_calls_per_turn=8)
 class ToolCall:
     id: str
     name: str
-    arguments: str  # surowy JSON od modelu; parsuje program
+    arguments: str
 
 
 @dataclass(frozen=True)
@@ -70,8 +66,8 @@ class AssistantTurn:
     tool_calls: list[ToolCall]
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    finish_reason: str | None = None  # np. "length": model ucięty limitem tokenów
-    timings: dict[str, Any] | None = None  # surowe `timings` z llama.cpp (prefill, dekodowanie)
+    finish_reason: str | None = None
+    timings: dict[str, Any] | None = None
 
 
 class Policy(Protocol):
@@ -105,7 +101,7 @@ class MalformedReply(PolicyError):
 class CallLog:
     name: str
     arguments: str
-    status: str  # ok | error | duplicate | malformed | rejected_budget | ignored_with_finish
+    status: str
     detail: str = ""
     result_chars: int = 0
     truncated: bool = False
@@ -113,27 +109,27 @@ class CallLog:
 
 @dataclass
 class TurnLog:
-    index: int  # od 1
-    phase: str  # tools | answer
+    index: int
+    phase: str
     seconds_model: float
     seconds_tools: float
     calls: list[CallLog] = field(default_factory=list)
-    files_seen: list[str] = field(default_factory=list)  # pliki w wynikach narzędzi tej tury
+    files_seen: list[str] = field(default_factory=list)
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     finish_reason: str | None = None
     timings: dict[str, Any] | None = None
-    content: str | None = None  # tekst modelu poza wywołaniami (np. odpowiedź ucięta limitem)
+    content: str | None = None
 
 
 @dataclass
 class Episode:
-    status: str  # ok | failed
+    status: str
     reason: str | None
     locations: list[Location]
     rejected: list[dict[str, Any]]
     turns: list[TurnLog]
-    answer_lines_seen: int  # linie odpowiedzi, które model widział w wynikach narzędzi (D-015)
+    answer_lines_seen: int
     answer_lines_total: int
     messages: list[dict[str, Any]]
     reason_code: str | None = None
@@ -251,7 +247,6 @@ def _finish_answer(raw: str) -> list[Any]:
     if not isinstance(args["locations"], list):
         raise ToolError("locations musi być listą")
     if len(args["locations"]) > MAX_LOCATIONS:
-        # D-041: schemat ma maxItems; dłuższa lista znaczy, że gramatyka go nie wymusiła.
         raise ToolError(f"locations ma {len(args['locations'])} pozycji, limit {MAX_LOCATIONS}")
     return args["locations"]
 
@@ -272,7 +267,7 @@ def run_episode(
     turns: list[TurnLog] = []
     seen = SeenLines()
     tool_turns_used = 0
-    done_calls: dict[tuple[str, str], int] = {}  # udane wywołanie -> tura, w której było
+    done_calls: dict[tuple[str, str], int] = {}
 
     def finish(status: str, reason: str | None, raw: list[Any] | None) -> Episode:
         checked = validate_answer(raw or [], tools)
@@ -377,7 +372,6 @@ def run_episode(
                     args = _parse_args(call.name, call.arguments)
                     key = (call.name, json.dumps(args, sort_keys=True))
                     if key in done_calls:
-                        # Ten sam wynik już jest w historii: nie powtarzamy go (D-035).
                         earlier = done_calls[key]
                         log.calls.append(CallLog(call.name, call.arguments, "duplicate"))
                         content = (

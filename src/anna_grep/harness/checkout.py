@@ -16,7 +16,6 @@ from pathlib import Path
 
 log = logging.getLogger("checkout")
 _SHA = re.compile(r"[0-9a-f]{40}")
-# Chwilowy wyścig w samym gicie przy płytkim pobieraniu (D-056): ponowienie wystarcza.
 SHALLOW_RACE = "shallow file has changed since we read it"
 
 

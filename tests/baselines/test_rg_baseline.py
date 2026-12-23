@@ -23,7 +23,6 @@ def test_extract_terms_keeps_code_like_names_in_order() -> None:
     terms = extract_terms(ISSUE)
     assert terms[:3] == ["separability_matrix", "CompoundModels", "astropy"]
     assert {"modeling", "separable", "evaluate", "snake_case_name"} <= set(terms)
-    # proza i słowa kluczowe/wbudowane odpadają
     assert not {"Linear", "model", "from", "import", "word", "File", "line"} & set(terms)
 
 
@@ -44,7 +43,7 @@ def test_ranks_rare_names_and_returns_functions(repo: Path) -> None:
     tools = RepoTools(repo, LIMITS)
     result = run_rg_baseline(tools, "`separability_matrix` calls `_cstack` wrongly")
     assert result.locations[0] == Location("pkg/core.py", 4, 5)
-    assert Location("pkg/other.py", 1, 2) in result.locations  # poza funkcją: okno ±3
+    assert Location("pkg/other.py", 1, 2) in result.locations
     assert all(not loc.path.startswith("tests/") for loc in result.locations)
 
 

@@ -197,7 +197,6 @@ def test_locate_agent_snippets_and_char_budget(tmp_path: Path) -> None:
     assert full.items[0].content.startswith("1: def compute_invoice_total(items):")
     assert full.truncated_snippets is False
 
-    # Budżet mieści tylko dwie pierwsze linie `app.py` (36 + 1 + 16 = 53 znaki).
     tight = _run_agent(
         repo,
         "Bug in compute_invoice_total",
@@ -215,7 +214,6 @@ def test_locate_agent_snippets_and_char_budget(tmp_path: Path) -> None:
     assert tight.items[0].end_line == 2
     assert len(tight.items[0].content) <= 55
 
-    # Budżet za mały na choćby jedną linię daje jawną abstynencję.
     tiny = _run_agent(
         repo,
         "Bug in compute_invoice_total",
@@ -264,7 +262,6 @@ def test_locate_agent_truncation_abstain_and_failure(
     assert empty.items == []
     assert len(empty.rejected) == 1
 
-    # Klasyfikacja po `reason_code`, niezależnie od tekstu `episode.reason`.
     def _fake_episode(*_args: object, **_kwargs: object) -> Episode:
         return Episode(
             status="failed",
@@ -300,7 +297,6 @@ def test_snippet_errors_return_failed_instead_of_escaping(
     repo = _make_repo(tmp_path)
     tools = RepoTools(repo, RG_LIMITS)
 
-    # Zakres poza plikiem (np. plik skrócił się po walidacji) → status="failed".
     oob = _finalize_result(
         mode="rg",
         model_version="rg-baseline",
@@ -314,7 +310,6 @@ def test_snippet_errors_return_failed_instead_of_escaping(
     assert oob.status == "failed"
     assert "poza plikiem" in (oob.reason or "")
 
-    # `ToolError` podczas odczytu snippetu przez CLI → exit 1 i JSON `failed`, nie exit 2.
     def _boom(self: RepoTools, rel_path: str) -> list[str]:
         raise ToolError("plik zniknął")
 
@@ -361,7 +356,6 @@ def test_rg_mode_does_not_reread_files_for_validation(
         options=LocateOptions(include_snippets=True),
     )
     assert result.status == "ok"
-    # 1x w `rg_baseline._regions` + 1x w `_build_items` (bez nadmiarowego `validate_answer`).
     assert reads == {"app.py": 2}
 
 
@@ -458,7 +452,6 @@ def test_locate_rg_mode_and_cli(
     assert miss.status == "abstained"
     assert miss.reason == "no_matches"
 
-    # CLI ze stdin (`--query -`) i kodem wyjścia 0.
     monkeypatch.setattr("sys.stdin", type("S", (), {"read": lambda self: "`format_currency`"})())
     code = main(
         [
@@ -477,7 +470,6 @@ def test_locate_rg_mode_and_cli(
     assert out["status"] == "ok"
     assert out["items"][0]["path"] == "helpers.py"
 
-    # CLI w trybie agent z niedostępnym portem zwraca exit 1 i poprawny JSON `failed`.
     code_fail = main(
         [
             "locate",
@@ -499,7 +491,6 @@ def test_locate_rg_mode_and_cli(
     out_fail = json.loads(capsys.readouterr().out)
     assert out_fail["status"] == "failed"
 
-    # CLI z adresem spoza loopback zwraca exit 2 i komunikat na stderr.
     code_bad = main(
         [
             "locate",
@@ -763,7 +754,6 @@ def test_locate_cli_fallback_rg(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert out["fallback"]["trigger_status"] == "failed"
     assert out["items"][0]["path"] == "app.py"
 
-    # `--fallback rg` z `--mode rg` jest odrzucane (exit 2).
     code_bad = main(
         [
             "locate",

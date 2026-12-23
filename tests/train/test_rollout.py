@@ -90,7 +90,6 @@ def test_sekwencja_to_tekst_szablonu_a_maska_obejmuje_tylko_tokeny_modelu(tmp_pa
     assert episode.status == "ok"
     assert _sampled_text(policy) == "".join(replies)
     assert policy.trajectory.drift_turns == 0
-    # Do ostatniej tury modelu kontekst jest dokładnie tym, co renderuje szablon.
     history = decode(policy.trajectory.context).removesuffix(replies[-1])
     assert "src/app.py:3:def main():" in history
     assert "Turns with tools left: 3." in history
@@ -121,7 +120,7 @@ def test_uciete_wywolanie_kosztuje_ture_i_zostaje_w_sekwencji(tmp_path: Path) ->
     assert episode.tool_turns == 1
     text = decode(policy.trajectory.context)
     assert f"{cut}{END}\n<|im_start|>user\nYour previous reply contained a malformed" in text
-    assert policy.trajectory.drift_turns == 0  # ma własny licznik: status `malformed`
+    assert policy.trajectory.drift_turns == 0
 
 
 def test_drugi_token_konca_zamyka_ture_jak_w_llama_server(tmp_path: Path) -> None:
@@ -139,9 +138,6 @@ def test_za_dlugi_kontekst_konczy_przebieg_porazka(tmp_path: Path) -> None:
 def test_pusta_tura_silnika_to_blad_infrastruktury(tmp_path: Path) -> None:
     with pytest.raises(RolloutError, match="pustą turę"):
         _play(tmp_path, [""])
-
-
-# --- odczyt wywołań -----------------------------------------------------------------------
 
 
 def test_typ_wartosci_wynika_ze_schematu() -> None:
@@ -228,9 +224,6 @@ def test_tekst_bez_wywolan() -> None:
     assert parse_reply(" nic ", TOOL_SPECS) == ("nic", [])
 
 
-# --- nagroda ------------------------------------------------------------------------------
-
-
 def test_nagroda_laczy_pliki_i_linie(tmp_path: Path) -> None:
     record, _ = make_synthetic_task(tmp_path / "gold")
     gold = gold_task_from_record(record)
@@ -244,7 +237,6 @@ def test_nagroda_liczy_tylko_to_co_dostaje_uzytkownik(tmp_path: Path) -> None:
     record, _ = make_synthetic_task(tmp_path / "gold")
     gold = gold_task_from_record(record)
     good = Location("src/app.py", 3, 6)
-    # Szósty plik i linie ponad 200 odpadają w `locate`, więc nie dają punktów.
     others = [Location(f"x{i}.py", 1, 1) for i in range(MAX_FILES)]
     assert score_answer([*others, good], gold, RewardWeights())[0] == 0.0
     long = Location("x.py", 1, DEFAULT_MAX_LINES)
@@ -260,9 +252,6 @@ def test_nagroda_bez_metryki_linii_to_f1_plikow() -> None:
 def test_zle_wagi(file: float, line: float) -> None:
     with pytest.raises(ValueError, match="wagi nagrody"):
         RewardWeights(file=file, line=line)
-
-
-# --- równoległość -------------------------------------------------------------------------
 
 
 def _asks(times: int) -> Callable[[Any], int]:

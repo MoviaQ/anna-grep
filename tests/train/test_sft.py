@@ -62,7 +62,6 @@ def test_segmenty_skladaja_sie_w_pelny_tekst_a_cel_to_tylko_odpowiedzi() -> None
 
 
 def test_znak_nowej_linii_po_im_end_nie_jest_celem() -> None:
-    # Model kończy generację na `<|im_end|>`; `\n` dokłada szablon, nie model.
     parts = segments(_messages(), _render)
     assert all(text.endswith(IM_END) for text, target in parts if target)
 
@@ -73,8 +72,6 @@ def test_rozmowa_bez_odpowiedzi_na_koncu_to_blad() -> None:
 
 
 def test_szablon_ktory_zmienia_historie_to_blad() -> None:
-    # Gdyby wcześniejsza tura renderowała się inaczej w dalszym kontekście,
-    # tekst treningowy nie byłby tym, co widzi model przy inferencji.
     def unstable(messages: list[dict[str, Any]], add_generation_prompt: bool) -> str:
         return _render(messages, add_generation_prompt) + ("" if add_generation_prompt else "!")
 
@@ -128,9 +125,6 @@ def test_puste_linie_w_danych_sa_pomijane(tmp_path: Path) -> None:
     path = tmp_path / "a.jsonl"
     path.write_text("\n" + json.dumps(row) + "\n\n", "utf-8")
     assert [r["instance_id"] for r in load_records([path])] == ["a-1"]
-
-
-# --- maska tur z błędem narzędzia ----------------------------------------------------------
 
 
 def _turn(name: str, call_id: str, *more: str) -> dict[str, Any]:
@@ -200,7 +194,6 @@ def test_slowo_blad_w_tresci_pliku_nie_maskuje() -> None:
 
 
 def test_wynik_dopasowany_po_pozycji_a_nie_po_id() -> None:
-    # Wszystkie tury mają to samo id; błąd dotyczy tylko środkowej.
     messages = _conversation("ok", "Błąd: x", "ok")
     assert masked_turns(messages) == {4}
 
@@ -249,9 +242,6 @@ def test_liczba_sum_musi_zgadzac_sie_z_liczba_plikow(tmp_path: Path) -> None:
     path = _write(tmp_path / "a.jsonl", [])
     with pytest.raises(SFTDataError, match="sum"):
         load_data([path, path], ["0" * 64])
-
-
-# --- pozostałe ścieżki błędów, chat_renderer i CLI -----------------------------------------
 
 
 def test_target_split_bez_im_end_to_blad() -> None:

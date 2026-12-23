@@ -187,7 +187,6 @@ def test_analyze_grep_drops_respects_glob_arg_and_tracks_impact(tmp_path: Path) 
     assert report.tasks_dropped_not_returned == {"org__repo-1"}
     assert report.dropped_files == [("org__repo-1", "needle", "z_gold.py")]
 
-    # Gdy `glob` odfiltruje plik wzorca (tylko *.txt), z_gold.py nie może być liczony jako zgubiony.
     txt_record = _record(
         turns=[
             {

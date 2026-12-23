@@ -66,12 +66,10 @@ def trace_stats(records: list[dict], tasks: list[GoldTask]) -> list[str]:
     traced = [r for r in records if "trace" in r]
     if not traced:
         return []
-    # Pominięte zadania nie mają przebiegu, bo model ich nie dostał.
     if len(traced) != sum(r["status"] != "skipped" for r in records):
         raise ScoringError("tylko część rekordów ma przebieg agenta")
     gold_paths = {t.instance_id: t.paths for t in tasks}
     tool_turns = [r["trace"]["tool_turns"] for r in traced]
-    # Wywołania wyszukiwania: bez `finish` i bez wywołań zignorowanych obok `finish`.
     calls_per_turn = [
         _search_calls(t)
         for r in traced

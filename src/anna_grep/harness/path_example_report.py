@@ -154,7 +154,6 @@ class Run:
 def _read_run(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     meta_path = path.with_name(path.name.replace(".predictions.jsonl", ".meta.json"))
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    # W meta `path_example` to tryb (`none`/`fixed`/`repo`), w rekordzie sam przykład albo null.
     if "path_example" not in meta:
         raise ScoringError(f"{meta_path.name}: brak pola path_example (przebieg sprzed D-042)")
     if meta["path_example"] not in PATH_EXAMPLE_MODES:

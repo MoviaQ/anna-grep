@@ -29,9 +29,7 @@ def _task(*files: GoldFile, iid: str = "t1", repo: str = "o/r") -> GoldTask:
     return GoldTask(iid, repo, "dev-tune", files)
 
 
-# a.py: funkcja 10-19, zmienione 12 i 13, dopisanie między 30 a 31 (region-kotwice 30, 31).
 A = GoldFile("a.py", True, (12, 13), ((30, 31),), ((10, 19), (30, 30), (31, 31)))
-# d.py: plik usunięty, liczony tylko na poziomie pliku.
 D = GoldFile("d.py", False, (), (), ())
 
 
@@ -41,7 +39,7 @@ def test_oracle_scores_one() -> None:
     assert s.files == PRF(1.0, 1.0, 1.0)
     assert s.lines == PRF(1.0, 1.0, 1.0)
     assert s.tightness == 1.0
-    assert s.n_lines_unscored == 1  # linia 1 w d.py: ani poprawna, ani błędna
+    assert s.n_lines_unscored == 1
 
 
 def test_insertion_is_one_unit_hit_by_either_anchor() -> None:
@@ -49,12 +47,11 @@ def test_insertion_is_one_unit_hit_by_either_anchor() -> None:
     only_after = score_task([Location("a.py", 31, 31)], task)
     assert (only_after.n_units, only_after.n_units_hit) == (3, 1)
     both = score_task([Location("a.py", 30, 31)], task)
-    assert both.n_units_hit == 1  # nie liczy się podwójnie (D-025)
+    assert both.n_units_hit == 1
 
 
 def test_lines_inside_region_are_not_errors_outside_are() -> None:
     task = _task(A)
-    # 10-11 w regionie, ale nie trafia jednostek; 20-29 poza regionem.
     s = score_task([Location("a.py", 10, 13), Location("a.py", 20, 29)], task)
     assert (s.n_lines_correct, s.n_lines_wrong) == (4, 10)
     assert s.lines is not None
@@ -91,7 +88,6 @@ def test_task_without_line_units_has_no_line_metric() -> None:
 
 def test_thresholds_truncate_before_scoring() -> None:
     task = _task(A)
-    # 150 linii śmieci na początku zjada próg 100; dopiero bez progu widać trafienia.
     answer = [Location("x.py", 1, 150), Location("a.py", 12, 13)]
     by_limit = score_at_thresholds(answer, task)
     assert set(by_limit) == {100, 200, 300, None}
@@ -158,12 +154,8 @@ def test_summarize_reports_missing_and_per_repo() -> None:
 
 
 def test_cluster_bootstrap_is_wider_than_one_cluster_suggests() -> None:
-    # Dwa repozytoria, wewnątrz każdego wartości identyczne: niepewność to niepewność repo.
     low, high = cluster_bootstrap_ci({"a": [1.0] * 50, "b": [0.0] * 50})
     assert low == 0.0 and high == 1.0
-
-
-# --- prawdziwy gold --------------------------------------------------------------------
 
 
 def test_oracle_on_committed_gold_scores_one_everywhere() -> None:
@@ -177,7 +169,6 @@ def test_oracle_on_committed_gold_scores_one_everywhere() -> None:
 
 def test_load_gold_by_split_matches_d026() -> None:
     sizes = {split: len(load_gold(GOLD, split)) for split in ("dev-tune", "dev-select", "test")}
-    # 500 zadań minus 2 niekwalifikowane (too_many_files), stąd 498 łącznie.
     assert sum(sizes.values()) == 498
     with pytest.raises(ScoringError):
         load_gold(GOLD, "no-such-split")

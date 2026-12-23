@@ -81,7 +81,6 @@ def test_happy_path_logs_and_answer(tools: RepoTools) -> None:
     assert ep.tool_turns == 1 and len(ep.turns) == 2
     assert [c.status for c in ep.turns[0].calls] == ["ok", "ok"]
     assert ep.turns[0].files_seen == ["pkg/mod.py"]
-    # grep pokazał linię 5, read linie 1-2; linii 6 model nie widział
     assert (ep.answer_lines_seen, ep.answer_lines_total) == (3, 4)
     tool_msgs = [m for m in policy.seen_messages[1] if m["role"] == "tool"]
     assert [m["tool_call_id"] for m in tool_msgs] == ["grep-0", "read-1"]
@@ -113,8 +112,6 @@ def test_answer_only_step_after_budget(tools: RepoTools) -> None:
     grep = turn(call("grep", 0, pattern="foo"))
     policy = Scripted([grep, grep, finish(("pkg/mod.py", 1, 2))])
     ep = run_episode(policy, tools, "x", Budget(max_tool_turns=2, max_calls_per_turn=8))
-    # Ta sama lista narzędzi w każdej turze (stały prefiks, D-034); odpowiedź wymusza
-    # `tool_choice`, a nie zmiana listy.
     assert policy.seen_tools[1] == policy.seen_tools[2] == ["grep", "glob", "read", "finish"]
     assert policy.seen_choice == ["auto", "auto", FINISH_CHOICE]
     assert policy.seen_messages[2][-1]["content"] == "No tool turns left. Call `finish` now."
@@ -159,7 +156,7 @@ def test_invalid_answer_items_are_rejected(tools: RepoTools) -> None:
     ep = run_episode(policy, tools, "x", D020)
     assert ep.status == "ok" and ep.locations == [Location("pkg/mod.py", 1, 2)]
     assert [r["index"] for r in ep.rejected] == [1, 2]
-    assert ep.answer_lines_seen == 0  # model odpowiedział bez patrzenia
+    assert ep.answer_lines_seen == 0
 
 
 def test_all_invalid_answer_fails(tools: RepoTools) -> None:
@@ -196,9 +193,6 @@ def test_truncation_is_visible_to_model(tools: RepoTools, tmp_path: Path) -> Non
     assert ep.turns[0].calls[0].truncated
 
 
-# --- poprawki po pierwszym przebiegu modelu (D-035) --------------------------------------
-
-
 def test_first_message_lists_top_level_entries(tools: RepoTools) -> None:
     (tools.root / "setup.py").write_text("")
     (tools.root / ".git").mkdir()
@@ -206,19 +200,19 @@ def test_first_message_lists_top_level_entries(tools: RepoTools) -> None:
     run_episode(policy, tools, "bug", D020)
     first_user = policy.seen_messages[0][1]["content"]
     assert "Top-level entries of the repository:\npkg/\nsetup.py\n\n" in first_user
-    assert "<repository_root>" not in first_user  # D-038: model brał znacznik za ścieżkę
+    assert "<repository_root>" not in first_user
     assert ".git" not in first_user
 
 
 def test_repeated_identical_call_is_not_rerun(tools: RepoTools) -> None:
     same = call("grep", 0, pattern="def bar")
-    again = ToolCall("grep-1", "grep", '{"pattern":  "def bar"}')  # te same argumenty
+    again = ToolCall("grep-1", "grep", '{"pattern":  "def bar"}')
     policy = Scripted([turn(same), turn(again), finish(("pkg/mod.py", 5, 6))])
     ep = run_episode(policy, tools, "x", D020)
     assert [c.status for c in ep.turns[1].calls] == ["duplicate"]
     content = [m for m in policy.seen_messages[2] if m["role"] == "tool"][-1]["content"]
     assert content == "Same call as in turn 1; the result is unchanged (see above)."
-    assert ep.tool_turns == 2  # powtórzenie nadal zużywa budżet
+    assert ep.tool_turns == 2
 
 
 def test_failed_call_can_be_repeated(tools: RepoTools) -> None:
@@ -235,7 +229,6 @@ def test_malformed_reply_costs_a_turn_not_the_episode(tools: RepoTools) -> None:
     assert [c.status for c in ep.turns[0].calls] == ["malformed"]
     last = policy.seen_messages[1][-1]
     assert last["role"] == "user" and last["content"].startswith("Your previous reply")
-    # historia tylko dopisywana: druga tura zaczyna się od pierwszej
     assert policy.seen_messages[1][: len(policy.seen_messages[0])] == policy.seen_messages[0]
 
 
@@ -255,8 +248,6 @@ def test_answer_step_forces_finish_by_name(tools: RepoTools) -> None:
 
 
 def test_history_never_carries_invalid_json_arguments(tools: RepoTools) -> None:
-    # Serwer parsuje argumenty z historii przy każdej turze; ucięty JSON (model przerwany
-    # limitem tokenów) psułby wszystkie kolejne tury.
     cut = ToolCall("c", "grep", '{"pattern": "foo", "pa')
     listy = ToolCall("d", "grep", '["foo"]')
     policy = Scripted([turn(cut, listy), finish(("pkg/mod.py", 1, 1))])
@@ -269,8 +260,6 @@ def test_history_never_carries_invalid_json_arguments(tools: RepoTools) -> None:
 
 
 def test_model_text_is_kept_in_the_trace(tools: RepoTools) -> None:
-    # Odpowiedź ucięta limitem tokenów nie daje wywołania; bez tekstu nie da się ustalić,
-    # co model pisał (pierwszy przebieg po D-036: 11 takich zadań).
     cut = AssistantTurn(
         content='<tool_call>{"name": "finish", "argu', tool_calls=[], finish_reason="length"
     )
@@ -283,9 +272,6 @@ def test_model_text_is_kept_in_the_trace(tools: RepoTools) -> None:
     assert record["trace"]["turns"][0]["content"] is None
 
 
-# --- D-041: limit długości listy `finish` -------------------------------------------------
-
-
 def test_finish_schema_and_prompt_bound_locations() -> None:
     from anna_grep.agent.prompts import MAX_LOCATIONS, SYSTEM_PROMPT, TOOL_SPECS
 
@@ -293,12 +279,10 @@ def test_finish_schema_and_prompt_bound_locations() -> None:
     locations = spec["function"]["parameters"]["properties"]["locations"]
     assert locations["maxItems"] == MAX_LOCATIONS == 10
     assert f"at most {MAX_LOCATIONS} " in SYSTEM_PROMPT
-    assert "src/app.py" not in json.dumps(TOOL_SPECS) + SYSTEM_PROMPT  # D-041: bez przykładu
+    assert "src/app.py" not in json.dumps(TOOL_SPECS) + SYSTEM_PROMPT
 
 
 def test_finish_over_location_limit_is_refused(tools: RepoTools) -> None:
-    # Gramatyka powinna to uniemożliwić; jeśli nie zadziała, awaria jest widoczna, a lista
-    # nie jest po cichu przycinana (jak każda zła odpowiedź finish).
     policy = Scripted([finish(*[("pkg/mod.py", 1, 1)] * 11)])
     ep = run_episode(policy, tools, "bug", D020)
     assert ep.status == "failed" and "limit 10" in (ep.reason or "")

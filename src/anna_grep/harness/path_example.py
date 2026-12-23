@@ -26,7 +26,7 @@ def repo_path_example(tools: RepoTools) -> str:
     przejścia na wariant bez przykładu.
     """
     for entry in tools.top_level_entries():
-        if entry.endswith(".py"):  # katalogi mają `/` na końcu
+        if entry.endswith(".py"):
             return entry
     raise PathExampleUnavailable("brak pliku .py w katalogu głównym repozytorium")
 

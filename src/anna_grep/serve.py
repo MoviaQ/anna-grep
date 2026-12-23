@@ -27,7 +27,6 @@ from anna_grep.agent.llama import (
 DEFAULT_PORT = 8080
 DEFAULT_MODELS_DIR = Path("~/.cache/anna-grep/models")
 
-# SIGHUP: zamknięcie terminala. Bez obsługi Python kończy się bez zatrzymania serwera.
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -40,7 +39,6 @@ def _stop(_signum: int, _frame: FrameType | None) -> None:
 
 
 def _port_in_use(port: int) -> bool:
-    # Bez tego `/health` obcego serwera na tym porcie udałby, że nasz już wstał.
     with socket.socket() as s:
         s.settimeout(1)
         return s.connect_ex(("127.0.0.1", port)) == 0

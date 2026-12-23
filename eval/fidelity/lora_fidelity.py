@@ -32,16 +32,13 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-# numpy, gguf, torch i transformers są importowane w funkcjach: testy mapowania
-# tokenów działają w CI bez nich.
 if TYPE_CHECKING:
     import numpy as np
 
 TOOLS = ("grep", "glob", "read", "finish")
 NAME_PREFIX = '<function name="'
-START_TOP = 20  # ile tokenów rozkładu startu tury trafia do pliku wyników
+START_TOP = 20
 
-# Rozkład następnego tokenu: identyfikator -> prawdopodobieństwo.
 Dist = Callable[[Sequence[int]], dict[int, float]]
 
 
@@ -85,7 +82,7 @@ def load_deltas(path: Path, n_head: int, n_head_kv: int) -> dict[str, tuple[Any,
         if not name.endswith(".lora_a"):
             continue
         base = name.removesuffix(".lora_a")
-        b = tensors[base + ".lora_b"]  # [out, r]
+        b = tensors[base + ".lora_b"]
         match = re.fullmatch(r"blk\.(\d+)\.(\w+)\.weight", base)
         if match is None or match[2] not in GGUF_TO_HF:
             raise SystemExit(f"nieznany tensor adaptera: {name}")
@@ -193,9 +190,6 @@ def measure_all(dist: Dist, tok: Any, points, label: str) -> list[dict[str, Any]
     return res
 
 
-# --- PyTorch ------------------------------------------------------------------------------
-
-
 def torch_results(points, deltas, tok, merged: bool):
     import torch
     from transformers import AutoModelForCausalLM
@@ -233,7 +227,6 @@ def torch_results(points, deltas, tok, merged: bool):
                 lin.weight += (tb @ ta).to(lin.weight.dtype)
             continue
 
-        # Bez scalania: scalenie w bf16 gubi małe poprawki (8 bitów mantysy).
         def hook(_m, inp, outp, ta=ta, tb=tb):
             x = inp[0].float()
             return outp + ((x @ ta.T) @ tb.T).to(outp.dtype)
@@ -241,9 +234,6 @@ def torch_results(points, deltas, tok, merged: bool):
         lin.register_forward_hook(hook)
     out["lora"] = measure_all(dist, tok, points, "pt lora")
     return out
-
-
-# --- llama-server -------------------------------------------------------------------------
 
 
 def server_probs(entries: list[dict[str, Any]]) -> dict[int, float]:
@@ -277,7 +267,6 @@ def server_results(points, url: str, tok, vocab_size: int, adapter: Path):
                 "prompt": list(ids),
                 "n_predict": 1,
                 "temperature": 0.0,
-                # Cały słownik: żaden potrzebny token nie wypada poza top-k.
                 "n_probs": vocab_size,
                 "post_sampling_probs": False,
                 "cache_prompt": True,
@@ -292,9 +281,6 @@ def server_results(points, url: str, tok, vocab_size: int, adapter: Path):
 
         out[label] = measure_all(dist, tok, points, f"srv {label}")
     return out
-
-
-# --- pochodzenie wyników ------------------------------------------------------------------
 
 
 def file_id(path: Path) -> dict[str, str]:

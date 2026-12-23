@@ -20,8 +20,6 @@ SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 def _require_sha(commit: str) -> None:
-    # Pełny sha z danych SWE-bench. Odrzucamy wszystko inne, także wartości zaczynające
-    # się od "-", które git potraktowałby jako opcję.
     if not SHA_RE.fullmatch(commit):
         raise GitError(f"oczekiwano pełnego sha commita (40 znaków hex), dostałem {commit!r}")
 
@@ -52,8 +50,6 @@ class GitRepo:
     def has_commit(self, commit: str) -> bool:
         """Czy commit jest w klonie. Uszkodzony klon to błąd, a nie „brak commita”."""
         _require_sha(commit)
-        # `cat-file -e` zwraca ten sam kod 128 dla braku obiektu i dla braku repozytorium,
-        # więc najpierw osobno sprawdzamy, że ścieżka jest repozytorium gita.
         repo_check = self._run("rev-parse", "--git-dir")
         if repo_check.returncode != 0:
             stderr = repo_check.stderr.decode(errors="replace")
@@ -64,7 +60,6 @@ class GitRepo:
         """Czy patch daje się nałożyć na `commit`. Zwraca (wynik, komunikat gita)."""
         _require_sha(commit)
         with tempfile.TemporaryDirectory() as tmp:
-            # Osobny plik indeksu: nie ruszamy indeksu ani plików klonu.
             env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
             read = self._run("read-tree", commit, env=env)
             if read.returncode != 0:

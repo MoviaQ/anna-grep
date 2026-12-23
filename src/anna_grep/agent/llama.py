@@ -37,7 +37,6 @@ from anna_grep.agent.loop import (
 )
 from anna_grep.agent.prompts import MAX_LOCATIONS
 
-# Ruch do lokalnego llama-server pomija zmienne http_proxy/HTTP_PROXY i nie śledzi 3xx.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirectHandler())
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
@@ -73,11 +72,8 @@ def validate_loopback_url(url: str) -> str:
     return f"http://127.0.0.1:{port}{base_path}"
 
 
-# Tekst błędu llama-server, gdy model wypisał wywołanie narzędzia, którego nie da się
-# sparsować. Jeśli serwer zmieni komunikat, błąd stanie się zwykłym PolicyError (widocznym).
 _MALFORMED_MARKER = "Failed to parse tool call"
 
-# D-019: limit 1,5 GB dotyczy pliku wag. GB liczone dziesiętnie (jak „1,107 GB” w D-033).
 MAX_WEIGHTS_BYTES = 1_500_000_000
 
 
@@ -134,21 +130,12 @@ class ModelPin:
         return self.quantization.size if self.quantization else self.source.size
 
 
-# D-038: znacznik wywołania narzędzia z szablonu czatu. Qwen3, Qwen3.5 i LFM3 zaczynają
-# wywołanie znacznikiem `<tool_call>`. MiniCPM5 ma format `<function name="...">`, a llama.cpp
-# 6e782a1 nie wymusza w nim nazwanego `tool_choice` (gramatyka dopuszcza wszystkie narzędzia,
-# w próbie model wywołał `grep`), więc prefill zawiera też nazwę `finish`.
 _QWEN_PREFILL = "<tool_call>\n"
 _MINICPM5_PREFILL = '<function name="finish">'
 
-# AG-017: zapis `locations` w kroku tylko-odpowiedź. `json` wymusza llama-server, `python` to
-# literał Pythona, czyli zapis z szablonu czatu MiniCPM5 (D-060).
 AnswerFormat = Literal["json", "python"]
 ANSWER_FORMATS: tuple[AnswerFormat, ...] = get_args(AnswerFormat)
-# Prefill zawiera `[`: bez niego model zaczyna tokenem, którego gramatyka nie dopuszcza (`[[`),
-# a wśród dozwolonych wygrywa `[]`, więc każda odpowiedź była pusta.
 PYTHON_ANSWER_PREFILL = _MINICPM5_PREFILL + '<param name="locations">['
-# Te same pola, ta sama kolejność i ten sam limit pozycji co w schemacie `finish` (D-041).
 PYTHON_ANSWER_GRAMMAR = rf"""
 root ::= (item (", " item){{0,{MAX_LOCATIONS - 1}}})? "]"
 item ::= "{{'path': '" [^'\\\n]+ "', 'start_line': " line ", 'end_line': " line "}}"
@@ -156,8 +143,6 @@ line ::= [1-9] [0-9]{{0,8}}
 """
 
 MODELS = {
-    # Qwen publikuje Qwen3-1.7B w GGUF tylko jako Q8_0, a D-023 wymaga Q4, więc bierzemy
-    # kwantyzację Unsloth (Apache-2.0, jak model bazowy). Plik 1,107 GB < 1,5 GB (D-019).
     "qwen3-1.7b-q4_k_m": ModelPin(
         source=HubFile(
             repo="unsloth/Qwen3-1.7B-GGUF",
@@ -170,7 +155,6 @@ MODELS = {
         answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
-    # Kandydaci D-023 (D-037). Qwen nie publikuje Qwen3.5-2B w Q4, więc znów Unsloth.
     "qwen3.5-2b-q4_k_m": ModelPin(
         source=HubFile(
             repo="unsloth/Qwen3.5-2B-GGUF",
@@ -183,7 +167,6 @@ MODELS = {
         answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
-    # D-039: mniejsza kontrola dodana przez właściciela (2026-12-10).
     "qwen3.5-0.8b-q4_k_m": ModelPin(
         source=HubFile(
             repo="unsloth/Qwen3.5-0.8B-GGUF",
@@ -196,7 +179,6 @@ MODELS = {
         answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja zewnętrzna (Unsloth), nie Qwen",
     ),
-    # D-037: jedyny Q4 od autorów ma 1,561 GB, więc kwantyzujemy ich F16 do Q4_K_S.
     "minicpm5-2b-q4_k_s": ModelPin(
         source=HubFile(
             repo="openbmb/MiniCPM5-2B-GGUF",
@@ -215,7 +197,6 @@ MODELS = {
         answer_prefill=_MINICPM5_PREFILL,
         note="własna kwantyzacja Q4_K_S z F16 autorów (OpenBMB)",
     ),
-    # AG-016: dogrywka konkursu D-023.
     "lfm3-1.7b-q4_k_m": ModelPin(
         source=HubFile(
             repo="LiquidAI/LFM3-1.7B-GGUF",
@@ -228,7 +209,6 @@ MODELS = {
         answer_prefill=_QWEN_PREFILL,
         note="kwantyzacja autorów (Liquid AI); licencja LFM Open License v1.0",
     ),
-    # AG-016: 2,59 GB to ponad limit D-019, więc tylko mierzymy.
     "qwen3.5-4b-q4_k_s": ModelPin(
         source=HubFile(
             repo="unsloth/Qwen3.5-4B-GGUF",
@@ -254,8 +234,6 @@ MODELS = {
         answer_prefill=_MINICPM5_PREFILL,
         note="kwantyzacja autorów (OpenBMB)",
     ),
-    # D-022: główny rywal, w Q8 tak jak go wydano. Plik 2,68 GB jest ponad limitem D-019,
-    # więc służy tylko do porównania.
     "colgrep-agent-2b-q8_0": ModelPin(
         source=HubFile(
             repo="lightonai/colgrep-agent-2B-GGUF",
@@ -270,7 +248,6 @@ MODELS = {
         reference_only=True,
     ),
 }
-# Modele do produktu i treningu; `reference_only` tylko mierzymy.
 PRODUCT_MODELS = sorted(key for key, pin in MODELS.items() if not pin.reference_only)
 
 
@@ -361,7 +338,7 @@ def fetch_model(key: str, models_dir: Path, llama_quantize: str | None = None) -
     return target
 
 
-D033_CONTEXT = 32768  # D-033
+D033_CONTEXT = 32768
 
 
 def lora_server_args(adapter: Path, scale: float) -> tuple[str, ...]:
@@ -386,8 +363,8 @@ class ServerConfig:
             "--threads",
             str(self.threads),
             "--parallel",
-            "1",  # jeden slot: cache prefiksu należy do bieżącego zadania
-            "--jinja",  # szablon czatu z modelu, potrzebny do wywołań narzędzi
+            "1",
+            "--jinja",
             *self.extra_args,
         ]
 
@@ -454,7 +431,7 @@ def running_llama_server(
                     OSError,
                     TimeoutError,
                 ) as exc:
-                    last_error = str(exc)  # serwer jeszcze ładuje model (503) albo nie słucha
+                    last_error = str(exc)
                 if time.monotonic() > deadline:
                     raise ModelError(
                         f"llama-server nie wstał w {start_timeout} s ({last_error}); {log_path}"
@@ -468,7 +445,6 @@ def running_llama_server(
             except subprocess.TimeoutExpired:
                 log.write("llama-server nie zakończył się po SIGTERM; SIGKILL\n")
             finally:
-                # Także gdy kolejny sygnał przerwie czekanie: nie zostawiamy sieroty.
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
@@ -554,15 +530,12 @@ class LlamaServerPolicy:
         tool_choice: ToolChoice,
     ):
         if isinstance(tool_choice, dict):
-            # D-038: wymuszony `finish` w kroku tylko-odpowiedź. Gramatyka llama.cpp dopuszcza
-            # dowolny tekst przed wywołaniem, więc zaczynamy odpowiedź od znacznika wywołania.
-            # Prefill nie trafia do historii pętli; po tej turze epizod się kończy.
             messages = [*messages, {"role": "assistant", "content": self.answer_prefill}]
         return {
             "messages": messages,
             "tools": tools,
             "tool_choice": tool_choice,
-            "parallel_tool_calls": True,  # prompt zachęca do kilku wywołań w turze
+            "parallel_tool_calls": True,
             "temperature": self.temperature,
             "seed": self.seed,
             "max_tokens": self.max_tokens,

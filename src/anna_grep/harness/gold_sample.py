@@ -45,9 +45,7 @@ class RawGit:
 
 
 CONTEXT = 3
-MAX_SHOWN_LINES = 120  # dłuższe fragmenty skracamy, żeby próbka dała się przeczytać
-# Kolejność pierwszeństwa: zadanie trafia do pierwszej kategorii, której jednostkę zawiera.
-# `class` jest najrzadszy i najbardziej ryzykowny w D-028, więc idzie przed `boundary`.
+MAX_SHOWN_LINES = 120
 CATEGORIES = ("class", "boundary", "module", "function-only")
 CATEGORY_SHARES = {"class": 0.20, "boundary": 0.30, "module": 0.20}
 
