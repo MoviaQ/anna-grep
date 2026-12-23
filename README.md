@@ -106,6 +106,15 @@ uv run --group train python -m anna_grep.train.trl_step --device mps --num-gener
 
 Wynik i zastrzeżenia: [D-045](DECISIONS.md).
 
+Pilot GRPO (D-060) działa na GPU w [notebooks/grpo_colab.ipynb](notebooks/grpo_colab.ipynb).
+Dane i repozytoria zadań można sprawdzić bez GPU:
+
+```bash
+uv run python -m anna_grep.train.grpo --tasks eval/tasks/rl_train.jsonl \
+    --tasks-sha256 e63569d2e0defb5fff4b721ad8c17a3b94f66f2569446c7f9ebb5542e597447b \
+    --out eval/work/grpo-dry --max-steps 2 --prepare-only
+```
+
 ## Licencja
 
 Kod: MIT, zobacz [LICENSE](LICENSE).

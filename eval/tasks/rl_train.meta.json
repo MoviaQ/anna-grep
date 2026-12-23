@@ -1,0 +1,37 @@
+{
+  "tasks": 667,
+  "repos": {
+    "Project-MONAI/MONAI": 75,
+    "bokeh/bokeh": 18,
+    "conan-io/conan": 63,
+    "dask/dask": 60,
+    "facebookresearch/hydra": 51,
+    "getmoto/moto": 84,
+    "iterative/dvc": 70,
+    "modin-project/modin": 63,
+    "pandas-dev/pandas": 68,
+    "pydantic/pydantic": 58,
+    "python/mypy": 57
+  },
+  "rejected": {
+    "no_signal": 237
+  },
+  "signal": {
+    "tasks": 904,
+    "reward_mean": 0.4744,
+    "no_signal": 0.2622
+  },
+  "reward_weights": {
+    "file": 0.5,
+    "line": 0.5
+  },
+  "seed": 0,
+  "sources": [
+    "train-gold-strat300.jsonl",
+    "train-gold-strat600b.jsonl",
+    "rs-strat300x4.jsonl",
+    "rs-strat600bx4.jsonl",
+    "gold.jsonl"
+  ],
+  "sha256": "e63569d2e0defb5fff4b721ad8c17a3b94f66f2569446c7f9ebb5542e597447b"
+}

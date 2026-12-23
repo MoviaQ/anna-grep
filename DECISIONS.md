@@ -820,6 +820,36 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Licencja (D-010):** LFM Open License v1.0 pozwala na modele pochodne, ale użycie komercyjne tylko przy rocznym przychodzie poniżej 10 mln USD; ograniczenie przeszłoby na douczone wagi.
 - **Nie sprawdzone:** powtarzalność przy innym `seed`; zalecane przez Liquid AI próbkowanie (`temperature 0.1`, `repeat penalty`); czasy LFM3 są częściowo zawyżone, bo w tle działała Ollama.
 
+## D-060: Przygotowanie GRPO (AG-ML-2): trening w naszej pętli i plan pilota
+
+- **Data:** 2026-12-22
+- **Status:** Pilot zakończony 2026-12-23 (wyniki na końcu wpisu); pełny trening czeka na decyzję Macieja
+- **Uzupełnia:** D-045, D-048, D-056
+- **Kod:** `anna_grep/train/rollout.py` (przebieg na tokenach), `grpo.py` (trener), `rl_tasks.py` (wybór zadań), `notebooks/grpo_colab.ipynb`.
+- **Pętla:** trening używa `run_episode`, a nie `environment_factory` z TRL, więc model widzi ten sam schemat `finish`, noty o budżecie i krok tylko-odpowiedź co w użyciu. TRL (`rollout_func`, `env_mask`) liczy tylko stratę i aktualizuje LoRA.
+- **D-045 mówiło, że model bazowy nie daje sygnału, bo nie kończy odpowiedzi.** To dotyczyło pętli TRL. W naszej pętli 3550 z 3616 zapisanych przebiegów (98%) kończy się poprawną odpowiedzią (D-047). SFT nie jest więc potrzebne, żeby GRPO miało sygnał.
+- **Nagroda:** `0,5 · F1 plików + 0,5 · F1 linii`, liczona po ucięciu do 5 plików i 200 linii (D-029), czyli z tego, co `locate` domyślnie oddaje. Bez ucięcia model dostawałby punkty za pozycje, których użytkownik nie zobaczy (dotyczy 193 z 2712 zapisanych prób). Na 904 zadaniach po 3 losowane próby (zapisane przebiegi modelu bez treningu) wszystkie próby dostają tę samą nagrodę w:
+
+  | nagroda | zadania bez sygnału |
+  |---|---:|
+  | samo F1 plików | 50,7% |
+  | samo F1 linii | 35,4% |
+  | średnia obu | 26,2% |
+
+- **Zadania:** `eval/tasks/rl_train.jsonl`, 667 zadań z 11 projektów SWE-Gym: 904 minus 237 bez sygnału. Zero wspólnych ze 120 odłożonymi i z SWE-bench Verified. Kolejność przeplata projekty.
+- **Format wartości:** MiniCPM5 bez gramatyki pisze `finish` jako literał Pythona (`[{'path': …}]`), bo tak renderuje go szablon czatu, a gramatyka llama-server wymusza JSON. W treningu prefill kroku odpowiedzi kończy się na `[{"path": "`, czyli tam, dokąd gramatyka i tak prowadzi, a parser przyjmuje oba zapisy. **Uwaga do D-046–D-056:** cele SFT były renderowane tym samym szablonem, więc SFT uczyło zapisu, którego produkt nie dopuszcza. Czy to pogorszyło wyniki SFT, nie sprawdziliśmy.
+- **Ustawienia pilota:** 20 kroków, 2 zadania × 8 prób na krok, LoRA `r=16`, `lr=1e-5`, temperatura 0,8, `dr_grpo` bez dzielenia przez odchylenie, bez kary KL. Wartości są punktem startu, nie wynikiem strojenia.
+- **Co pilot ma rozstrzygnąć:** czy przechodzi bez błędu pamięci, ile trwa krok (z tego koszt pełnego treningu), ile grup nie ma sygnału i ile wywołań jest źle zapisanych. Punkt odniesienia: na tych samych 40 zadaniach model bez treningu w llama.cpp ma średnią nagrodę 0,486 [0,412; 0,561] i 4,2% awarii. Wyraźnie niższa nagroda na początku pilota znaczy, że pętla treningowa różni się od produktu, i trzeba to naprawić przed pełnym treningiem. 20 kroków nie mówi nic o jakości.
+- **Warunki startu:** (1) zamrożone narzędzia (AG-015); (2) szacunek kosztu podany Maciejowi przed startem na płatnym GPU. Warunek „najpierw dodatni SFT” (D-045, D-048) **zniesiony decyzją Macieja 2026-12-22**: w naszej pętli GRPO ma sygnał bez SFT.
+- **Sprawdzone:** 2947 tur z zapisanych przebiegów (co szósty przebieg) przez prawdziwy szablon i parser: 0 różnic. Dwa kroki prawdziwego `GRPOTrainer` (TRL 1.20.0) na losowym mini-modelu: wszystkie 28 macierzy LoRA się zmieniają. `--prepare-only` na 4 prawdziwych zadaniach.
+- **Nie sprawdzone:** nic nie działało jeszcze na CUDA ani z vLLM (wersje w `notebooks/grpo-requirements.txt` tylko się rozwiązują); prawdziwe wagi w tej pętli; zużycie pamięci i czas; jak często model zapisuje turę inaczej niż szablon (`drift_turns` w dzienniku). Dane pochodzą z 11 projektów, więc ryzyko z D-056 (model uczy się projektów) zostaje; oceniamy na `dev-tune`.
+- **Próba na GPU 2026-12-23 (L4, 23 GB; Colab nie miał wolnego A100):** instalacja, vLLM, 2 kroki treningu i zapis adaptera przeszły (torch 2.13.0, vLLM 0.30.0, TRL 1.20.0). Szczyt pamięci 21,4 GB, 406 s na 2 kroki, `drift_turns` 0, tokeny sekwencji zgodne z ponownym kodowaniem w 64 z 64 tur. Dlatego pilot dalej wymaga A100, a notatnik odmawia pracy na innej karcie.
+- **Znaleziony błąd:** 6 z 32 prób zakończyło się porażką (w llama.cpp na 40 zadaniach 4,2%). Zbadany krok 0 (5 porażek): model pisał numery linii w cudzysłowie (`"start_line": "55"`), czego gramatyka llama-server nie dopuszcza. Trening przyjmuje teraz taki zapis jako liczbę; niedomknięty cudzysłów (`"53}]`) dalej daje nagrodę 0.
+- **Pilot 2026-12-23 (A100 80 GB, commit `7bd275e`, 20 kroków, 40 zadań, 320 prób): przeszedł bez awarii.** 892 s treningu (45 s na krok), szczyt pamięci 37,5 GB, `drift_turns` 0, najdłuższa sekwencja 15 927 tokenów. Średnia nagroda 0,488 (punkt odniesienia 0,486), więc pętla treningowa zgadza się z produktem. Bez sygnału 3 z 40 grup. Adapter zapisany i zamieniony na GGUF. Wyniki: Dysk Google Macieja, `anna-grep/grpo-runs/grpo-pilot` (`adapter.gguf` sha256 `79e6109e…1edf82ea`). O jakości adaptera pilot nic nie mówi.
+- **Złe odpowiedzi w pilocie:** 15 z 320 (4,7%): 10 bez poprawnych pozycji, 5 nieczytelnych. Wśród odpowiedzi z pierwszego kroku jest `"end_line": -1`, czego gramatyka llama-server nie dopuszcza. Przed pełnym treningiem do rozważenia: gramatyka w kroku odpowiedzi także w vLLM.
+- **Koszt:** maszyna A100 z dużą ilością RAM zużywa 13,1 jednostki Colaba na godzinę (odczyt z Colaba). Jedno przejście przez 667 zadań to ok. 334 kroki, czyli ok. 4,2 h i 55 jednostek przy tej stawce. Maciej nie chce opcji dużej ilości RAM (używaliśmy ok. 6 ze 167 GB).
+
+
 ## D-061: `--grep-scope` wchodzi do zestawu narzędzi, `finish` w zapisie Pythona nie (AG-011, AG-017)
 
 - **Data:** 2026-12-23

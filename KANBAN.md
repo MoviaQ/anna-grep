@@ -21,8 +21,6 @@ Stan z 2026-12-23. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
-| AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46; zmierzone, nie wchodzi do AG-015 (D-061) |
-| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | PR #46; zestaw `--grep-scope --grep-rank` zamrożony (D-062) |
 
 ## Gotowe do wzięcia
 
@@ -56,7 +54,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Trudność | Warunek startu / status |
 |---|---|---|---|
-| AG-ML-2 | Trening GRPO i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Czeka na zamrożenie narzędzi (AG-015). Warunek „najpierw dodatni SFT” (D-045, D-048) nie jest spełniony (D-056); do ponownej decyzji Macieja. |
+| AG-ML-2 | Trening GRPO i ocena na nietkniętym `dev-select` / `test` | 🔴 Trudne | Kod, dane i notatnik pilota gotowe (D-060, gałąź `feat/grpo-prep`). Warunek „najpierw dodatni SFT” zniesiony przez Macieja 2026-12-22. Narzędzia zamrożone (D-062), koszt pilota zaakceptowany przez Macieja 2026-12-23. Pilot 20 kroków przeszedł 2026-12-23 (D-060). Następny krok: ta sama gramatyka odpowiedzi w treningu co w produkcie, potem plan i koszt pełnego treningu do decyzji Macieja. |
 | AG-ML-3 | ColGrep-Agent-2B z jego własnymi narzędziami na `fresh` | 🟡 Średnie | **Czeka na zgodę Macieja na instalację programu `colgrep`.** Dopiero to pokaże, ile dało RL firmy LightOn (D-058). W tym samym harnessie zmierzyć też zwykły MiniCPM5-2B. Pomiar tylko dla wiedzy o rywalu, bez strojenia naszych narzędzi na `fresh`. |
 | AG-INT-1 | Integracja `anna-grep locate` jako adapter `mode="enrich"` w `windup-gate` | 🟡 Średnie | Po stronie `windup-gate` (`WG-022`); kontrakt JSON `schema_version=1` gotowy w PR #14. |
 
@@ -71,6 +69,8 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-001 | Naprawa 7 testów z shebangiem w [test_llama.py](tests/agent/test_llama.py) | OpenCode | PR #20, commit `62dab30`; wrapper `#!/bin/sh` w `_python_script` (D-045); `pytest tests/agent/test_llama.py` z interpreterem w ścieżce ze spacją: 55 passed; pełne `pytest -m 'not data' --cov=anna_grep`: 427 passed, 3 skipped, pokrycie 84,66%; `ruff`, `ruff format`, `pyright --warnings` OK. |
 | AG-003 | `RepoTools.glob()` respektujące `.gitignore` i pomijające ciężkie katalogi | OpenCode | PR #22, commit `14cd47b`; glob czyta repo-lokalne `.gitignore`/`.ignore`/`.rgignore`, pomija `.git` (także `.GIT`), `.venv` i `node_modules`, nie odwiedza dowiązań katalogów i zachowuje D-016; moduł `src/anna_grep/globbing.py`; `uv run pytest -m 'not data'`: 446 passed, 3 skipped; `ruff check`, `ruff format --check`, `pyright --warnings` OK. |
+| AG-017 | `finish` zapisany literałem Pythona zamiast JSON-em | Claude Code | PR #46, squash `8e372f2`; zmierzone, nie wchodzi do AG-015 (D-061) |
+| AG-015 | Złożenie najlepszych zmian i jeden pomiar na `fresh` | Claude Code | PR #46, squash `8e372f2`; zestaw `--grep-scope --grep-rank` zamrożony (D-062) |
 | AG-011 | Pokazać funkcję wokół trafienia `grep` | Maciej / agenci | PR #44, squash `b075d18`; przełącznik `--grep-scope`. Na 170 zadaniach ([wyniki](eval/results/ag-017/README.md)) F1 plików +0,035 [+0,010; +0,061], F1 linii +0,013 [-0,012; +0,036]: **wchodzi do AG-015** (D-061). |
 | AG-013 | Mądrzejsza kolejność trafień `grep` | Claude Code | PR #41, squash `655c42c`; przełącznik `--grep-rank`. Na 170 zadaniach ([wyniki](eval/results/ag-013/README.md)) F1 plików +0,027 [+0,002; +0,054], F1 linii +0,018 [-0,002; +0,041]: **wchodzi do AG-015**. |
 | AG-014 | `read` poza końcem pliku zwraca to, co jest | OpenCode | PR #42, squash `e853c77`; działa zawsze, bez osobnego pomiaru. |
@@ -93,7 +93,6 @@ Zasady wspólne:
 
 ## Blokady
 
-- AG-ML-2: czeka na AG-015 i decyzję Macieja o warunku „najpierw dodatni SFT”.
 - AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
 
 ## Historia przekazania

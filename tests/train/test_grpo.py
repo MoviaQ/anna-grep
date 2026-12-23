@@ -1,0 +1,187 @@
+"""Trening GRPO bez PyTorcha: przygotowanie zadań, `rollout_func` i odmowy `main`."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from anna_grep.harness.checkout import CheckoutError
+from anna_grep.harness.scoring import gold_task_from_record
+from anna_grep.tools import RepoTools
+from anna_grep.train import grpo
+from anna_grep.train.common import TrainingDataError, TrainingTask
+from anna_grep.train.grpo import (
+    ReadyTask,
+    Rollouts,
+    main,
+    prepare_tasks,
+    rollout_reward,
+    trainer_generate,
+)
+from anna_grep.train.rollout import RewardWeights, Sampled
+from anna_grep.train.tasks import VerifiedIndex
+from anna_grep.train.trl_step import make_synthetic_task
+
+FINISH = (
+    '<function name="finish"><param name="locations">'
+    '[{"path": "src/app.py", "start_line": 3, "end_line": 6}]</param></function><|im_end|>'
+)
+
+
+class CharTokenizer:
+    """Token to znak; szablon łączy role i treść, a wywołania podaje jako JSON."""
+
+    def apply_chat_template(
+        self, messages: list[dict[str, Any]], *, add_generation_prompt: bool, **_: Any
+    ) -> str:
+        text = "".join(
+            f"<|im_start|>{m['role']}\n{m['content']}{json.dumps(m.get('tool_calls', ''))}"
+            "<|im_end|>\n"
+            for m in messages
+        )
+        return text + ("<|im_start|>assistant\n" if add_generation_prompt else "")
+
+    def __call__(self, text: str, **_: Any) -> dict[str, list[int]]:
+        return {"input_ids": [ord(c) for c in text]}
+
+    def decode(self, ids: list[int], **_: Any) -> str:
+        return "".join(map(chr, ids))
+
+
+def _tasks(tmp_path: Path, n: int = 1) -> list[TrainingTask]:
+    record, _ = make_synthetic_task(tmp_path / "tree")
+    return [
+        TrainingTask(gold_task_from_record({**record, "instance_id": f"t{i}"}), "a" * 40)
+        for i in range(n)
+    ]
+
+
+def test_nieudane_drzewo_zastepuje_nastepne_zadanie(tmp_path: Path) -> None:
+    tasks = _tasks(tmp_path, 4)
+
+    def fake(work: Path, _repo: str, _commit: str) -> Path:
+        if work.name == "t0":
+            raise CheckoutError("brak sieci")
+        return work
+
+    statements = {t.instance_id: "opis" for t in tasks}
+    ready, failed = prepare_tasks(tasks, statements, tmp_path / "w", 2, checkout_fn=fake)
+    assert [r.task.instance_id for r in ready] == ["t1", "t2"]
+    assert failed == {"t0": "brak sieci"}
+    with pytest.raises(TrainingDataError, match="gotowych zadań 3, potrzeba 4"):
+        prepare_tasks(tasks, statements, tmp_path / "w", 4, checkout_fn=fake)
+
+
+def test_brak_zgloszenia_to_blad(tmp_path: Path) -> None:
+    with pytest.raises(TrainingDataError, match="brak treści"):
+        prepare_tasks(_tasks(tmp_path), {}, tmp_path, 1, checkout_fn=lambda *_: tmp_path)
+
+
+def _rollouts(tmp_path: Path, replies: list[str], logprobs: bool = True) -> Rollouts:
+    def generate(prompts: list[list[int]]) -> list[Sampled]:
+        out = [[ord(c) for c in replies.pop(0)] for _ in prompts]
+        return [Sampled(ids, [-1.0] * len(ids) if logprobs else None) for ids in out]
+
+    return Rollouts(
+        [ReadyTask(_tasks(tmp_path)[0], "opis", tmp_path / "tree")],
+        CharTokenizer(),
+        tmp_path / "rollouts.jsonl",
+        weights=RewardWeights(),
+        grep_rank=False,
+        grep_scope=False,
+        generate=lambda _trainer: generate,
+    )
+
+
+TRAINER = SimpleNamespace(state=SimpleNamespace(global_step=3))
+
+
+def test_rollout_func_zwraca_pola_trl_i_zapisuje_dziennik(tmp_path: Path) -> None:
+    out = _rollouts(tmp_path, [FINISH, FINISH.replace("src/app.py", "README.md")])(
+        ["t0", "t0"], TRAINER
+    )
+    assert out["rollout_reward"] == [1.0, 0.0]
+    assert rollout_reward(prompts=[], completions=[], rollout_reward=[1.0]) == [1.0]
+    for ids, mask, logprobs in zip(
+        out["completion_ids"], out["env_mask"], out["logprobs"], strict=True
+    ):
+        assert len(ids) == len(mask) == len(logprobs)
+        assert set(mask) == {1}
+    rows = [json.loads(x) for x in (tmp_path / "rollouts.jsonl").read_text().splitlines()]
+    assert [r["reward"] for r in rows] == [1.0, 0.0]
+    assert {r["step"] for r in rows} == {3}
+
+
+@pytest.mark.parametrize("flag", ["grep_rank", "grep_scope"])
+def test_wariant_narzedzi_dociera_do_przebiegu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    seen = []
+
+    def spy(*args: Any, **kwargs: Any) -> RepoTools:
+        seen.append(kwargs)
+        return RepoTools(*args, **kwargs)
+
+    monkeypatch.setattr(grpo, "RepoTools", spy)
+    rollouts = _rollouts(tmp_path, [FINISH])
+    setattr(rollouts, flag, True)
+    rollouts(["t0"], TRAINER)
+    assert seen == [{"grep_rank": False, "grep_scope": False, flag: True}]
+
+
+def test_silnik_bez_logprobow(tmp_path: Path) -> None:
+    assert _rollouts(tmp_path, [FINISH], logprobs=False)(["t0"], TRAINER)["logprobs"] is None
+
+
+def test_silnik_trl_zachowuje_tokeny_i_logproby() -> None:
+    with_lp = SimpleNamespace(_generate_single_turn=lambda p, *_: ([[1, 2]], [[-0.1, None]], None))
+    assert trainer_generate(with_lp)([[0]]) == [Sampled([1, 2], [-0.1, None])]
+    without = SimpleNamespace(_generate_single_turn=lambda p, *_: ([[1, 2]], None, None))
+    assert trainer_generate(without)([[0]]) == [Sampled([1, 2])]
+
+
+@pytest.fixture
+def argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    record, _ = make_synthetic_task(tmp_path / "tree")
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text(json.dumps({**record, "base_commit": "a" * 40}) + "\n", "utf-8")
+    monkeypatch.setattr(
+        grpo, "load_verified_index", lambda _: VerifiedIndex(frozenset(), frozenset({"x/y"}))
+    )
+    monkeypatch.setattr(grpo, "problem_statements", lambda _: {record["instance_id"]: "opis"})
+    monkeypatch.setattr(
+        grpo, "prepare_tasks", lambda tasks, st, work, n: prepare_tasks(
+            tasks, st, work, n, checkout_fn=lambda *_: tmp_path / "tree"
+        )
+    )  # fmt: skip
+    digest = hashlib.sha256(tasks.read_bytes()).hexdigest()
+    return ["--tasks", str(tasks), "--tasks-sha256", digest, "--out", str(tmp_path / "out")]
+
+
+def test_prepare_only_zapisuje_meta_bez_gpu(argv: list[str], tmp_path: Path) -> None:
+    assert main([*argv, "--prepare-only"]) == 0
+    meta = json.loads((tmp_path / "out" / "grpo.meta.json").read_text())
+    assert meta["tasks_used"] == 1
+    assert meta["reward_weights"] == {"file": 0.5, "line": 0.5}
+
+
+def test_main_odmawia_innych_danych_i_nadpisania(argv: list[str], tmp_path: Path) -> None:
+    bad = [*argv]
+    bad[3] = "0" * 64
+    with pytest.raises(TrainingDataError, match="oczekiwana"):
+        main(bad)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "rollouts.jsonl").touch()
+    with pytest.raises(TrainingDataError, match="użyj innego --out"):
+        main(argv)
+
+
+def test_main_odmawia_bez_ripgrepa(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(grpo.shutil, "which", lambda _: None)
+    with pytest.raises(SystemExit, match="ripgrep"):
+        main(argv)
