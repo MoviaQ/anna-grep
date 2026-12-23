@@ -56,6 +56,12 @@ PINS = {
         file="data/train-00000-of-00001.parquet",
         sha256="60569cea74bb281f7a5579467436a2bc1932c6e0c5f2f7fa0d084392abd9ad97",
     ),
+    "rebench": DatasetPin(
+        name="nebius/SWE-rebench",
+        revision="89cdfbab4ab1bd8f5a658bb212d1b63624f4f881",
+        file="data/filtered-00000-of-00001.parquet",
+        sha256="b2f037217a849732bf2e9b9d2b59d11561d03b4191a55c3142e1e58248817cfa",
+    ),
 }
 
 
