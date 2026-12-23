@@ -1,0 +1,31 @@
+{
+  "merged_since": "2026-10-12",
+  "records": 407,
+  "repos": 173,
+  "target": 400,
+  "per_repo": 5,
+  "seed": 1,
+  "repos_listed": 2107,
+  "repos_scanned": 600,
+  "rejected": {
+    "merged_too_early": 6999,
+    "not_one_issue": 5778,
+    "over_repo_limit": 205,
+    "no_scored_files": 137,
+    "diff_differs_from_pull": 35,
+    "too_many_changed_files": 22,
+    "issue_edited_after_pull": 22,
+    "short_issue": 20,
+    "too_many_files": 20,
+    "issue_after_pull": 9,
+    "graphql_error": 0
+  },
+  "gold_sha256": "c7499061473d5687ae4c05ebe24692e62693f8d457fbe3bde1deb2732b285f2d",
+  "problems_sha256": "e53ad04f8b464c298bd5eac4cace548acf4513cd41f7b7d5273e6828db5adc8d",
+  "excluded_gold": [
+    "gold_fresh.jsonl",
+    "rebench_train.jsonl",
+    "rebench_val.jsonl"
+  ],
+  "excluded_repos": 1405
+}
