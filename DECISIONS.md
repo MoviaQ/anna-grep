@@ -823,7 +823,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 ## D-060: Przygotowanie GRPO (AG-ML-2): trening w naszej pętli i plan pilota
 
 - **Data:** 2026-12-22
-- **Status:** Kod i dane gotowe. Pilot na GPU czeka na warunki niżej
+- **Status:** Kod i dane gotowe. Warunki startu niżej spełnione 2026-12-23 (D-062, zgoda Macieja na koszt pilota)
 - **Uzupełnia:** D-045, D-048, D-056
 - **Kod:** `anna_grep/train/rollout.py` (przebieg na tokenach), `grpo.py` (trener), `rl_tasks.py` (wybór zadań), `notebooks/grpo_colab.ipynb`.
 - **Pętla:** trening używa `run_episode`, a nie `environment_factory` z TRL, więc model widzi ten sam schemat `finish`, noty o budżecie i krok tylko-odpowiedź co w użyciu. TRL (`rollout_func`, `env_mask`) liczy tylko stratę i aktualizuje LoRA.
@@ -843,3 +843,32 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Warunki startu:** (1) zamrożone narzędzia (AG-015); (2) szacunek kosztu podany Maciejowi przed startem na płatnym GPU. Warunek „najpierw dodatni SFT” (D-045, D-048) **zniesiony decyzją Macieja 2026-12-22**: w naszej pętli GRPO ma sygnał bez SFT.
 - **Sprawdzone:** 2947 tur z zapisanych przebiegów (co szósty przebieg) przez prawdziwy szablon i parser: 0 różnic. Dwa kroki prawdziwego `GRPOTrainer` (TRL 1.20.0) na losowym mini-modelu: wszystkie 28 macierzy LoRA się zmieniają. `--prepare-only` na 4 prawdziwych zadaniach.
 - **Nie sprawdzone:** nic nie działało jeszcze na CUDA ani z vLLM (wersje w `notebooks/grpo-requirements.txt` tylko się rozwiązują); prawdziwe wagi w tej pętli; zużycie pamięci i czas; jak często model zapisuje turę inaczej niż szablon (`drift_turns` w dzienniku). Dane pochodzą z 11 projektów, więc ryzyko z D-056 (model uczy się projektów) zostaje; oceniamy na `dev-tune`.
+
+## D-061: `--grep-scope` wchodzi do zestawu narzędzi, `finish` w zapisie Pythona nie (AG-011, AG-017)
+
+- **Data:** 2026-12-23
+- **Status:** Wynik pomiaru; reguła „kiedy zostaje” z KANBAN.md
+- **Uzupełnia:** D-041, D-044, D-056
+- **Przebiegi:** `dev-tune` (50) i odłożone SWE-Gym (120), bez treningu, M2 Pro, commit `c774a2f`, baza i warianty z tej samej nocy. Tabele i skrypt: [eval/results/ag-017](eval/results/ag-017/README.md).
+- **Wyniki** (170 zadań, Δ parami do bazy, 95% CI z bootstrapu warstwowanego po projekcie):
+
+  | Wariant | Δ F1 plików | Δ F1 linii | awarie (baza 5) |
+  |---|---|---|---|
+  | `--grep-scope` | +0,035 [+0,010; +0,061] | +0,013 [−0,012; +0,036] | 2 |
+  | `--answer-format python` | +0,000 [−0,002; +0,002] | −0,013 [−0,029; +0,003] | 6 |
+
+- **Decyzja:** do AG-015 wchodzą `--grep-scope` i `--grep-rank` (AG-013). Odpowiedź zostaje w JSON-ie; przełącznik `--answer-format python` zostaje w kodzie, domyślnie wyłączony.
+- **Nie sprawdzone:** oba warianty razem (AG-015), inny `seed`, GPU.
+
+## D-062: Zamrożony zestaw narzędzi do końca RL (AG-015)
+
+- **Data:** 2026-12-23
+- **Status:** Przyjęte; narzędzi nie zmieniamy do końca RL
+- **Uzupełnia:** D-058, D-060, D-061
+- **Zestaw:** `--grep-scope --grep-rank`, `read` z AG-014, odpowiedź w JSON-ie, bez `--path-hints`.
+- **170 zadań** (`dev-tune` + odłożone), Δ parami do bazy: F1 plików 0,589 → 0,629, +0,040 [+0,008; +0,071]; F1 linii 0,361 → 0,388, +0,027 [−0,010; +0,063]. Zestaw nie jest gorszy od żadnego wariantu osobno.
+- **`fresh`** (206 zadań, jeden pomiar), Δ parami do D-058: F1 plików 0,673 → 0,687, +0,015 [−0,008; +0,041]; F1 linii 0,484 → 0,499, +0,015 [−0,005; +0,036]; awarie 5 → 6. Średnie rosną, ale poprawa na świeżych zadaniach **nie jest potwierdzona**. Reguła zapisana przed pomiarem wymagała tylko, żeby nie spadły.
+- **Dowody:** [eval/results/ag-015](eval/results/ag-015/README.md).
+- **Uwaga do pilota (D-060):** nagroda odniesienia 0,486 pochodzi ze starych narzędzi, więc z nowymi może być trochę inna.
+- **Otwarte:** `locate` (produkt) nie włącza jeszcze tych przełączników; zadanie AG-018.
+- **Nie sprawdzone:** inny `seed`, GPU.

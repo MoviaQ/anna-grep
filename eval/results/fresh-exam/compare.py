@@ -1,4 +1,4 @@
-"""Porównanie systemów na 206 świeżych zadaniach (tabele z D-058).
+"""Porównanie systemów na 206 świeżych zadaniach (tabele z D-058 i D-062).
 
 Uruchomienie z katalogu repozytorium: `uv run python eval/results/fresh-exam/compare.py`.
 """
@@ -17,6 +17,9 @@ HERE = Path(__file__).resolve().parent
 BASE = "MiniCPM5-2B"
 RUNS = {
     BASE: "agent-minicpm5-2b-q4_k_s-fresh-path-none",
+    "MiniCPM5-2B, nowe narzędzia": (
+        "../ag-015/fresh/agent-minicpm5-2b-q4_k_s-fresh-path-none-grep-scope-grep-rank"
+    ),
     "ColGrep-Agent-2B": "agent-colgrep-agent-2b-q8_0-fresh-path-none",
     "rg": "rg-fresh",
     "oracle": "oracle-agent-fresh",
