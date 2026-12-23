@@ -876,5 +876,5 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **`fresh`** (206 zadań, jeden pomiar), Δ parami do D-058: F1 plików 0,673 → 0,687, +0,015 [−0,008; +0,041]; F1 linii 0,484 → 0,499, +0,015 [−0,005; +0,036]; awarie 5 → 6. Średnie rosną, ale poprawa na świeżych zadaniach **nie jest potwierdzona**. Reguła zapisana przed pomiarem wymagała tylko, żeby nie spadły.
 - **Dowody:** [eval/results/ag-015](eval/results/ag-015/README.md).
 - **Uwaga do pilota (D-060):** nagroda odniesienia 0,486 pochodzi ze starych narzędzi, więc z nowymi może być trochę inna.
-- **Otwarte:** `locate` (produkt) nie włącza jeszcze tych przełączników; zadanie AG-018.
+- **Zrobione (AG-018, PR #49):** `locate` w trybie agenta włącza `--grep-scope` i `--grep-rank`; `--mode rg` bez zmian.
 - **Nie sprawdzone:** inny `seed`, GPU.
