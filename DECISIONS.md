@@ -910,7 +910,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 ## D-065: Korekta różnicy vLLM–trening na poziomie tokenu, stop względem najlepszego pomiaru (AG-RL-3, etap 2)
 
 - **Data:** 2026-12-24
-- **Status:** Kod gotowy; etap 2 czeka na zgodę Macieja na koszt
+- **Status:** Maciej zgodził się na koszt etapu 2 (ok. 13–14 USD) 2026-12-24
 - **Uzupełnia:** D-064
 - **Problem w etapie 1:** TRL mnoży stratę każdego przebiegu przez iloraz prawdopodobieństw „trening / vLLM” (importance sampling). Średni iloraz spadał: 0,94 (kroki 1–30), 0,82 (151–180), 0,54 (271–300). Domyślny tryb `sequence_mask` sumuje różnice po wszystkich tokenach przebiegu, więc im dłuższa odpowiedź i większy adapter, tym bardziej przypadkowa waga przebiegu. Przez kolejne 1000 kroków byłoby gorzej.
 - **Przyczyna (zmierzona na Macu, 5 przebiegów, 593 tokeny modelu, adapter z kroku 300):** TRL przed losowaniem wtapia adapter w wagi `bf16`, a trening liczy go osobno. Błąd zaokrąglenia wag to 0,81 normy całej zmiany z treningu. Średnia różnica logprobów na token rośnie ze skalą adaptera: 0,008 (1/3), 0,011 (2/3), 0,024 (całość). W dzienniku etapu 1 było to 0,009 → 0,018.
@@ -918,6 +918,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Odrzucone:** vLLM w `float32`. Usuwa błąd wtapiania, ale trening dalej liczy w `bf16`: w tym samym pomiarze różnica „trening – fp32” to 0,045 na token, czyli więcej niż teraz.
 - **Zatrzymanie:** dwa ostatnie pomiary porównujemy z najlepszym wcześniejszym, a nie z krokiem 0. Po zysku z etapu 1 model musiałby stracić cały postęp, zanim stara reguła by zadziałała.
 - **Bez zmian:** `lr`, LoRA, 2 zadania × 8 prób, nagroda. Etap 1 nie daje dowodu, że któreś trzeba zmienić, a wynik wciąż rósł. Kary za długość nie dodajemy: na `fresh-extra` model robi więcej wywołań narzędzi (8,5 → 12,8 na zadanie), a ostatnia tura ma tyle samo tokenów co przedtem (76 → 75).
-- **Notatnik:** próba 2 + 2 kroki idzie raz na każdy `COMMIT`, także przed wznowieniem; etap 2 nie ruszy bez pełnego `checkpoint-300`.
+- **Próba przed startem:** 2 kroki (300 → 302) na kopii `checkpoint-300`, z pełną walidacją, raz na każdy `COMMIT`. Próba od zera ma pusty adapter, więc nie sprawdza ani wtapiania, ani wznowienia. Notatnik wyłącza maszynę, gdy w którymś kroku różnica logprobów na token przekracza 0,05 (etap 1: 0,018), średni iloraz wychodzi poza 0,85–1,25 albo `grad_norm` przekracza 0,15 (etap 1: mediana 0,014, najwięcej 0,058 w krokach 251–300). Progi to szacunki, nie wynik pomiaru.
+- **Konsultacja (2026-12-24, Gemini Neon i Gemini Helium, 2 rundy):** pomysł próby na punkcie 300 jest od Neona, pomiar punktu 600 w `Q4_K_S` w trakcie dalszego treningu od Helium. Obaj po drugiej rundzie są za biegiem do 1300 bez przerwy. Słabość wskazana przez obu: `token_truncate` łagodzi objaw, a vLLM dalej losuje i waliduje na zaokrąglonych wagach.
 - **Sprawdzone:** prawdziwe `grpo.meta.json`, `rollouts.jsonl` i `validation.jsonl` z etapu 1 przechodzą kontrole wznowienia do 1300 kroków (ustawienia, kolejność 300 kroków), a nowa reguła nie zatrzymuje etapu 1.
-- **Nie sprawdzone:** `token_truncate` na GPU (robi to próba w notatniku) i czy poprawia wynik; walidacja w treningu też używa wtopionego adaptera `bf16`, więc może różnić się od wyniku w produkcie.
+- **Nie sprawdzone:** `token_truncate` i wznowienie na GPU (robi to próba w notatniku) oraz czy `token_truncate` poprawia wynik; walidacja w treningu też używa wtopionego adaptera `bf16`, więc może różnić się od wyniku w produkcie.
