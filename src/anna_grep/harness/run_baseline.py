@@ -66,12 +66,16 @@ from anna_grep.tools import RepoTools, ToolError
 log = logging.getLogger("run_baseline")
 ROOT = Path(__file__).resolve().parents[3]
 HELDOUT = "heldout"
+FRESH_EXTRA = "fresh-extra"
+WHOLE_FILE_SPLITS = (HELDOUT, FRESH_EXTRA)
 
 
 def gold_path(split: str) -> Path:
-    """Plik wzorca dla podziału: `fresh` i `heldout` mają osobne."""
+    """Plik wzorca dla podziału: `fresh`, `fresh-extra` i `heldout` mają osobne."""
     if split == fresh.SPLIT:
         return fresh.GOLD_PATH
+    if split == FRESH_EXTRA:
+        return fresh.EXTRA_GOLD_PATH
     if split == HELDOUT:
         return ROOT / "eval" / "results" / "sft-v3-v5" / "heldout" / "gold.jsonl"
     return ROOT / "eval" / "tasks" / "gold.jsonl"
@@ -80,6 +84,8 @@ def gold_path(split: str) -> Path:
 def split_statements(split: str) -> dict[str, str]:
     if split == fresh.SPLIT:
         return fresh.load_statements()
+    if split == FRESH_EXTRA:
+        return fresh.load_statements(fresh.EXTRA_PROBLEMS_PATH, fresh.EXTRA_GOLD_PATH)
     return problem_statements("swegym" if split == HELDOUT else "verified")
 
 
@@ -125,7 +131,7 @@ Body = Callable[[GoldTask, Path, str], dict[str, Any]]
 def run(body: Body, system: str, split: str, work_dir: Path, out: Path, max_tasks: int | None):
     """Uruchamia `body` dla zadań podziału; każdy rekord zapisuje od razu (dopisanie do pliku)."""
     gold = gold_path(split)
-    tasks = load_gold(gold, None if split == HELDOUT else split)[:max_tasks]
+    tasks = load_gold(gold, None if split in WHOLE_FILE_SPLITS else split)[:max_tasks]
     statements = split_statements(split)
     with gold.open(encoding="utf-8") as fh:
         base_commits = {r["instance_id"]: r["base_commit"] for r in map(json.loads, fh)}
@@ -236,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--split",
         required=True,
-        choices=["dev-tune", "dev-select", "test", fresh.SPLIT, HELDOUT],
+        choices=["dev-tune", "dev-select", "test", fresh.SPLIT, FRESH_EXTRA, HELDOUT],
     )
     parser.add_argument("--model", choices=sorted(MODELS), help="dla --system agent")
     parser.add_argument("--llama-server", default="llama-server", help="ścieżka do llama-server")
