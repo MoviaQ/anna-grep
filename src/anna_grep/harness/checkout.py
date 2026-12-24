@@ -17,10 +17,15 @@ from pathlib import Path
 log = logging.getLogger("checkout")
 _SHA = re.compile(r"[0-9a-f]{40}")
 SHALLOW_RACE = "shallow file has changed since we read it"
+LOGIN_PROMPT = "could not read Username"
 
 
 class CheckoutError(Exception):
     pass
+
+
+class AccessRefusedError(CheckoutError):
+    """GitHub zażądał logowania: repozytorium zniknęło albo pobrań z tego adresu było za dużo."""
 
 
 class DirtyTreeError(CheckoutError):
@@ -45,12 +50,22 @@ def fetch_commit(path: Path, commit: str, depth: int) -> None:
         try:
             _git(path, "fetch", "-q", "--no-auto-gc", "--depth", str(depth), "origin", commit)
         except CheckoutError as exc:
+            if LOGIN_PROMPT in str(exc):
+                raise AccessRefusedError(str(exc)) from exc
             if SHALLOW_RACE not in str(exc) or attempt == 2:
                 raise
             log.warning("%s; ponawiam", exc)
             time.sleep(1)
         else:
             return
+
+
+def _has_commit(path: Path, commit: str) -> bool:
+    try:
+        _git(path, "cat-file", "-e", f"{commit}^{{commit}}")
+    except CheckoutError:
+        return False
+    return True
 
 
 def checkout(work_dir: Path, repo: str, commit: str, remote_url: str | None = None) -> Path:
@@ -67,7 +82,8 @@ def checkout(work_dir: Path, repo: str, commit: str, remote_url: str | None = No
         path.mkdir(parents=True, exist_ok=True)
         _git(path, "init", "-q")
         _git(path, "remote", "add", "origin", remote_url or f"https://github.com/{repo}.git")
-    fetch_commit(path, commit, 1)
+    if not _has_commit(path, commit):
+        fetch_commit(path, commit, 1)
     _git(path, "checkout", "-q", "--force", "--detach", commit)
     _git(path, "clean", "-q", "-ffdx")
     head = _git(path, "rev-parse", "HEAD").strip()

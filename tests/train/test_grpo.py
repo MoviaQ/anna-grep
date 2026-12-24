@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from anna_grep.harness.checkout import CheckoutError
+from anna_grep.harness.checkout import AccessRefusedError, CheckoutError
 from anna_grep.harness.dataset import PINS
 from anna_grep.harness.scoring import gold_task_from_record
 from anna_grep.tools import RepoTools
@@ -79,6 +79,45 @@ def test_nieudane_drzewo_zastepuje_nastepne_zadanie(tmp_path: Path) -> None:
     assert failed == {"t0": "brak sieci"}
     with pytest.raises(TrainingDataError, match="gotowych zadań 3, potrzeba 4"):
         prepare_tasks(tasks, statements, tmp_path / "w", 4, checkout_fn=fake)
+
+
+def test_odmowa_githuba_jest_ponawiana_i_nie_zmienia_kolejnosci(tmp_path: Path) -> None:
+    tasks = _tasks(tmp_path, 60)
+    waits: list[float] = []
+    attempts: list[str] = []
+
+    def throttled(work: Path, _repo: str, _commit: str) -> Path:
+        attempts.append(work.name)
+        if not waits and int(work.name[1:]) >= 5:
+            raise AccessRefusedError("odmowa")
+        return work
+
+    statements = {t.instance_id: "opis" for t in tasks}
+    ready, failed = prepare_tasks(
+        tasks, statements, tmp_path / "w", 60, checkout_fn=throttled, sleep=waits.append
+    )
+    assert [r.task.instance_id for r in ready] == [f"t{i}" for i in range(60)]
+    assert failed == {}
+    assert waits == [60]
+    assert len(attempts) < 100
+
+
+def test_trwala_odmowa_konczy_sie_pominieciem_zadania(tmp_path: Path) -> None:
+    tasks = _tasks(tmp_path, 3)
+    waits: list[float] = []
+
+    def private(work: Path, _repo: str, _commit: str) -> Path:
+        if work.name == "t0":
+            raise AccessRefusedError("odmowa")
+        return work
+
+    statements = {t.instance_id: "opis" for t in tasks}
+    ready, failed = prepare_tasks(
+        tasks, statements, tmp_path / "w", 2, checkout_fn=private, sleep=waits.append
+    )
+    assert [r.task.instance_id for r in ready] == ["t1", "t2"]
+    assert failed == {"t0": "odmowa"}
+    assert waits == [60, 120, 300, 600]
 
 
 def test_brak_zgloszenia_to_blad(tmp_path: Path) -> None:

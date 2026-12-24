@@ -77,3 +77,23 @@ def test_other_fetch_errors_are_not_retried(monkeypatch) -> None:
     with pytest.raises(checkout_module.CheckoutError, match="brak sieci"):
         checkout_module.fetch_commit(Path(), "a" * 40, 1)
     assert len(calls) == 1
+
+
+def test_commit_already_on_disk_needs_no_network(tmp_path: Path, origin) -> None:
+    src, _, second = origin
+    tree = checkout(tmp_path / "work", "o/r", second, src.as_uri())
+    (tree / "a.py").write_text("changed\n")
+    src.rename(tmp_path / "gone")
+    tree = checkout(tmp_path / "work", "o/r", second, src.as_uri())
+    assert (tree / "a.py").read_text() == "v = 2\n"
+
+
+def test_login_prompt_is_reported_as_refused_access(monkeypatch) -> None:
+    def refused(cwd, *args, **kwargs):
+        raise checkout_module.CheckoutError(
+            "fatal: could not read Username for 'https://github.com': No such device or address"
+        )
+
+    monkeypatch.setattr(checkout_module, "_git", refused)
+    with pytest.raises(checkout_module.AccessRefusedError):
+        checkout_module.fetch_commit(Path(), "a" * 40, 1)

@@ -37,7 +37,7 @@ from typing import Any
 from anna_grep.agent.llama import D033_CONTEXT
 from anna_grep.agent.loop import D020, run_episode
 from anna_grep.agent.prompts import TOOL_SPECS
-from anna_grep.harness.checkout import CheckoutError, checkout
+from anna_grep.harness.checkout import AccessRefusedError, CheckoutError, checkout
 from anna_grep.harness.dataset import PINS
 from anna_grep.harness.run_baseline import D033_POLICY, git_commit, problem_statements
 from anna_grep.limits import AGENT_LIMITS
@@ -79,6 +79,8 @@ log = logging.getLogger("grpo")
 
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 CheckoutFn = Callable[[Path, str, str], Path]
+REFUSAL_WAITS = (60, 120, 300, 600)
+REFUSALS_PER_ROUND = 20
 
 
 @dataclass(frozen=True)
@@ -112,12 +114,16 @@ def prepare_tasks(
     *,
     checkout_fn: CheckoutFn = checkout,
     workers: int = 8,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[list[ReadyTask], dict[str, str]]:
     """Pierwsze `needed` zadań, których repozytorium udało się pobrać, oraz pominięte z powodem.
 
     Każde zadanie ma własny katalog, bo w jednym kroku mogą być dwa commity tego samego projektu.
+    Gdy GitHub odmawia dostępu, odmówione zadania czekają `REFUSAL_WAITS` sekund i idą od nowa;
+    pominięte są dopiero po wszystkich przerwach bez ani jednego udanego pobrania.
     """
     failed: dict[str, str] = {}
+    refused: dict[str, str] = {}
 
     def prepare(task: TrainingTask) -> ReadyTask | None:
         statement = statements.get(task.instance_id)
@@ -125,11 +131,45 @@ def prepare_tasks(
             raise TrainingDataError(f"{task.instance_id}: brak treści zgłoszenia")
         try:
             tree = checkout_fn(work_dir / task.instance_id, task.gold.repo, task.base_commit)
+        except AccessRefusedError as exc:
+            refused[task.instance_id] = str(exc)
+            return None
         except CheckoutError as exc:
             log.warning("%s: pominięte, brak drzewa: %s", task.instance_id, exc)
             failed[task.instance_id] = str(exc)
             return None
         return ReadyTask(task, statement, tree)
+
+    def prepare_until_blocked(task: TrainingTask) -> ReadyTask | None:
+        return prepare(task) if len(refused) < REFUSALS_PER_ROUND else None
+
+    def prepare_batch(pool: ThreadPoolExecutor, batch: Sequence[TrainingTask]) -> list[ReadyTask]:
+        done: dict[str, ReadyTask] = {}
+        waiting = list(batch)
+        waits = iter(REFUSAL_WAITS)
+        while True:
+            refused.clear()
+            fresh = [r for r in pool.map(prepare_until_blocked, waiting) if r is not None]
+            done |= {r.task.instance_id: r for r in fresh}
+            waiting = [
+                t for t in waiting if t.instance_id not in done and t.instance_id not in failed
+            ]
+            if not waiting:
+                break
+            waiting.sort(key=lambda t: t.instance_id in refused)
+            if fresh:
+                waits = iter(REFUSAL_WAITS)
+            pause = next(waits, None)
+            if pause is None:
+                break
+            log.warning(
+                "GitHub odmawia dostępu, zostało %d zadań; czekam %d s", len(waiting), pause
+            )
+            sleep(pause)
+        for task in waiting:
+            failed[task.instance_id] = refused.get(task.instance_id, "GitHub odmawia dostępu")
+            log.warning("%s: pominięte, GitHub odmawia dostępu", task.instance_id)
+        return [done[t.instance_id] for t in batch if t.instance_id in done]
 
     ready: list[ReadyTask] = []
     position = 0
@@ -137,7 +177,7 @@ def prepare_tasks(
         while len(ready) < needed and position < len(tasks):
             batch = tasks[position : position + needed - len(ready)]
             position += len(batch)
-            ready += [r for r in pool.map(prepare, batch) if r is not None]
+            ready += prepare_batch(pool, batch)
     if len(ready) < needed:
         raise TrainingDataError(f"gotowych zadań {len(ready)}, potrzeba {needed}")
     return ready, failed
