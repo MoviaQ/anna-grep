@@ -106,6 +106,7 @@ Zasady wspólne:
 
 ## Historia przekazania
 
+- 2026-12-24: AG-RL-3, etap 1 (300 kroków) skończony i zmierzony w `Q4_K_S` na 407 zadaniach `fresh-extra`: F1 plików 0,627 → 0,697, F1 linii 0,397 → 0,482, oba 95% CI powyżej zera, ale czas zadania 17 → 31 s ([wyniki](eval/results/ag-rl-3/README.md)). Etap 2 czeka na decyzję i zgodę Macieja na koszt.
 - 2026-12-23: Pilot GRPO przeszedł, PR #45 scalony. Następny krok: AG-RL-1 i AG-RL-2 (niezależne, można równolegle), potem AG-RL-3. Żadna maszyna w Colabie nie działa.
 - 2026-12-22: Porządki na tablicy: zmergowane zadania w „Gotowe”, AG-011–AG-014 w „W toku” (PR #40–#42 jeszcze niescalone).
 - 2026-12-22: Egzamin `fresh` i pomiar ColGrep-Agent-2B zapisane (D-058). Następny krok: AG-016, potem AG-010. Treści zgłoszeń do `fresh` (`eval/cache/fresh/problems.jsonl`, poza gitem) leżą lokalnie w głównym katalogu projektu na Macu Macieja; bez nich podział `fresh` się nie uruchomi.

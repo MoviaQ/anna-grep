@@ -46,6 +46,8 @@ ROOT = Path(__file__).resolve().parents[3]
 SPLIT = "fresh"
 GOLD_PATH = ROOT / "eval" / "tasks" / "gold_fresh.jsonl"
 PROBLEMS_PATH = ROOT / "eval" / "cache" / "fresh" / "problems.jsonl"
+EXTRA_GOLD_PATH = GOLD_PATH.with_name("gold_fresh_extra.jsonl")
+EXTRA_PROBLEMS_PATH = PROBLEMS_PATH.with_name("problems_extra.jsonl")
 MERGED_SINCE = "2026-10-12"
 MIN_STATEMENT_CHARS = 150
 MAX_CHANGED_FILES = 40
@@ -171,6 +173,27 @@ def fetch_pulls(repos: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
     return {repo: data[f"r{i}"]["pullRequests"]["nodes"] for i, repo in enumerate(repos)}
 
 
+def fetch_pulls_resilient(
+    repos: Sequence[str],
+) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    try:
+        return fetch_pulls(repos), []
+    except FreshError as exc:
+        if len(repos) == 1:
+            log.warning("%s: %s", repos[0], exc)
+            return {}, list(repos)
+        log.warning("paczka GraphQL nie powiodła się (%s); ponawiam pojedynczo", exc)
+    pulls: dict[str, list[dict[str, Any]]] = {}
+    failed: list[str] = []
+    for repo in repos:
+        try:
+            pulls.update(fetch_pulls([repo]))
+        except FreshError as exc:
+            log.warning("%s: %s", repo, exc)
+            failed.append(repo)
+    return pulls, failed
+
+
 def _git(cwd: Path, *args: str) -> bytes:
     proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=300, check=False)
     if proc.returncode != 0:
@@ -276,9 +299,15 @@ def collect(
     with ThreadPoolExecutor(max_workers=6) as pool:
         for batch in batches(repos, 24):
             groups = list(batches(batch, 3))
-            pulls = {k: v for part in pool.map(fetch_pulls, groups) for k, v in part.items()}
+            pulls: dict[str, list[dict[str, Any]]] = {}
+            failed: list[str] = []
+            for part, part_failed in pool.map(fetch_pulls_resilient, groups):
+                pulls.update(part)
+                failed.extend(part_failed)
+            reasons["graphql_error"] += len(failed)
             scanned += len(batch)
-            work = [candidates_from(r, pulls[r], per_repo, seed, reasons) for r in batch]
+            active = [r for r in batch if r in pulls]
+            work = [candidates_from(r, pulls[r], per_repo, seed, reasons) for r in active]
             for results in pool.map(one_repo, work):
                 for candidate, record, reason in results:
                     if record is None:
@@ -311,6 +340,24 @@ def _jsonl(rows: Iterable[dict[str, Any]]) -> str:
     return "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
 
 
+def exclude_gold_repos(paths: Sequence[Path]) -> set[str]:
+    repos: set[str] = set()
+    for path in paths:
+        if not path.is_file():
+            raise FreshError(f"{path}: plik --exclude-gold nie istnieje")
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise FreshError(f"{path}:{line_no}: niepoprawny JSON ({exc.msg})") from exc
+            if not isinstance(row, dict) or not isinstance(row.get("repo"), str) or not row["repo"]:
+                raise FreshError(f"{path}:{line_no}: brak pola 'repo'")
+            repos.add(row["repo"].lower())
+    return repos
+
+
 def main(argv: Collection[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--target", type=int, default=200)
@@ -319,13 +366,20 @@ def main(argv: Collection[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     parser.add_argument("--cache", type=Path, default=ROOT / "eval" / "cache")
+    parser.add_argument("--gold-path", type=Path, default=GOLD_PATH)
+    parser.add_argument("--problems-path", type=Path, default=PROBLEMS_PATH)
+    parser.add_argument("--exclude-gold", type=Path, action="append", default=[])
     args = parser.parse_args(None if argv is None else list(argv))
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    for path in (GOLD_PATH, PROBLEMS_PATH):
+    for path in (args.gold_path, args.problems_path):
         if path.exists():
             parser.error(f"{path} już istnieje; egzaminu nie nadpisujemy")
 
-    excluded = excluded_repos(args.cache)
+    try:
+        extra_excluded = exclude_gold_repos(args.exclude_gold)
+    except FreshError as exc:
+        parser.error(str(exc))
+    excluded = excluded_repos(args.cache) | extra_excluded
     repos = [r for r in list_repos(args.pages) if r.lower() not in excluded]
     random.Random(args.seed).shuffle(repos)
     records, statements, reasons, scanned = collect(
@@ -350,10 +404,14 @@ def main(argv: Collection[str] | None = None) -> int:
         "gold_sha256": hashlib.sha256(gold.encode()).hexdigest(),
         "problems_sha256": hashlib.sha256(problems.encode()).hexdigest(),
     }
-    PROBLEMS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    PROBLEMS_PATH.write_text(problems, encoding="utf-8")
-    GOLD_PATH.write_text(gold, encoding="utf-8")
-    GOLD_PATH.with_suffix(".meta.json").write_text(
+    if args.exclude_gold:
+        meta["excluded_gold"] = [p.name for p in args.exclude_gold]
+        meta["excluded_repos"] = len(excluded)
+    args.problems_path.parent.mkdir(parents=True, exist_ok=True)
+    args.gold_path.parent.mkdir(parents=True, exist_ok=True)
+    args.problems_path.write_text(problems, encoding="utf-8")
+    args.gold_path.write_text(gold, encoding="utf-8")
+    args.gold_path.with_suffix(".meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     log.info("zapisano %d zadań z %d repozytoriów", len(records), meta["repos"])
