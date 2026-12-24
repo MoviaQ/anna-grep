@@ -114,36 +114,48 @@ def _by_task(rows: Sequence[Row], step: int, metric: str) -> dict[str, float]:
     return {task: fmean(v) for task, v in values.items()}
 
 
-def compare_to_start(
-    rows: Sequence[Row], step: int, repo_of: Mapping[str, str]
+def compare(
+    rows: Sequence[Row], reference: int, step: int, repo_of: Mapping[str, str]
 ) -> dict[str, dict[str, float]]:
     out: dict[str, dict[str, float]] = {}
     for metric in METRICS:
-        start, now = _by_task(rows, 0, metric), _by_task(rows, step, metric)
-        if not start or start.keys() != now.keys():
-            raise TrainingDataError(f"pomiary w krokach 0 i {step} mają różne zadania")
+        before, now = _by_task(rows, reference, metric), _by_task(rows, step, metric)
+        if not before or before.keys() != now.keys():
+            raise TrainingDataError(f"pomiary w krokach {reference} i {step} mają różne zadania")
         by_repo: dict[str, list[float]] = {}
         for task, value in now.items():
-            by_repo.setdefault(repo_of[task], []).append(value - start[task])
+            by_repo.setdefault(repo_of[task], []).append(value - before[task])
         low, high = cluster_bootstrap_ci(by_repo)
         out[metric] = {
             "mean": round(fmean(now.values()), 4),
-            "delta": round(fmean(now[t] - start[t] for t in now), 4),
+            "delta": round(fmean(now[t] - before[t] for t in now), 4),
             "ci_low": round(low, 4),
             "ci_high": round(high, 4),
         }
     return out
 
 
+def compare_to_start(
+    rows: Sequence[Row], step: int, repo_of: Mapping[str, str]
+) -> dict[str, dict[str, float]]:
+    return compare(rows, 0, step, repo_of)
+
+
 def measured_steps(rows: Sequence[Row]) -> list[int]:
     return sorted({row["step"] for row in rows})
 
 
+def _best(rows: Sequence[Row], steps: Sequence[int]) -> int:
+    return max(steps, key=lambda s: fmean(r["reward"] for r in rows if r["step"] == s))
+
+
 def confirmed_drop(rows: Sequence[Row], repo_of: Mapping[str, str]) -> list[str]:
-    recent = [s for s in measured_steps(rows) if s > 0][-2:]
-    if len(recent) < 2:
+    steps = measured_steps(rows)
+    earlier, recent = steps[:-2], steps[-2:]
+    if not earlier:
         return []
-    results = [compare_to_start(rows, s, repo_of) for s in recent]
+    reference = _best(rows, earlier)
+    results = [compare(rows, reference, s, repo_of) for s in recent]
     return [m for m in METRICS if all(r[m]["ci_high"] < 0 for r in results)]
 
 
@@ -151,4 +163,4 @@ def best_step(rows: Sequence[Row]) -> int:
     steps = [s for s in measured_steps(rows) if s > 0]
     if not steps:
         raise TrainingDataError("brak pomiarów po kroku 0")
-    return max(steps, key=lambda s: fmean(r["reward"] for r in rows if r["step"] == s))
+    return _best(rows, steps)

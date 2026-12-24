@@ -132,3 +132,9 @@ def test_wznowiony_trening_konczy_z_tymi_samymi_wagami(tmp_path: Path) -> None:
     full, resumed = _weights(whole), _weights(parts)
     assert all(torch.allclose(full[k], resumed[k], atol=1e-5) for k in full)
     assert any(not torch.allclose(full[k], halfway[k], atol=1e-5) for k in full)
+
+
+def test_korekta_probkowania_jest_na_poziomie_tokenu(tmp_path: Path) -> None:
+    trainer, _ = _trainer(tmp_path, tmp_path / "out", 2)
+    assert trainer.args.vllm_importance_sampling_correction
+    assert trainer.args.vllm_importance_sampling_mode == "token_truncate"

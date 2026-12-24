@@ -82,6 +82,13 @@ def test_spadek_wymaga_dwoch_pomiarow_z_rzedu_w_tej_samej_mierze() -> None:
     assert confirmed_drop([*once, *_measure(200, 0.5, 0.5)], REPOS) == ["file_f1"]
 
 
+def test_spadek_liczy_sie_od_najlepszego_wczesniejszego_pomiaru() -> None:
+    rows = [*_measure(0, 0.6, 0.4), *_measure(100, 0.8, 0.5), *_measure(200, 0.7, 0.5)]
+    assert confirmed_drop(rows, REPOS) == []
+    assert confirmed_drop([*rows, *_measure(300, 0.7, 0.5)], REPOS) == ["file_f1"]
+    assert confirmed_drop([*rows, *_measure(300, 0.8, 0.5)], REPOS) == []
+
+
 def test_porownanie_ze_startem_i_najlepszy_krok() -> None:
     rows = [*_measure(0, 0.9, 0.4), *_measure(100, 0.7, 0.5), *_measure(200, 0.6, 0.5)]
     change = compare_to_start(rows, 100, REPOS)
