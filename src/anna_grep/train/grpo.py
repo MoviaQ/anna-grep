@@ -369,6 +369,7 @@ def build_trainer(
         loss_type="dr_grpo",
         scale_rewards="none",
         beta=0.0,
+        vllm_importance_sampling_mode=args.is_mode,
         gradient_checkpointing=True,
         bf16=use_vllm,
         shuffle_dataset=False,
@@ -415,6 +416,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--file-weight", type=float, default=RewardWeights.file)
     parser.add_argument("--grep-rank", action="store_true", help="wariant narzędzi AG-013")
     parser.add_argument("--grep-scope", action="store_true", help="wariant narzędzi AG-011")
+    parser.add_argument(
+        "--is-mode",
+        choices=("token_truncate", "sequence_mask"),
+        default="token_truncate",
+        help="korekta różnicy między vLLM a treningiem (D-065)",
+    )
     parser.add_argument("--vllm-memory", type=float, default=0.3, help="część GPU dla vLLM")
     parser.add_argument(
         "--save-steps", type=int, default=10, help="co ile kroków punkt kontrolny i walidacja"
@@ -436,6 +443,7 @@ def _parser() -> argparse.ArgumentParser:
 
 RESUMABLE_CHANGES = {
     "cache",
+    "is_mode",
     "max_steps",
     "out",
     "prepare_only",
@@ -537,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
         "anna_grep_commit": git_commit(),
         "from_step": checkpoint_step(checkpoint) if checkpoint else 0,
         "max_steps": args.max_steps,
+        "is_mode": args.is_mode,
     }
     meta["runs"].append(run)
     _write_meta(meta_path, meta)

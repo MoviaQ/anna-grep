@@ -246,6 +246,17 @@ def test_wznowienie_przycina_dziennik_i_uruchamia_od_punktu(
     assert [(r["from_step"], r["to_step"]) for r in meta["runs"]] == [(1, 2)]
 
 
+def test_wznowienie_moze_zmienic_korekte_i_zapisuje_ja_w_przebiegu(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _resume_dir(argv, tmp_path, 1)
+    monkeypatch.setattr(grpo, "_train", lambda *args: {"to_step": 2})
+    assert main([*argv, "--resume", "--is-mode", "sequence_mask"]) == 0
+    meta = json.loads((out / "grpo.meta.json").read_text())
+    assert [r["is_mode"] for r in meta["runs"]] == ["sequence_mask"]
+    assert "is_mode" not in meta["settings"]
+
+
 def test_wznowienie_odmawia_innych_ustawien_i_konca(argv: list[str], tmp_path: Path) -> None:
     _resume_dir(argv, tmp_path, 1)
     with pytest.raises(TrainingDataError, match="innymi ustawieniami: lr"):
