@@ -59,7 +59,8 @@ def main() -> None:
         for label, metric in (("pliki", "files"), ("linie", "lines")):
             rows = [(t.repo, *(getattr(s[t.instance_id], metric) for s in scores)) for t in members]
             f1 = [(repo, old.f1, new.f1) for repo, old, new in rows if old and new]
-            before, after = (statistics.mean(row[k] for row in f1) for k in (1, 2))
+            before = statistics.mean(old for _, old, _ in f1)
+            after = statistics.mean(new for _, _, new in f1)
             better, worse = sum(b > a for _, a, b in f1), sum(b < a for _, a, b in f1)
             change = delta([(repo, new - old) for repo, old, new in f1])
             print(f"{label}: {before:.3f} -> {after:.3f}  Δ {change}  +{better} -{worse}")
