@@ -39,7 +39,7 @@ Kolejność zaakceptowana przez Macieja 2026-12-23. Stan: pilot 20 kroków na A1
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-RL-3 | Jeden poważny trening GRPO na obu zbiorach | 🔴 Trudne | Kod gotowy (D-064), po AG-RL-2. **Koszt do akceptacji Macieja przed startem każdego etapu.** Colab, A100 80 GB **bez** „Dużej ilości pamięci RAM” (decyzja Macieja 2026-12-23). Etap 1: 300 kroków, ok. 4,6 h (ok. 60 jednostek przy 13,1 jednostki/h). Etap 2: do 1300 kroków, tylko gdy walidacja nie spada; razem ok. 18 h (ok. 236 jednostek przy tej samej stawce). Stawka A100 bez dużego RAM niezmierzona. Uruchamianie: [grpo_colab.ipynb](notebooks/grpo_colab.ipynb). |
+| AG-RL-3 | Jeden poważny trening GRPO na obu zbiorach | 🔴 Trudne | Etap 1 (300 kroków) zrobiony i zmierzony: [wyniki](eval/results/ag-rl-3/README.md), D-064. **Koszt do akceptacji Macieja przed startem każdego etapu.** Colab, A100 **bez** „Dużej ilości pamięci RAM” (decyzja Macieja 2026-12-23); karta 40 GB wystarcza. Etap 2: do 1300 kroków, czyli jeszcze 1000: ok. 13,5 h i ok. 130 jednostek (ok. 13 USD) w tempie i stawce etapu 1 (9,59 jednostki/h). Przed nim zmierzyć szybkość z adapterem wtopionym w model. Uruchamianie: [grpo_colab.ipynb](notebooks/grpo_colab.ipynb). |
 
 ### 🔧 Nakładka na `grep`: lepsze wyniki narzędzi dla modelu
 
@@ -68,7 +68,7 @@ Zasady wspólne:
 |---|---|---|---|
 | AG-RL-1 | Zapis odpowiedzi w treningu taki jak w produkcie | Claude Code | PR #50; próba 2 kroków na L4: 0 zablokowanych z 32 (D-063). |
 | AG-RL-2 | 2000 nowych zadań z `nebius/SWE-rebench` + 150 walidacyjnych | Antigravity | Gałąź `feat/ag-rl-2-rebench`, PR #51; przypięty `nebius/SWE-rebench@89cdfbab` (`filtered`, sha256 `b2f03721...`) w [dataset.py](src/anna_grep/harness/dataset.py); [rebench.py](src/anna_grep/train/rebench.py) z filtrami przecieków (również po nazwie repo), licencji (jawna lista `PERMISSIVE_LICENSES`), `llm_score`, linków `blob/...#L...` i `plan_files` (1–5 plików `.py`); `load_statements()` w [grpo.py](src/anna_grep/train/grpo.py) dla `swegym` i `rebench`. Zbudowane: [rebench_train.jsonl](eval/tasks/rebench_train.jsonl) (2000 zadań, 1223 repo, maks. 3/repo, sha256 `c2eced02...`) i [rebench_val.jsonl](eval/tasks/rebench_val.jsonl) (150 zadań, 76 rozłącznych repo, sha256 `4d71a08c...`). Bez filtra `no_signal` (brak przebiegów na Macu). |
-| AG-RL-3 (kod) | Przygotowanie poważnego treningu | Claude Code | Gałąź `feat/ag-rl-3-serious-run`, D-064; sam trening czeka na zgodę Macieja na koszt. |
+| AG-RL-3 (kod) | Przygotowanie poważnego treningu | Claude Code | PR #53, D-064; etap 1 wykonany tym kodem. |
 
 ## Gotowe
 

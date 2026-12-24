@@ -893,7 +893,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 ## D-064: Poważny trening GRPO w dwóch etapach, ze wznawianiem i walidacją (AG-RL-3)
 
 - **Data:** 2026-12-23
-- **Status:** Kod gotowy; trening czeka na zgodę Macieja na koszt
+- **Status:** Etap 1 (300 kroków) zrobiony; etap 2 czeka na decyzję Macieja i zgodę na koszt
 - **Uzupełnia:** D-060, D-062, D-063
 - **Zadania:** `eval/tasks/rl_mixed.jsonl`, 667 z SWE-Gym i 2000 z SWE-rebench (1234 projekty) w losowej, stałej kolejności. Przeplatanie po projektach (`interleave`) nie pasuje: SWE-rebench ma najwyżej 3 zadania na projekt, więc koniec treningu składałby się z samych 11 projektów SWE-Gym.
 - **Etapy:** 300 kroków, potem do 1300 (`--resume`, większe `--max-steps`). Limit 1300 zamiast pełnych 1333 zostawia 67 zadań zapasu na repozytoria, których nie uda się pobrać.
@@ -903,4 +903,6 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Najlepszy krok** wybieramy po nagrodzie na walidacji, więc jego wynik na walidacji jest zawyżony. O jakości rozstrzyga `dev-tune` na Macu.
 - **Treść zgłoszenia** bierzemy ze zbioru, z którego pochodzi zadanie. SWE-Gym i SWE-rebench mają 78 wspólnych zadań z różną treścią (zwykle końcowa spacja), więc łączenie obu zbiorów w jeden słownik przerywało każdy start.
 - **Sprawdzone:** prawdziwy `GRPOTrainer` na losowym mini-modelu (Mac): 2 kroki + wznowienie do 4 dają te same wagi i zadania co 4 kroki bez przerwy.
-- **Nie sprawdzone:** wznawianie i walidacja z vLLM na GPU (robi to próba 2 + 2 kroki w notatniku przed treningiem), czas walidacji, stawka A100 bez dużego RAM.
+- **Etap 1 (2026-12-23, Colab, A100 40 GB bez dużego RAM, kod `8c152ee`):** próba 2 + 2 kroki ze wznowieniem i walidacją z vLLM przeszła. 300 kroków razem z walidacją trwało 14 469 s, szczyt pamięci karty 27,73 GB. Colab pokazywał 9,59 jednostki/h; cały etap zużył ok. 40 jednostek (ok. 4 USD). Wynik w `Q4_K_S` na 407 zadaniach `fresh-extra`: F1 plików +0,070 [+0,046; +0,094], F1 linii +0,086 [+0,058; +0,114], ale czas zadania 17 → 31 s ([wyniki](eval/results/ag-rl-3/README.md)).
+- **Karta:** wymóg 80 GB zniesiony, notatnik przyjmuje A100 od 40 GB. Colab bez dużego RAM przydzielił kartę 40 GB.
+- **Nie sprawdzone:** wznowienie z kroku 300 na nowej maszynie; powtórka z innym ziarnem.
