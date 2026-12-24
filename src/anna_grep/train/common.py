@@ -36,6 +36,7 @@ class TrainingTask:
 
     gold: GoldTask
     base_commit: str
+    dataset: str = ""
 
     @property
     def instance_id(self) -> str:
@@ -71,7 +72,7 @@ def load_training_tasks(path: Path) -> list[TrainingTask]:
                 gold = gold_task_from_record(record)
             except ScoringError as exc:
                 raise TrainingDataError(str(exc)) from None
-            tasks.append(TrainingTask(gold, commit))
+            tasks.append(TrainingTask(gold, commit, record.get("dataset", "")))
     if not tasks:
         raise TrainingDataError(f"brak kwalifikowanych zadań w {path}")
     if skipped:

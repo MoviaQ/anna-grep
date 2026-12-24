@@ -1,0 +1,16 @@
+{
+  "tasks": 2667,
+  "repos": 1234,
+  "datasets": {
+    "SWE-Gym/SWE-Gym@bb94ed9e": 667,
+    "nebius/SWE-rebench@89cdfbab": 2000
+  },
+  "seed": 0,
+  "sources": {
+    "rl_train.jsonl": "e63569d2e0defb5fff4b721ad8c17a3b94f66f2569446c7f9ebb5542e597447b",
+    "rebench_train.jsonl": "c2eced02ba6afb4fa083c9f45c7937c2cd68a1b0554d3efe55560a52856e1619",
+    "gold.jsonl": "2e6785e934831ccface3087782ce75cd99f9c6c6f0040ff36d66457537f45a22",
+    "rebench_val.jsonl": "4d71a08c8d6edfe9f1fc9e4a0837efb736d7f2134f0f744cb1960bb803a2736a"
+  },
+  "sha256": "6cf0c9ee685527003bc7d3377d1795e9be5ceba0dadf2eda4ab9dd770866cd35"
+}
