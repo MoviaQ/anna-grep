@@ -1,6 +1,6 @@
 # anna-grep — tablica zadań
 
-Aktualizacja: 2026-12-24. Źródło prawdy o statusie i właścicielu pracy.
+Aktualizacja: 2026-12-25. Źródło prawdy o statusie i właścicielu pracy.
 
 Cel, architektura i decyzje: [DECISIONS.md](DECISIONS.md).
 Uruchomienie i interfejs CLI: [README.md](README.md).
@@ -17,10 +17,11 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Stan z 2026-12-24. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” niżej.
+Stan z 2026-12-25. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” niżej.
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
+| AG-RL-6 | Egzamin modelu po etapie 2 | Claude Code | Krok 800 w `Q4_K_S` na 407 zadaniach `fresh-extra`, na Macu Macieja, start 2026-12-25 (adapter `ag-rl-3-800.gguf`, sha256 `72ec2409…`). Potem porównanie z krokiem 0 i 300 skryptem [compare.py](eval/results/ag-rl-3/compare.py) i zapis wyników etapu 2. |
 
 ## Gotowe do wzięcia
 
@@ -35,14 +36,16 @@ Stan z 2026-12-24. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 ### 🎯 Trening RL: droga do poważnego treningu
 
-Stan 2026-12-24: etap 1 (300 kroków na 667 + 2000 zadaniach) zrobiony. W `Q4_K_S` na 407 zadaniach `fresh-extra` F1 plików 0,627 → 0,697 i F1 linii 0,397 → 0,482, ale czas zadania 17 → 31 s ([wyniki](eval/results/ag-rl-3/README.md), D-064). Proponowana kolejność: AG-RL-4 → AG-RL-5 → AG-RL-6. AG-RL-7 jest niezależne od etapu 2.
+Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). Na 150 zadaniach walidacyjnych krok 800 wobec 300: F1 plików 0,756 → 0,783, F1 linii 0,463 → 0,526. Od kroku 800 bez pewnej poprawy, a odpowiedzi wydłużyły się z 428 do 724 tokenów. Kandydat do produktu: krok 800, sprawdzany w AG-RL-6. Zostało 31,45 jednostki, czyli ok. 3 h A100: starczy na próbę, nie na pełny trening. Kolejność: AG-RL-6 → AG-RL-4 → AG-RL-7 → AG-RL-10; AG-RL-8 i AG-RL-9 można brać od razu.
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-RL-4 | Czemu model po treningu jest wolniejszy | 🟡 Średnie | Można brać od razu, 0 USD, na Macu. Wtopić adapter z kroku 300 w model F16, skwantyzować do `Q4_K_S` tą samą wersją `llama.cpp` (`6e782a1`) i na małej próbce zadań porównać trzy wersje: bez adaptera, z adapterem osobno, z wtopionym. Wersje puszczać na przemian, bez innych obciążeń. Podać tokeny/s, tokeny modelu na zadanie i czas. **Gotowe, gdy** wiadomo, ile spowolnienia daje osobny adapter, a ile dłuższe odpowiedzi (354 → 721 tokenów na zadanie). Wtopiony model może odpowiadać inaczej, więc przed użyciem w produkcie zmierzyć też jego F1. |
-| AG-RL-5 | Etap 2 treningu: kroki 300 → 1300 | 🔴 Trudne | Po AG-RL-4. **Koszt do akceptacji Macieja przed startem:** ok. 13,5 h i ok. 130 jednostek (ok. 13 USD) w tempie i stawce etapu 1 (9,59 jednostki/h). Colab, A100 **bez** „Dużej ilości pamięci RAM”; karta 40 GB wystarcza. [grpo_colab.ipynb](notebooks/grpo_colab.ipynb): `MAX_STEPS = 1300`, ten sam `RUN_NAME`. Na starcie sprawdzić, czy trening ruszył od kroku 300: wznowienie na nowej maszynie nie było jeszcze sprawdzone. |
-| AG-RL-6 | Egzamin modelu po etapie 2 | 🟡 Średnie | Po AG-RL-5, 0 USD, na Macu (etap 1: ok. 6,5 h na dwa modele). `run_baseline --split fresh-extra` z nowym adapterem, porównanie z krokiem 0 i 300 skryptem [compare.py](eval/results/ag-rl-3/compare.py). Wymaga `eval/cache/fresh/problems_extra.jsonl` (poza gitem, na Macu Macieja). `fresh-extra` nie używać do strojenia ani do wyboru kroku. |
+| AG-RL-4 | Czemu model po treningu jest wolniejszy | 🟡 Średnie | Po AG-RL-6 (oba pomiary obciążają Maca), 0 USD. Wtopić adapter z kroku 800 (lub innego wybranego po AG-RL-6) w model F16, skwantyzować do `Q4_K_S` tą samą wersją `llama.cpp` (`6e782a1`) i na małej próbce zadań porównać trzy wersje: bez adaptera, z adapterem osobno, z wtopionym. Wersje puszczać na przemian, bez innych obciążeń. Podać tokeny/s, tokeny modelu na zadanie i czas. **Gotowe, gdy** wiadomo, ile spowolnienia daje osobny adapter, a ile dłuższe odpowiedzi (354 → 721 tokenów na zadanie). Wtopiony model może odpowiadać inaczej, więc przed użyciem w produkcie zmierzyć też jego F1. |
 | AG-RL-7 | Wytrenowany model domyślny w `locate` | 🟡 Średnie | Po AG-RL-4. **Do decyzji Macieja:** który krok wchodzi do produktu i gdzie trzymać plik (dziś adapter jest tylko na jego Dysku i Macu, nie w gicie). Potem: pobieranie z przypiętym sha256 i domyślne użycie w `serve` i `locate`. |
+| AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | 🟡 Średnie | Można brać od razu, 0 USD, z zapisanych przebiegów (`rollouts.jsonl`, `validation.jsonl` na Dysku Macieja). Między krokiem 300 a 1200 liczba wywołań narzędzi prawie się nie zmieniła (7,6 → 8,0 na zadanie), a tokeny na wywołanie urosły z 45 do 86. Sprawdzić, co dokładnie się wydłuża (np. wzorce `grep`) i czy to pomaga. **Gotowe, gdy** jest decyzja w DECISIONS.md: kara za długość, limit albo brak zmian, z dowodem. |
+| AG-RL-9 | Na czym model po treningu się myli | 🟡 Średnie | Można brać od razu, 0 USD. Przejrzeć błędy kroku 800 na `rebench_val` (nie na `fresh-extra`, bo to egzamin): 8% prób bez żadnego dobrego pliku, 9% z dobrym plikiem i bez dobrych linii. Podzielić na rodzaje: zły wzorzec, plik widziany i pominięty, zły zakres linii. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
+| AG-RL-10 | Wydanie modelu jako beta | 🟡 Średnie | Po AG-RL-6, AG-RL-4 i AG-RL-7. **Publikuje Maciej albo ktoś za jego wyraźną zgodą.** Opis modelu: co robi, wyniki przed i po, czas zadania, ograniczenia (Python, jeden przebieg treningu), źródła danych i licencje. |
+| AG-RL-11 | Plan następnego treningu | 🔴 Trudne | Po AG-RL-6, AG-RL-8 i AG-RL-9. Jedna główna zmiana względem etapu 2, koszt i warunek przerwania przed startem. Najpierw krótka próba. **Koszt do akceptacji Macieja.** |
 
 ### 🔧 Nakładka na `grep`: lepsze wyniki narzędzi dla modelu
 
@@ -74,6 +77,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Właściciel | Dowód |
 |---|---|---|---|
+| AG-RL-5 | Etap 2 treningu: kroki 300 → 1300 | Claude Code | PR #57 (kod `59af694`), Colab A100, 61 037 s, 166 jednostek; punkty co 100 kroków na Dysku Macieja. Krok 1300 wobec 800: F1 linii +0,002 [−0,026; +0,028], F1 plików 0,000 [−0,019; +0,018]. |
 | AG-RL-3 | Poważny trening GRPO, etap 1 (300 kroków) i pomiar | Claude Code | Kod: PR #53, squash `02eba1f`; pomiar na 407 zadaniach: PR #55, squash `db432dd`; D-064, [wyniki](eval/results/ag-rl-3/README.md). |
 | AG-RL-2 | 2000 nowych zadań z `nebius/SWE-rebench` + 150 walidacyjnych | Antigravity | Gałąź `feat/ag-rl-2-rebench`, PR #51, squash `4ce98ec`; przypięty `nebius/SWE-rebench@89cdfbab` (`filtered`, sha256 `b2f03721...`) w [dataset.py](src/anna_grep/harness/dataset.py); [rebench.py](src/anna_grep/train/rebench.py) z filtrami przecieków (również po nazwie repo), licencji (jawna lista `PERMISSIVE_LICENSES`), `llm_score`, linków `blob/...#L...` i `plan_files` (1–5 plików `.py`); `load_statements()` w [grpo.py](src/anna_grep/train/grpo.py) dla `swegym` i `rebench`. Zbudowane: [rebench_train.jsonl](eval/tasks/rebench_train.jsonl) (2000 zadań, 1223 repo, maks. 3/repo, sha256 `c2eced02...`) i [rebench_val.jsonl](eval/tasks/rebench_val.jsonl) (150 zadań, 76 rozłącznych repo, sha256 `4d71a08c...`). Bez filtra `no_signal` (brak przebiegów na Macu). |
 | AG-RL-1 | Zapis odpowiedzi w treningu taki jak w produkcie | Claude Code | PR #50, squash `f0b53ab`; próba 2 kroków na L4: 0 zablokowanych z 32 (D-063). |
@@ -106,11 +110,12 @@ Zasady wspólne:
 ## Blokady
 
 - AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
-- AG-RL-5: czeka na zgodę Macieja na koszt (ok. 13 USD).
+- AG-008: czeka na decyzję Macieja, czy robimy serwer MCP.
 - AG-RL-7: czeka na decyzję Macieja, który krok i gdzie trzymać plik modelu.
 
 ## Historia przekazania
 
+- 2026-12-25: Etap 2 treningu skończony na kroku 1300, maszyna w Colabie wyłączona. Trwa egzamin kroku 800 (AG-RL-6). Nowe zadania: AG-RL-8–AG-RL-11.
 - 2026-12-24: PR #53 i #55 scalone, dalsze kroki rozpisane jako AG-RL-4–AG-RL-7. Następny: AG-RL-4. Żadna maszyna w Colabie nie działa.
 - 2026-12-24: AG-RL-3, etap 1 (300 kroków) skończony i zmierzony w `Q4_K_S` na 407 zadaniach `fresh-extra`: F1 plików 0,627 → 0,697, F1 linii 0,397 → 0,482, oba 95% CI powyżej zera, ale czas zadania 17 → 31 s ([wyniki](eval/results/ag-rl-3/README.md)). Etap 2 czeka na decyzję i zgodę Macieja na koszt.
 - 2026-12-23: Pilot GRPO przeszedł, PR #45 scalony. Następny krok: AG-RL-1 i AG-RL-2 (niezależne, można równolegle), potem AG-RL-3. Żadna maszyna w Colabie nie działa.
