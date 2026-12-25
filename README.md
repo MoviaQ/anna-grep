@@ -87,6 +87,34 @@ uv run --offline --no-sync anna-grep locate \
 
 Dla dłuższych opisów podaj `--query -` i przekaż treść na `stdin`. Kody wyjścia: `0` (`status: ok` albo `abstained`), `1` (`status: failed`, JSON nadal na `stdout`), `2` (błędne argumenty lub konfiguracja na `stderr`). Instrukcja dla agentów programistycznych: [.claude/skills/anna-grep/SKILL.md](.claude/skills/anna-grep/SKILL.md).
 
+## Serwer MCP (`stdio`, tylko do odczytu)
+
+Komenda `anna-grep mcp` (moduł `anna_grep.mcp`) wystawia narzędzie `locate` nad `anna_grep.locate.locate` bez nowych zależności. Komunikuje się po `stdio` (jedna linia JSON-RPC 2.0 na wiadomość; logi idą wyłącznie na `stderr`).
+
+Domyślnie zwraca same ścieżki i zakresy linii (`include_snippets=false`), żeby oszczędzać tokeny dużego modelu. Z działającym `anna-grep serve` i jawnym fallbackiem na `rg`:
+
+```json
+{
+  "mcpServers": {
+    "anna-grep": {
+      "command": "uv",
+      "args": [
+        "run", "--offline", "--no-sync",
+        "--directory", "/ścieżka/do/anna-grep",
+        "anna-grep", "mcp",
+        "--workspace", "/ścieżka/do/repo",
+        "--mode", "agent",
+        "--fallback", "rg",
+        "--llama-url", "http://127.0.0.1:8080",
+        "--model", "minicpm5-2b-q4_k_s"
+      ]
+    }
+  }
+}
+```
+
+Bez modelu działa `--mode rg` (bez `--llama-url`, `--model` ani `--fallback`). Jeśli pominiesz `--workspace`, wywołanie narzędzia musi podać bezwzględną ścieżkę `workspace`; jeśli je ustawisz, narzędzie nie wyjdzie poza ten katalog (również przez `..` ani dowiązania symboliczne).
+
 ## Trening (bramka TRL)
 
 Zależności treningu (torch, transformers, TRL, peft) są w osobnej grupie, więc testy i CI ich

@@ -31,7 +31,6 @@ Stan z 2026-12-24. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
 | AG-007 | Wsparcie innych języków niż Python w `--mode rg` | 🔴 Trudne | Brak blokad (nie ruszać zamrożonego benchmarku D-022 dla SWE-bench). Rozszerzyć `--mode rg` w [locate.py](src/anna_grep/locate.py) / [rg_baseline.py](src/anna_grep/baselines/rg_baseline.py) poza `*.py` (TS/JS, Go, Swift itd.) z oknami linii tam, gdzie nie ma Pythonowego `ast`. |
-| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | 🔴 Trudne | Decyzja Macieja, czy zostajemy przy serwerze MCP (jak w [README.md](README.md)), czy CLI `locate` + skill wystarczą. Jeśli tak: cienki serwer MCP po `stdio` wystawiający narzędzie `locate` nad `anna_grep.locate.locate`. |
 
 ### 🎯 Trening RL: droga do poważnego treningu
 
@@ -69,6 +68,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
+| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | Gałąź `feat/ag-008-mcp` (worktree `anna-grep-ag-008`); [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `pytest -m 'not data' --cov=anna_grep`: 867 passed, 1 deselected, pokrycie 89,60% (`mcp.py` 97%, `cli.py` 96%). |
 
 ## Gotowe
 
