@@ -893,7 +893,7 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 ## D-064: Poważny trening GRPO w dwóch etapach, ze wznawianiem i walidacją (AG-RL-3)
 
 - **Data:** 2026-12-23
-- **Status:** Etap 1 (300 kroków) zrobiony; etap 2 czeka na decyzję Macieja i zgodę na koszt
+- **Status:** Etap 1 (300 kroków) i etap 2 (do kroku 1300) zrobione; krok do produktu czeka na decyzję Macieja (AG-RL-7)
 - **Uzupełnia:** D-060, D-062, D-063
 - **Zadania:** `eval/tasks/rl_mixed.jsonl`, 667 z SWE-Gym i 2000 z SWE-rebench (1234 projekty) w losowej, stałej kolejności. Przeplatanie po projektach (`interleave`) nie pasuje: SWE-rebench ma najwyżej 3 zadania na projekt, więc koniec treningu składałby się z samych 11 projektów SWE-Gym.
 - **Etapy:** 300 kroków, potem do 1300 (`--resume`, większe `--max-steps`). Limit 1300 zamiast pełnych 1333 zostawia 67 zadań zapasu na repozytoria, których nie uda się pobrać.
@@ -905,4 +905,5 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Sprawdzone:** prawdziwy `GRPOTrainer` na losowym mini-modelu (Mac): 2 kroki + wznowienie do 4 dają te same wagi i zadania co 4 kroki bez przerwy.
 - **Etap 1 (2026-12-23, Colab, A100 40 GB bez dużego RAM, kod `8c152ee`):** próba 2 + 2 kroki ze wznowieniem i walidacją z vLLM przeszła. 300 kroków razem z walidacją trwało 14 469 s, szczyt pamięci karty 27,73 GB. Colab pokazywał 9,59 jednostki/h; cały etap zużył ok. 40 jednostek (ok. 4 USD). Wynik w `Q4_K_S` na 407 zadaniach `fresh-extra`: F1 plików +0,070 [+0,046; +0,094], F1 linii +0,086 [+0,058; +0,114], ale czas zadania 17 → 31 s ([wyniki](eval/results/ag-rl-3/README.md)).
 - **Karta:** wymóg 80 GB zniesiony, notatnik przyjmuje A100 od 40 GB. Colab bez dużego RAM przydzielił kartę 40 GB.
-- **Nie sprawdzone:** wznowienie z kroku 300 na nowej maszynie; powtórka z innym ziarnem.
+- **Etap 2 (2026-12-25, Colab A100):** kroki 300 → 1300 wznowione na nowej maszynie, 61 037 s, 166 jednostek (ok. 16,60 USD). Na walidacji krok 800 był lepszy od 300, ale w `Q4_K_S` na 407 zadaniach `fresh-extra` nie jest: F1 plików −0,018 [−0,039; +0,003], F1 linii −0,003 [−0,027; +0,021], czas zadania 31 → 32 s ([wyniki](eval/results/ag-rl-3/README.md)).
+- **Nie sprawdzone:** powtórka z innym ziarnem; dlaczego walidacja i egzamin się rozjechały.
