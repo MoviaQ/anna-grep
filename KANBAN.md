@@ -22,6 +22,8 @@ Stan z 2026-12-25. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
 | AG-RL-6 | Egzamin modelu po etapie 2 | Claude Code | Krok 800 w `Q4_K_S` na 407 zadaniach `fresh-extra`, na Macu Macieja, start 2026-12-25 (adapter `ag-rl-3-800.gguf`, sha256 `72ec2409…`). Potem porównanie z krokiem 0 i 300 skryptem [compare.py](eval/results/ag-rl-3/compare.py) i zapis wyników etapu 2. |
+| AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | Claude Code | 0 USD, z zapisanych przebiegów (`rollouts.jsonl`, `validation.jsonl` na Dysku Macieja). Między krokiem 300 a 1200 liczba wywołań narzędzi prawie się nie zmieniła (7,6 → 8,0 na zadanie), a tokeny na wywołanie urosły z 45 do 86. Sprawdzić, co dokładnie się wydłuża (np. wzorce `grep`) i czy to pomaga. **Gotowe, gdy** jest decyzja w DECISIONS.md: kara za długość, limit albo brak zmian, z dowodem. |
+| AG-RL-9 | Na czym model po treningu się myli | Claude Code | 0 USD. Przejrzeć błędy kroku 800 na `rebench_val` (nie na `fresh-extra`, bo to egzamin): 8% prób bez żadnego dobrego pliku, 9% z dobrym plikiem i bez dobrych linii. Podzielić na rodzaje: zły wzorzec, plik widziany i pominięty, zły zakres linii. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
 
 ## Gotowe do wzięcia
 
@@ -36,14 +38,12 @@ Stan z 2026-12-25. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 ### 🎯 Trening RL: droga do poważnego treningu
 
-Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). Na 150 zadaniach walidacyjnych krok 800 wobec 300: F1 plików 0,756 → 0,783, F1 linii 0,463 → 0,526. Od kroku 800 bez pewnej poprawy, a odpowiedzi wydłużyły się z 428 do 724 tokenów. Kandydat do produktu: krok 800, sprawdzany w AG-RL-6. Zostało 31,45 jednostki, czyli ok. 3 h A100: starczy na próbę, nie na pełny trening. Kolejność: AG-RL-6 → AG-RL-4 → AG-RL-7 → AG-RL-10; AG-RL-8 i AG-RL-9 można brać od razu.
+Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). Na 150 zadaniach walidacyjnych krok 800 wobec 300: F1 plików 0,756 → 0,783, F1 linii 0,463 → 0,526. Od kroku 800 bez pewnej poprawy, a odpowiedzi wydłużyły się z 428 do 724 tokenów. Kandydat do produktu: krok 800, sprawdzany w AG-RL-6. Zostało 31,45 jednostki, czyli ok. 3 h A100: starczy na próbę, nie na pełny trening. Kolejność: AG-RL-6 → AG-RL-4 → AG-RL-7 → AG-RL-10; AG-RL-8 i AG-RL-9 idą równolegle z egzaminem.
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
 | AG-RL-4 | Czemu model po treningu jest wolniejszy | 🟡 Średnie | Po AG-RL-6 (oba pomiary obciążają Maca), 0 USD. Wtopić adapter z kroku 800 (lub innego wybranego po AG-RL-6) w model F16, skwantyzować do `Q4_K_S` tą samą wersją `llama.cpp` (`6e782a1`) i na małej próbce zadań porównać trzy wersje: bez adaptera, z adapterem osobno, z wtopionym. Wersje puszczać na przemian, bez innych obciążeń. Podać tokeny/s, tokeny modelu na zadanie i czas. **Gotowe, gdy** wiadomo, ile spowolnienia daje osobny adapter, a ile dłuższe odpowiedzi (354 → 721 tokenów na zadanie). Wtopiony model może odpowiadać inaczej, więc przed użyciem w produkcie zmierzyć też jego F1. |
 | AG-RL-7 | Wytrenowany model domyślny w `locate` | 🟡 Średnie | Po AG-RL-4. **Do decyzji Macieja:** który krok wchodzi do produktu i gdzie trzymać plik (dziś adapter jest tylko na jego Dysku i Macu, nie w gicie). Potem: pobieranie z przypiętym sha256 i domyślne użycie w `serve` i `locate`. |
-| AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | 🟡 Średnie | Można brać od razu, 0 USD, z zapisanych przebiegów (`rollouts.jsonl`, `validation.jsonl` na Dysku Macieja). Między krokiem 300 a 1200 liczba wywołań narzędzi prawie się nie zmieniła (7,6 → 8,0 na zadanie), a tokeny na wywołanie urosły z 45 do 86. Sprawdzić, co dokładnie się wydłuża (np. wzorce `grep`) i czy to pomaga. **Gotowe, gdy** jest decyzja w DECISIONS.md: kara za długość, limit albo brak zmian, z dowodem. |
-| AG-RL-9 | Na czym model po treningu się myli | 🟡 Średnie | Można brać od razu, 0 USD. Przejrzeć błędy kroku 800 na `rebench_val` (nie na `fresh-extra`, bo to egzamin): 8% prób bez żadnego dobrego pliku, 9% z dobrym plikiem i bez dobrych linii. Podzielić na rodzaje: zły wzorzec, plik widziany i pominięty, zły zakres linii. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
 | AG-RL-10 | Wydanie modelu jako beta | 🟡 Średnie | Po AG-RL-6, AG-RL-4 i AG-RL-7. **Publikuje Maciej albo ktoś za jego wyraźną zgodą.** Opis modelu: co robi, wyniki przed i po, czas zadania, ograniczenia (Python, jeden przebieg treningu), źródła danych i licencje. |
 | AG-RL-11 | Plan następnego treningu | 🔴 Trudne | Po AG-RL-6, AG-RL-8 i AG-RL-9. Jedna główna zmiana względem etapu 2, koszt i warunek przerwania przed startem. Najpierw krótka próba. **Koszt do akceptacji Macieja.** |
 
