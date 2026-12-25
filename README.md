@@ -75,7 +75,7 @@ uv run --offline --no-sync anna-grep locate \
   --include-snippets
 ```
 
-Szybki tryb bez modelu (deterministyczny `rg` na plikach `.py`):
+Szybki tryb bez modelu (deterministyczny `rg` dla Pythona oraz innych języków kodu z oknami linii tam, gdzie nie ma `ast`):
 
 ```bash
 uv run --offline --no-sync anna-grep locate \

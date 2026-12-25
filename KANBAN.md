@@ -21,6 +21,7 @@ Stan z 2026-12-24. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
+| AG-007 | Wsparcie innych języków niż Python w `--mode rg` | Antigravity | W trakcie (worktree `anna-grep-ag-007`, gałąź `feat/ag-007-rg-multilang`): rozszerzenie `--mode rg` poza `*.py` z oknami linii, bez zmiany zamrożonego D-022. |
 
 ## Gotowe do wzięcia
 
@@ -30,7 +31,6 @@ Stan z 2026-12-24. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
-| AG-007 | Wsparcie innych języków niż Python w `--mode rg` | 🔴 Trudne | Brak blokad (nie ruszać zamrożonego benchmarku D-022 dla SWE-bench). Rozszerzyć `--mode rg` w [locate.py](src/anna_grep/locate.py) / [rg_baseline.py](src/anna_grep/baselines/rg_baseline.py) poza `*.py` (TS/JS, Go, Swift itd.) z oknami linii tam, gdzie nie ma Pythonowego `ast`. |
 | AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | 🔴 Trudne | Decyzja Macieja, czy zostajemy przy serwerze MCP (jak w [README.md](README.md)), czy CLI `locate` + skill wystarczą. Jeśli tak: cienki serwer MCP po `stdio` wystawiający narzędzie `locate` nad `anna_grep.locate.locate`. |
 
 ### 🎯 Trening RL: droga do poważnego treningu
