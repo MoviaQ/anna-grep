@@ -124,11 +124,12 @@ def _candidate(path: str, *, multilang: bool = False) -> bool:
     p = PurePosixPath(path)
     if p.suffix not in CODE_SUFFIXES:
         return False
+    dirs = [part.casefold() for part in p.parts[:-1]]
+    if DOC_DIRS.intersection(dirs):
+        return False
     if p.suffix == ".py":
         return exclusion_reason(path) is None
-    if p.parts[0].casefold() in DOC_DIRS:
-        return False
-    if _MULTILANG_TEST_DIRS.intersection(part.casefold() for part in p.parts[:-1]):
+    if _MULTILANG_TEST_DIRS.intersection(dirs):
         return False
     return not (p.name.startswith("test_") or p.stem.endswith(_MULTILANG_TEST_STEM_SUFFIXES))
 

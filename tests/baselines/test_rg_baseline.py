@@ -90,13 +90,16 @@ def test_multilang_finds_non_python_and_keeps_default_python_only(tmp_path: Path
     (tmp_path / "Tests" / "ViewTests.swift").write_text("renderInvoice()\n")
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "guide.ts").write_text("computeTotal()\n")
+    (tmp_path / "src" / "docs").mkdir()
+    (tmp_path / "src" / "docs" / "nested.ts").write_text("computeTotal()\n")
+    (tmp_path / "src" / "docs" / "nested.py").write_text("computeTotal()\n")
     (tmp_path / "README.md").write_text("computeTotal HandleInvoice renderInvoice\n")
 
     tools = RepoTools(tmp_path, LIMITS)
     query = "`computeTotal` `HandleInvoice` `renderInvoice`"
 
     default_result = run_rg_baseline(tools, query)
-    assert [loc.path for loc in default_result.locations] == ["py/mod.py"]
+    assert [loc.path for loc in default_result.locations] == ["py/mod.py", "src/docs/nested.py"]
     assert default_result.locations[0] == Location("py/mod.py", 4, 5)
 
     multi_result = run_rg_baseline(tools, query, multilang=True)
