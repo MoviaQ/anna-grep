@@ -68,7 +68,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
-| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | Gałąź `feat/ag-008-mcp` (worktree `anna-grep-ag-008`); [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `pytest -m 'not data' --cov=anna_grep`: 867 passed, 1 deselected, pokrycie 89,60% (`mcp.py` 97%, `cli.py` 96%). |
+| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | Gałąź `feat/ag-008-mcp` (worktree `anna-grep-ag-008`), draft PR #60; [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `pytest -m 'not data' --cov=anna_grep`: 868 passed, 1 deselected, pokrycie 89,64% (`mcp.py` 97%, `cli.py` 96%). |
 
 ## Gotowe
 

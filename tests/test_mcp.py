@@ -92,9 +92,17 @@ def _send(server: McpServer, message: dict[str, Any] | str) -> dict[str, Any] | 
 def test_config_rejects_invalid_combinations(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     missing = tmp_path / "does-not-exist"
+    git_dir = repo / ".git"
+    git_dir.mkdir()
+    git_hooks = git_dir / "hooks"
+    git_hooks.mkdir()
 
     with pytest.raises(ValueError, match="nie istnieje"):
         McpConfig(workspace=missing, mode="rg")
+    with pytest.raises(ValueError, match=r"\.git"):
+        McpConfig(workspace=git_dir, mode="rg")
+    with pytest.raises(ValueError, match=r"\.git"):
+        McpConfig(workspace=git_hooks, mode="rg")
     with pytest.raises(ValueError, match="nieznany tryb"):
         McpConfig(workspace=repo, mode="bogus")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="nieznany fallback"):
@@ -177,6 +185,10 @@ def test_invalid_jsonrpc_messages(tmp_path: Path) -> None:
     server = McpServer(McpConfig(workspace=repo, mode="rg"))
 
     assert _send(server, "{not json")["error"]["code"] == PARSE_ERROR  # type: ignore[index]
+    assert _send(server, "1" * 5000)["error"]["code"] == PARSE_ERROR  # type: ignore[index]
+    assert (
+        _send(server, "[" * 15_000 + "]" * 15_000)["error"]["code"] == PARSE_ERROR  # type: ignore[index]
+    )
     assert _send(server, "[]")["error"]["code"] == INVALID_REQUEST  # type: ignore[index]
     assert (
         _send(server, {"jsonrpc": "1.0", "id": 1, "method": "ping"})["error"]["code"]  # type: ignore[index]
@@ -288,6 +300,11 @@ def test_tool_call_forwards_config_and_overrides(tmp_path: Path) -> None:
 
 def test_tool_call_enforces_workspace_pin_and_argument_validation(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
+    git_dir = repo / ".git"
+    git_dir.mkdir()
+    (git_dir / "leak.py").write_text("SECRET = 'x'\n", encoding="utf-8")
+    git_link = repo / "git-link"
+    git_link.symlink_to(git_dir)
     outside = _make_repo(tmp_path, "outside")
     link = repo / "escape"
     link.symlink_to(outside)
@@ -325,6 +342,10 @@ def test_tool_call_enforces_workspace_pin_and_argument_validation(tmp_path: Path
         {"query": "ok", "workspace": str(outside)},
         {"query": "ok", "workspace": "../outside"},
         {"query": "ok", "workspace": "escape"},
+        {"query": "ok", "workspace": ".git"},
+        {"query": "ok", "workspace": ".GIT"},
+        {"query": "ok", "workspace": str(git_dir)},
+        {"query": "ok", "workspace": "git-link"},
         {"query": "ok", "workspace": "missing"},
         {"query": "ok", "workspace": 123},
         {"query": "ok", "include_snippets": "yes"},
@@ -349,11 +370,24 @@ def test_tool_call_enforces_workspace_pin_and_argument_validation(tmp_path: Path
 
 def test_tool_call_unpinned_workspace_rules(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
+    git_dir = repo / ".git"
+    git_dir.mkdir()
     server = McpServer(
         McpConfig(workspace=None, mode="rg"),
         locate_fn=lambda workspace, query, **kw: _ok_result(),
     )
     _send(server, _init_msg())
+
+    git_ws = _send(
+        server,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "locate", "arguments": {"query": "x", "workspace": str(git_dir)}},
+        },
+    )
+    assert git_ws is not None and git_ws["result"]["isError"] is True
 
     missing_ws = _send(
         server,
@@ -523,30 +557,44 @@ def test_tool_call_preserves_fallback_metadata(tmp_path: Path) -> None:
     assert payload["fallback"]["trigger_reason"] == "connection refused"
 
 
-def test_run_stdio_handles_blank_lines_and_oversized_messages(tmp_path: Path) -> None:
+def test_run_stdio_handles_blank_lines_bad_utf8_and_byte_limit(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
+    utf8_oversized = (
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 9, "method": "ping", "params": {"text": "ą" * 600_000}},
+            ensure_ascii=False,
+        )
+        + "\n"
+    ).encode("utf-8")
+    assert len(utf8_oversized) > MAX_MESSAGE_BYTES
     lines = [
-        "\n",
-        "   \n",
-        json.dumps(_init_msg(1)) + "\n",
-        "x" * (MAX_MESSAGE_BYTES + 10) + "\n",
-        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n",
+        b"\n",
+        b"   \n",
+        (json.dumps(_init_msg(1)) + "\n").encode("utf-8"),
+        b"\xff\n",
+        b"1" * 5000 + b"\n",
+        utf8_oversized,
+        b"x" * (MAX_MESSAGE_BYTES + 10) + b"\n",
+        (json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n").encode("utf-8"),
     ]
-    out = io.StringIO()
+    out = io.BytesIO()
     err = io.StringIO()
     code = run_stdio(
         McpConfig(workspace=repo, mode="rg"),
-        stdin=io.StringIO("".join(lines)),
+        stdin=io.BytesIO(b"".join(lines)),
         stdout=out,
         stderr=err,
     )
     assert code == 0
     assert err.getvalue() == ""
-    replies = [json.loads(line) for line in out.getvalue().splitlines()]
-    assert len(replies) == 3
+    replies = [json.loads(line) for line in out.getvalue().decode("utf-8").splitlines()]
+    assert len(replies) == 6
     assert replies[0]["id"] == 1
-    assert replies[1]["error"]["code"] == INVALID_REQUEST
-    assert replies[2] == {"jsonrpc": "2.0", "id": 2, "result": {}}
+    assert replies[1]["error"]["code"] == PARSE_ERROR
+    assert replies[2]["error"]["code"] == PARSE_ERROR
+    assert replies[3]["error"]["code"] == INVALID_REQUEST
+    assert replies[4]["error"]["code"] == INVALID_REQUEST
+    assert replies[5] == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
 
 def test_cli_mcp_invalid_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -558,6 +606,31 @@ def test_cli_mcp_invalid_config_exits_2(tmp_path: Path, capsys: pytest.CaptureFi
     code = main(["mcp", "--mode", "rg", "--fallback", "rg", "--workspace", str(repo)])
     assert code == 2
     assert "fallback" in capsys.readouterr().err
+
+
+def test_cli_mcp_survives_bad_utf8_and_huge_integer(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    stdin_payload = (
+        b"\xff\n"
+        + (b"1" * 5000)
+        + b"\n"
+        + (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n").encode("utf-8")
+    )
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = {**os.environ, "PYTHONPATH": src_dir}
+    proc = subprocess.run(
+        [sys.executable, "-m", "anna_grep.cli", "mcp", "--workspace", str(repo), "--mode", "rg"],
+        input=stdin_payload,
+        capture_output=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr == b""
+    replies = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines()]
+    assert [r["error"]["code"] for r in replies[:2]] == [PARSE_ERROR, PARSE_ERROR]
+    assert replies[2] == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
 
 def test_cli_mcp_stdio_roundtrip_rg(tmp_path: Path) -> None:

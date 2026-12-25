@@ -5,7 +5,7 @@ import sys
 import traceback
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Protocol, TextIO
+from typing import Any, BinaryIO, Protocol, TextIO
 
 import anna_grep
 from anna_grep.agent.llama import validate_loopback_url
@@ -47,6 +47,10 @@ _ALLOWED_TOOL_ARGS = frozenset(
 )
 
 
+def _contains_git_dir(path: Path) -> bool:
+    return any(part.casefold() == ".git" for part in path.parts)
+
+
 class LocateFn(Protocol):
     def __call__(
         self,
@@ -83,6 +87,8 @@ class McpConfig:
             raise ValueError("options musi być instancją LocateOptions")
         if self.workspace is not None:
             resolved = Path(self.workspace).expanduser().resolve(strict=False)
+            if _contains_git_dir(resolved):
+                raise ValueError("workspace nie może wskazywać katalogu .git")
             if not resolved.is_dir():
                 raise ValueError(f"katalog repozytorium nie istnieje: {self.workspace}")
             object.__setattr__(self, "workspace", resolved)
@@ -211,6 +217,8 @@ class McpServer:
             resolved = candidate.resolve(strict=False)
             if not resolved.is_relative_to(self.config.workspace):
                 raise ValueError("workspace wykracza poza przypięty katalog serwera")
+            if _contains_git_dir(resolved.relative_to(self.config.workspace)):
+                raise ValueError("workspace nie może wskazywać katalogu .git")
             if not resolved.is_dir():
                 raise ValueError(f"katalog repozytorium nie istnieje: {raw}")
             return resolved
@@ -223,6 +231,8 @@ class McpServer:
         if not candidate.is_absolute():
             raise ValueError("workspace musi być ścieżką bezwzględną")
         resolved = candidate.resolve(strict=False)
+        if _contains_git_dir(resolved):
+            raise ValueError("workspace nie może wskazywać katalogu .git")
         if not resolved.is_dir():
             raise ValueError(f"katalog repozytorium nie istnieje: {raw}")
         return resolved
@@ -305,7 +315,7 @@ class McpServer:
     def handle_message(self, raw_line: str) -> dict[str, Any] | None:
         try:
             payload = json.loads(raw_line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return _error_response(None, PARSE_ERROR, "Parse error: invalid JSON")
         if not isinstance(payload, dict):
             return _error_response(None, INVALID_REQUEST, "Invalid Request: expected JSON object")
@@ -351,36 +361,44 @@ class McpServer:
 def run_stdio(
     config: McpConfig,
     *,
-    stdin: TextIO | None = None,
-    stdout: TextIO | None = None,
+    stdin: BinaryIO | None = None,
+    stdout: BinaryIO | None = None,
     stderr: TextIO | None = None,
     locate_fn: LocateFn = locate,
 ) -> int:
-    in_stream = stdin if stdin is not None else sys.stdin
-    out_stream = stdout if stdout is not None else sys.stdout
+    in_stream = stdin if stdin is not None else sys.stdin.buffer
+    out_stream = stdout if stdout is not None else sys.stdout.buffer
     server = McpServer(config, locate_fn=locate_fn, stderr=stderr)
     try:
         while True:
-            line = in_stream.readline(MAX_MESSAGE_BYTES + 1)
-            if not line:
+            raw = in_stream.readline(MAX_MESSAGE_BYTES + 1)
+            if not raw:
                 return 0
-            if len(line) > MAX_MESSAGE_BYTES:
-                if not line.endswith("\n"):
+            if len(raw) > MAX_MESSAGE_BYTES:
+                if not raw.endswith(b"\n"):
                     while True:
                         chunk = in_stream.readline(MAX_MESSAGE_BYTES)
-                        if not chunk or chunk.endswith("\n"):
+                        if not chunk or chunk.endswith(b"\n"):
                             break
                 response: dict[str, Any] | None = _error_response(
                     None, INVALID_REQUEST, "Invalid Request: message too large"
                 )
             else:
-                stripped = line.strip()
+                stripped = raw.strip()
                 if not stripped:
                     continue
-                response = server.handle_message(stripped)
+                try:
+                    decoded = stripped.decode("utf-8")
+                except UnicodeDecodeError:
+                    response = _error_response(None, PARSE_ERROR, "Parse error: invalid UTF-8")
+                else:
+                    response = server.handle_message(decoded)
             if response is None:
                 continue
-            out_stream.write(json.dumps(response, ensure_ascii=False, allow_nan=False) + "\n")
+            encoded = (json.dumps(response, ensure_ascii=False, allow_nan=False) + "\n").encode(
+                "utf-8"
+            )
+            out_stream.write(encoded)
             out_stream.flush()
     except (BrokenPipeError, KeyboardInterrupt):
         return 0
