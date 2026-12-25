@@ -182,7 +182,11 @@ def git_commit() -> str:
 
 
 def agent_record(
-    policy: Policy, tools: RepoTools, statement: str, example_mode: str
+    policy: Policy,
+    tools: RepoTools,
+    statement: str,
+    example_mode: str,
+    finish_now: bool = False,
 ) -> dict[str, Any]:
     """Rekord agenta z przykładem ścieżki użytym w prompcie (D-042).
 
@@ -200,7 +204,7 @@ def agent_record(
             "rejected": [],
             "path_example": None,
         }
-    record = episode_record(run_episode(policy, tools, statement, D020, example))
+    record = episode_record(run_episode(policy, tools, statement, D020, example, finish_now))
     return {**record, "path_example": example}
 
 
@@ -220,6 +224,8 @@ def results_name(
     grep_scope: bool = False,
     path_hints: bool = False,
     grep_rank: bool = False,
+    finish_now: bool = False,
+    tool_turn_tokens: int | None = None,
 ) -> str:
     """Nazwa plików wyników; u agenta z wariantem D-042, żeby przebiegi się nie nadpisywały.
 
@@ -236,6 +242,8 @@ def results_name(
     scope = "-grep-scope" if grep_scope else ""
     hints = "-hints" if path_hints else ""
     ranked = "-grep-rank" if grep_rank else ""
+    ranked += "-finish-now" if finish_now else ""
+    ranked += f"-turn-{tool_turn_tokens}" if tool_turn_tokens else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
     return f"{name}-{split}{variant}{adapter}{answer}{scope}{hints}{ranked}{suffix}"
 
@@ -297,6 +305,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="kolejność trafień grep z AG-013 (tylko --system agent)",
     )
+    parser.add_argument(
+        "--finish-now",
+        action="store_true",
+        help="prompt każe wywołać finish od razu, bez wyjaśnień (AG-RL-8)",
+    )
+    parser.add_argument(
+        "--tool-turn-tokens",
+        type=int,
+        help="limit tokenów na turę z narzędziami; krok tylko-odpowiedź bez zmian (AG-RL-8)",
+    )
     parser.add_argument("--work-dir", type=Path, default=ROOT / "eval" / "work")
     args = parser.parse_args(argv)
     if args.split == "test":
@@ -315,6 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--lora dotyczy tylko --system agent")
     if args.grep_rank and args.system != "agent":
         parser.error("--grep-rank dotyczy tylko --system agent")
+    if args.finish_now and args.system != "agent":
+        parser.error("--finish-now dotyczy tylko --system agent")
+    if args.tool_turn_tokens is not None and args.system != "agent":
+        parser.error("--tool-turn-tokens dotyczy tylko --system agent")
+    if args.tool_turn_tokens is not None and args.tool_turn_tokens < 1:
+        parser.error("--tool-turn-tokens musi być dodatnie")
     if not math.isfinite(args.lora_scale):
         parser.error("--lora-scale musi być skończoną liczbą")
     if args.lora_scale != 1.0 and args.lora is None:
@@ -337,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
         args.grep_scope,
         args.path_hints,
         args.grep_rank,
+        args.finish_now,
+        args.tool_turn_tokens,
     )
     out = ROOT / "eval" / "results" / f"{stem}.predictions.jsonl"
     meta: dict[str, Any] = {
@@ -395,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
             grep_scope=args.grep_scope,
             path_hints=args.path_hints,
             grep_rank=args.grep_rank,
+            finish_now=args.finish_now,
+            tool_turn_tokens=args.tool_turn_tokens,
         )
         log_path = out.with_name(out.name.replace(".predictions.jsonl", ".server.log"))
         with llama_server(args.llama_server, model, config, log_path) as base_url:
@@ -402,6 +430,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_url=base_url,
                 answer_prefill=MODELS[args.model].answer_prefill,
                 answer_format=args.answer_format,
+                tool_turn_tokens=args.tool_turn_tokens,
                 **D033_POLICY,
             )
 
@@ -413,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
                     grep_rank=args.grep_rank,
                     grep_scope=args.grep_scope,
                 )
-                return agent_record(policy, tools, statement, args.path_example)
+                return agent_record(policy, tools, statement, args.path_example, args.finish_now)
 
             run(agent, name, args.split, args.work_dir, out, args.max_tasks)
     meta_path = out.with_name(out.name.replace(".predictions.jsonl", ".meta.json"))

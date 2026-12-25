@@ -88,3 +88,24 @@ def test_run_episode_sends_the_example_to_the_model(tmp_path: Path) -> None:
     seen.clear()
     run_episode(policy, tools, "bug", D020)
     assert seen[0][0][0]["content"] == PINNED_SYSTEM_PROMPT and seen[0][1] == TOOL_SPECS
+
+
+def test_finish_now_adds_one_instruction_and_nothing_else() -> None:
+    before, sep, after = PINNED_SYSTEM_PROMPT.partition("When done, call `finish`")
+    assert system_prompt(None, finish_now=True) == (
+        f"{before}As soon as you have seen the relevant code, call `finish` immediately. Do not "
+        f"explain, summarize or analyze the issue in text.\n\n{sep}{after}"
+    )
+
+
+def test_run_episode_passes_finish_now_to_the_prompt(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x = 1\n")
+    systems: list[str] = []
+
+    def policy(messages: list[dict[str, Any]], tools: Any, choice: ToolChoice) -> AssistantTurn:
+        systems.append(messages[0]["content"])
+        args = '{"locations": [{"path": "a.py", "start_line": 1, "end_line": 1}]}'
+        return AssistantTurn(content="", tool_calls=[ToolCall("f", "finish", args)])
+
+    run_episode(policy, RepoTools(tmp_path, LIMITS), "bug", D020, finish_now=True)
+    assert systems == [system_prompt(None, finish_now=True)]

@@ -257,11 +257,12 @@ def run_episode(
     problem_statement: str,
     budget: Budget,
     path_example: str | None = None,
+    finish_now: bool = False,
 ) -> Episode:
     """`path_example`: przykład ścieżki w prompcie (badanie D-042); domyślnie bez (D-041)."""
     specs = tool_specs(path_example)
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system_prompt(path_example)},
+        {"role": "system", "content": system_prompt(path_example, finish_now)},
         {"role": "user", "content": user_prompt(problem_statement, budget, tools.top_level())},
     ]
     turns: list[TurnLog] = []

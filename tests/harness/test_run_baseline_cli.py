@@ -439,3 +439,28 @@ def test_rebench_val_statements_come_from_swe_rebench(monkeypatch) -> None:
 
 def test_rebench_val_is_loaded_whole() -> None:
     assert "rebench-val" in run_baseline.WHOLE_FILE_SPLITS
+
+
+def test_short_turn_variants_have_separate_results() -> None:
+    def name(**options) -> str:
+        return results_name("agent", "m", "rebench-val", 2, "none", **options)
+
+    assert name() == "agent-m-rebench-val-path-none-first2"
+    assert name(finish_now=True) == "agent-m-rebench-val-path-none-finish-now-first2"
+    assert name(tool_turn_tokens=512) == "agent-m-rebench-val-path-none-turn-512-first2"
+
+
+@pytest.mark.parametrize("option", [["--finish-now"], ["--tool-turn-tokens", "512"]])
+def test_short_turn_options_only_for_agent(option, capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(["--system", "rg", "--split", "dev-tune", *option])
+    assert option[0] in capsys.readouterr().err
+
+
+def test_tool_turn_tokens_rejects_zero(capsys) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            "--system agent --model minicpm5-2b-q4_k_s --split dev-tune "
+            "--tool-turn-tokens 0".split()
+        )
+    assert "--tool-turn-tokens" in capsys.readouterr().err
