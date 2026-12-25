@@ -21,8 +21,8 @@ Stan z 2026-12-25. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
-| AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | Claude Code | 0 USD, z zapisanych przebiegów (`rollouts.jsonl`, `validation.jsonl` na Dysku Macieja). Między krokiem 300 a 1200 liczba wywołań narzędzi prawie się nie zmieniła (7,6 → 8,0 na zadanie), a tokeny na wywołanie urosły z 45 do 86. **Ustalone 2026-12-25:** w grupach 8 prób tego samego zadania dłuższa połowa ma nagrodę wyższą o ok. 0,012 (kroki 300–800: [+0,005; +0,018]), a różnica długości między połowami rośnie z 156 do 363 tokenów. Nagroda nie liczy długości, więc trening prawdopodobnie sam zachęca do dłuższych odpowiedzi. **W toku:** kroki 300 i 800 na Macu od 2026-12-25 wieczorem (`--split rebench-val`, PR #61, szkic). **Zostało:** puścić na Macu krok 300, 800 i 1300 na `rebench_val` w `Q4_K_S` i temperaturze 0 i zobaczyć, co się wydłuża; zapis z Colaba nie ma treści wywołań. Ten sam przebieg pokaże, czemu walidacja rosła, a egzamin nie (AG-RL-6): jeśli krok 800 wygra tu z 300, winne są raczej inne zadania, a jeśli nie, raczej temperatura lub kwantyzacja. **Gotowe, gdy** jest decyzja w DECISIONS.md: kara za długość, limit albo brak zmian, z dowodem. |
-| AG-RL-9 | Na czym model po treningu się myli | Claude Code | 0 USD. Przejrzeć błędy kroku 800 na `rebench_val` (nie na `fresh-extra`, bo to egzamin): 8% prób bez żadnego dobrego pliku, 9% z dobrym plikiem i bez dobrych linii. **Ustalone 2026-12-25:** na 150 zadań w 10 obie próby nie mają dobrego pliku (5 z nich ma zero we wszystkich 14 pomiarach, od kroku 0 do 1300), a w 10 obie mają plik bez dobrych linii. **Zostało:** przebieg na Macu z treścią wywołań (wspólny z AG-RL-8). Podzielić na rodzaje: zły wzorzec, plik widziany i pominięty, zły zakres linii. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
+| AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | Claude Code | **Przyczyna znaleziona 2026-12-25** (PR #61, `eval/results/ag-rl-8/README.md`): po treningu w ok. 13–15% zadań model ma już pliki, ale zamiast odpowiedzieć zaczyna prozą rozwiązywać zgłoszenie, aż do limitu 1024 tokenów. Te tury to ok. 25% wszystkich tokenów (bez treningu 6%). Nagroda nie liczy długości, a dłuższe próby mają nagrodę wyższą o ok. 0,012. **Zostało:** zmierzyć na `rebench-val` limit 512 tokenów na turę z narzędziami (99% zwykłych tur ma mniej niż 490). **Gotowe, gdy** jest decyzja w DECISIONS.md: kara za długość, limit albo brak zmian, z dowodem. |
+| AG-RL-9 | Na czym model po treningu się myli | Claude Code | Krok 800 na 150 zadaniach `rebench-val` (PR #61): 78 z kompletem plików, 47 częściowo, 11 z dobrym plikiem i złymi liniami, 14 bez dobrego pliku. Z 225 dobrych plików pominął 77: 40 widział w wynikach narzędzi, 37 nie. **Zostało:** jakie wzorce `grep` gubią te 37 i czemu 40 widzianych nie wybiera. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
 
 ## Gotowe do wzięcia
 
@@ -37,7 +37,7 @@ Stan z 2026-12-25. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 ### 🎯 Trening RL: droga do poważnego treningu
 
-Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). Na 150 zadaniach walidacyjnych krok 800 wobec 300: F1 plików 0,756 → 0,783, F1 linii 0,463 → 0,526. Od kroku 800 bez pewnej poprawy, a odpowiedzi wydłużyły się z 428 do 724 tokenów. **Egzamin produktowy (AG-RL-6) tej poprawy nie potwierdził: krok 800 nie jest lepszy od 300.** Kandydaci do produktu: 300 i 800, decyzja w AG-RL-7. Zostało 31,45 jednostki, czyli ok. 3 h A100: starczy na próbę, nie na pełny trening. Kolejność: AG-RL-8 i AG-RL-9 (wspólny przebieg) → AG-RL-4 → AG-RL-7 → AG-RL-10.
+Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). Na 150 zadaniach walidacyjnych krok 800 wobec 300: F1 plików 0,756 → 0,783, F1 linii 0,463 → 0,526. Od kroku 800 bez pewnej poprawy, a odpowiedzi wydłużyły się z 428 do 724 tokenów. **Egzamin produktowy (AG-RL-6) tej poprawy nie potwierdził: krok 800 nie jest lepszy od 300.** Kandydaci do produktu: 300 i 800, decyzja w AG-RL-7. Na 150 zadaniach `rebench-val` w ustawieniach egzaminu krok 800 wygrywa w liniach (+0,049 [+0,011; +0,087]), więc rozjazdu nie tłumaczą temperatura ani kwantyzacja, tylko inne zadania albo przypadek przy wyborze kroku. Zostało 31,45 jednostki, czyli ok. 3 h A100: starczy na próbę, nie na pełny trening. Kolejność: AG-RL-8 (limit tokenów) i AG-RL-9 → AG-RL-4 → AG-RL-7 → AG-RL-10.
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
@@ -115,7 +115,7 @@ Zasady wspólne:
 
 ## Historia przekazania
 
-- 2026-12-25: Egzamin kroku 800 skończony (AG-RL-6): bez poprawy wobec kroku 300. Następny krok: przebieg na `rebench_val` na Macu (AG-RL-8, AG-RL-9).
+- 2026-12-25: Egzamin kroku 800 skończony (AG-RL-6): bez poprawy wobec kroku 300. Przebieg na `rebench-val` też skończony (PR #61). Następny krok: pomiar limitu 512 tokenów na turę (AG-RL-8).
 - 2026-12-25: Etap 2 treningu skończony na kroku 1300, maszyna w Colabie wyłączona. Nowe zadania: AG-RL-8–AG-RL-11.
 - 2026-12-24: PR #53 i #55 scalone, dalsze kroki rozpisane jako AG-RL-4–AG-RL-7. Następny: AG-RL-4. Żadna maszyna w Colabie nie działa.
 - 2026-12-24: AG-RL-3, etap 1 (300 kroków) skończony i zmierzony w `Q4_K_S` na 407 zadaniach `fresh-extra`: F1 plików 0,627 → 0,697, F1 linii 0,397 → 0,482, oba 95% CI powyżej zera, ale czas zadania 17 → 31 s ([wyniki](eval/results/ag-rl-3/README.md)). Etap 2 czeka na decyzję i zgodę Macieja na koszt.
