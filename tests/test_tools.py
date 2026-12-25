@@ -455,6 +455,24 @@ def test_grep_file_glob_narrows_files(tools: RepoTools) -> None:
             tools.grep("hello", file_glob=bad)
 
 
+def test_grep_file_globs_matches_any_and_validates(tmp_path: Path) -> None:
+    (tmp_path / "a.ts").write_text("needle_token\n")
+    (tmp_path / "b.go").write_text("needle_token\n")
+    (tmp_path / "c.md").write_text("needle_token\n")
+    tools = RepoTools(tmp_path, LIMITS)
+    hits = tools.grep("needle_token", file_globs=("*.ts", "*.go")).text.split("\n")
+    assert hits == ["a.ts:1:needle_token", "b.go:1:needle_token"]
+    with pytest.raises(ToolError, match="file_glob"):
+        tools.grep("needle_token", file_glob="*.ts", file_globs=("*.go",))
+    with pytest.raises(ToolError, match="filtr"):
+        tools.grep("needle_token", file_globs=())
+    with pytest.raises(ToolError, match="filtr"):
+        tools.grep("needle_token", file_globs="*.ts")  # type: ignore[arg-type]
+    for bad in ("", "src/*.ts", "!*.ts"):
+        with pytest.raises(ToolError, match="filtr"):
+            tools.grep("needle_token", file_globs=("*.ts", bad))
+
+
 def test_top_level_lists_entries_safely(tools: RepoTools) -> None:
     listing = tools.top_level().split("\n")
     assert "pkg/" in listing and "README.md" in listing and "inner_link.py" in listing
