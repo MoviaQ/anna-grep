@@ -458,9 +458,7 @@ def test_short_turn_options_only_for_agent(option, capsys) -> None:
 
 
 def test_tool_turn_tokens_rejects_zero(capsys) -> None:
+    agent = ["--system", "agent", "--model", "minicpm5-2b-q4_k_s", "--split", "dev-tune"]
     with pytest.raises(SystemExit):
-        main(
-            "--system agent --model minicpm5-2b-q4_k_s --split dev-tune "
-            "--tool-turn-tokens 0".split()
-        )
+        main([*agent, "--tool-turn-tokens", "0"])
     assert "--tool-turn-tokens" in capsys.readouterr().err
