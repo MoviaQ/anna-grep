@@ -395,7 +395,7 @@ def run_stdio(
                     response = server.handle_message(decoded)
             if response is None:
                 continue
-            encoded = (json.dumps(response, ensure_ascii=False, allow_nan=False) + "\n").encode(
+            encoded = (json.dumps(response, ensure_ascii=True, allow_nan=False) + "\n").encode(
                 "utf-8"
             )
             out_stream.write(encoded)

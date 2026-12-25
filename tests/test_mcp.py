@@ -614,6 +614,7 @@ def test_cli_mcp_survives_bad_utf8_and_huge_integer(tmp_path: Path) -> None:
         b"\xff\n"
         + (b"1" * 5000)
         + b"\n"
+        + b'{"jsonrpc":"2.0","id":"\\ud800","method":"ping"}\n'
         + (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n").encode("utf-8")
     )
     src_dir = str(Path(__file__).resolve().parents[1] / "src")
@@ -630,7 +631,8 @@ def test_cli_mcp_survives_bad_utf8_and_huge_integer(tmp_path: Path) -> None:
     assert proc.stderr == b""
     replies = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines()]
     assert [r["error"]["code"] for r in replies[:2]] == [PARSE_ERROR, PARSE_ERROR]
-    assert replies[2] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    assert replies[2] == {"jsonrpc": "2.0", "id": "\ud800", "result": {}}
+    assert replies[3] == {"jsonrpc": "2.0", "id": 1, "result": {}}
 
 
 def test_cli_mcp_stdio_roundtrip_rg(tmp_path: Path) -> None:
