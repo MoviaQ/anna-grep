@@ -14,12 +14,22 @@ RUNS = {
     "krok 300": "d8aa9ad6-grep-scope-grep-rank",
     "krok 800": "72ec2409-grep-scope-grep-rank",
     "krok 800, dopisek": "72ec2409-grep-scope-grep-rank-finish-now",
-    "krok 800, limit 512": "72ec2409-grep-scope-grep-rank-turn-512-przed-poprawka",
+    "krok 800, limit 512 przed poprawką": "72ec2409-grep-scope-grep-rank-turn-512-przed-poprawka",
+    "krok 300 + 512": "d8aa9ad6-grep-scope-grep-rank-turn-512",
+    "krok 500 + 512": "90bebfcf-grep-scope-grep-rank-turn-512",
+    "krok 800 + 512": "72ec2409-grep-scope-grep-rank-turn-512",
+    "krok 1000 + 512": "c20ba4db-grep-scope-grep-rank-turn-512",
+    "krok 1200 + 512": "e1127bbe-grep-scope-grep-rank-turn-512",
 }
 PAIRS = [
     ("krok 300", "krok 800"),
     ("krok 800", "krok 800, dopisek"),
-    ("krok 800", "krok 800, limit 512"),
+    ("krok 800", "krok 800, limit 512 przed poprawką"),
+    ("krok 800", "krok 800 + 512"),
+    ("krok 300 + 512", "krok 1200 + 512"),
+    ("krok 500 + 512", "krok 1200 + 512"),
+    ("krok 800 + 512", "krok 1200 + 512"),
+    ("krok 1000 + 512", "krok 1200 + 512"),
 ]
 RESAMPLES = 4000
 

@@ -45,6 +45,20 @@ Dwie z trzech awarii przy limicie zrobił sam limit: uciął `finish` w połowie
 
 Czasów nie porównujemy, bo Mac był różnie obciążony.
 
+## Pięć kroków z limitem 512 (2026-12-26)
+
+Po poprawce, te same 150 zadań. Przy kroku 800 poprawka zmieniła tylko dwa zadania, te z uciętym `finish`.
+
+| krok | F1 plików | F1 linii | tokeny / zadanie | zadania z uciętą turą | awarie |
+|---|---|---|---|---|---|
+| 300 | 0,738 | 0,459 | 581 | 25 | 2 |
+| 500 | 0,771 | 0,499 | 697 | 42 | 1 |
+| 800 | 0,770 | 0,499 | 537 | 27 | 1 |
+| 1000 | 0,764 | 0,485 | 618 | 39 | 2 |
+| 1200 | 0,782 | 0,537 | 807 | 65 | 0 |
+
+Krok 1200 wobec 800: pliki +0,012 [−0,017; +0,041], linie +0,037 [+0,001; +0,077], tokeny +270 [+230; +311]. Dolny koniec przedziału linii jest tuż nad zerem, a porównujemy pięć kroków naraz, więc to jeszcze nie dowód. Do potwierdzenia na `dev-select` idą 1200 i 800 oraz model bez treningu. Krok 500 ma trafność jak 800, ale zużywa o 160 tokenów więcej.
+
 ## Na czym się myli (AG-RL-9), krok 800
 
 | wynik zadania | liczba |
@@ -60,6 +74,6 @@ Z 225 dobrych plików model pominął 77, z czego 40 było w wynikach jego narz�
 ## Nie sprawdzone
 
 - Krok 1300 na Macu.
-- Limit 512 po poprawce i na pozostałych krokach (pomiar trwa).
+- Potwierdzenie kroków 800 i 1200 na `dev-select` (pomiar trwa).
 - Czy limit skraca czas zadania.
 - Jakie wzorce `grep` gubią 37 niewidzianych plików.
