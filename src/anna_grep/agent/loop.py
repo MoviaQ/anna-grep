@@ -138,7 +138,9 @@ class Episode:
     def tool_turns(self) -> int:
         """Tury, które zużyły budżet narzędzi (także tura bez żadnego wywołania)."""
         return sum(
-            t.phase == "tools" and not any(c.name == FINISH for c in t.calls) for t in self.turns
+            t.phase == "tools"
+            and not any(c.name == FINISH and c.status != "malformed" for c in t.calls)
+            for t in self.turns
         )
 
     @property
@@ -310,14 +312,7 @@ def run_episode(
             if answer_phase:
                 return finish("failed", f"nieczytelne wywołanie finish: {exc}", None)
             tool_turns_used += 1
-            note = budget_note(budget.max_tool_turns - tool_turns_used)
-            messages.append(
-                {
-                    "role": "user",
-                    "content": "Your previous reply contained a malformed tool call "
-                    f"(arguments must be valid JSON). {note}",
-                }
-            )
+            messages.append(_malformed_note(budget.max_tool_turns - tool_turns_used))
             continue
         except PolicyError as exc:
             turns.append(TurnLog(len(turns) + 1, "answer" if answer_phase else "tools", 0.0, 0.0))
@@ -345,7 +340,13 @@ def run_episode(
             try:
                 raw = _finish_answer(call.arguments)
             except ToolError as exc:
-                log.calls.append(CallLog(FINISH, call.arguments, "error", str(exc)))
+                cut = reply.finish_reason == "length" and not answer_phase
+                status = "malformed" if cut else "error"
+                log.calls.append(CallLog(FINISH, call.arguments, status, str(exc)))
+                if cut:
+                    tool_turns_used += 1
+                    messages[-1] = _malformed_note(budget.max_tool_turns - tool_turns_used)
+                    continue
                 return finish("failed", f"zła odpowiedź finish: {exc}", None)
             log.calls.append(CallLog(FINISH, call.arguments, "ok"))
             return finish("ok", None, raw)
@@ -406,6 +407,14 @@ def run_episode(
         if not reply.tool_calls:
             note = "Nie wywołano żadnego narzędzia; tura się liczy. " + note
         messages.append({"role": "user", "content": note})
+
+
+def _malformed_note(turns_left: int) -> dict[str, Any]:
+    return {
+        "role": "user",
+        "content": "Your previous reply contained a malformed tool call "
+        f"(arguments must be valid JSON). {budget_note(turns_left)}",
+    }
 
 
 def _assistant_message(reply: AssistantTurn) -> dict[str, Any]:

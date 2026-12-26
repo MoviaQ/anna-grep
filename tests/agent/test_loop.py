@@ -239,6 +239,28 @@ def test_malformed_reply_in_answer_step_fails(tools: RepoTools) -> None:
     assert ep.status == "failed" and "finish" in (ep.reason or "")
 
 
+def cut_finish() -> AssistantTurn:
+    broken = ToolCall("f", "finish", '{"locations": [{"path": "pkg/mo')
+    return AssistantTurn(content="analiza", tool_calls=[broken], finish_reason="length")
+
+
+def test_finish_cut_by_the_token_limit_costs_a_turn_not_the_episode(tools: RepoTools) -> None:
+    policy = Scripted([cut_finish(), finish(("pkg/mod.py", 1, 1))])
+    ep = run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
+    assert ep.status == "ok" and ep.tool_turns == 1
+    assert policy.seen_choice == ["auto", FINISH_CHOICE]
+    assert [c.status for c in ep.turns[0].calls] == ["malformed"]
+    assert policy.seen_messages[1][:-1] == policy.seen_messages[0]
+    assert policy.seen_messages[1][-1]["content"].startswith("Your previous reply")
+
+
+def test_finish_cut_in_the_answer_step_fails(tools: RepoTools) -> None:
+    grep = turn(call("grep", 0, pattern="foo"))
+    policy = Scripted([grep, cut_finish()])
+    ep = run_episode(policy, tools, "x", Budget(max_tool_turns=1, max_calls_per_turn=8))
+    assert ep.status == "failed" and "finish" in (ep.reason or "")
+
+
 def test_answer_step_forces_finish_by_name(tools: RepoTools) -> None:
     grep = turn(call("grep", 0, pattern="foo"))
     policy = Scripted([grep, finish(("pkg/mod.py", 1, 1))])

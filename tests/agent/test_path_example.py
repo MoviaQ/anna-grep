@@ -102,7 +102,9 @@ def test_run_episode_passes_finish_now_to_the_prompt(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n")
     systems: list[str] = []
 
-    def policy(messages: list[dict[str, Any]], tools: Any, choice: ToolChoice) -> AssistantTurn:
+    def policy(
+        messages: list[dict[str, Any]], tools: Any, tool_choice: ToolChoice
+    ) -> AssistantTurn:
         systems.append(messages[0]["content"])
         args = '{"locations": [{"path": "a.py", "start_line": 1, "end_line": 1}]}'
         return AssistantTurn(content="", tool_calls=[ToolCall("f", "finish", args)])
