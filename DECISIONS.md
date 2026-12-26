@@ -907,3 +907,16 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Karta:** wymóg 80 GB zniesiony, notatnik przyjmuje A100 od 40 GB. Colab bez dużego RAM przydzielił kartę 40 GB.
 - **Etap 2 (2026-12-25, Colab A100):** kroki 300 → 1300 wznowione na nowej maszynie, 61 037 s, 166 jednostek (ok. 16,60 USD). Na walidacji krok 800 był lepszy od 300, ale w `Q4_K_S` na 407 zadaniach `fresh-extra` nie jest: F1 plików −0,018 [−0,039; +0,003], F1 linii −0,003 [−0,027; +0,021], czas zadania 31 → 32 s ([wyniki](eval/results/ag-rl-3/README.md)).
 - **Nie sprawdzone:** powtórka z innym ziarnem; dlaczego walidacja i egzamin się rozjechały.
+
+## D-065: Krok 800 z limitem 512 tokenów na turę jako kandydat do produktu (AG-RL-8)
+
+- **Data:** 2026-12-26
+- **Status:** Propozycja; krok do produktu wybiera Maciej (AG-RL-7)
+- **Uzupełnia:** D-062, D-064
+- **Limit:** `--tool-turn-tokens 512` dla modelu po treningu. Na 150 zadaniach `rebench-val` krok 800 zużywa o 76 tokenów na zadanie mniej [−106; −47], a straty trafności nie widać: F1 plików +0,003 [0,000; +0,008], F1 linii −0,007 [−0,024; +0,004]. Dopisek w prompcie (`--finish-now`) odrzucony: tak samo dużo uciętych tur, oszczędność niepewna.
+- **Krok:** z 300, 500, 800, 1000 i 1200 do potwierdzenia weszły 800 i 1200. Na 99 zadaniach `dev-select` różnicy między nimi nie widać (pliki +0,001, linie +0,013, oba przedziały obejmują zero), a 1200 zużywa o 247 tokenów więcej. Przy remisie wygrywa krótszy, czyli 800.
+- **Zysk z treningu na `dev-select`, krok 800:** F1 plików 0,754 → 0,800, +0,045 [+0,010; +0,080]; F1 linii +0,037 [−0,014; +0,096], niepewne. Koszt: 250 → 537 tokenów na zadanie.
+- **Odstępstwo od D-026:** `dev-select` był tylko do konkursu modeli bazowych. Za zgodą Macieja posłużył do potwierdzenia kroku, więc do oceny gotowego modelu zostaje `test`.
+- **Przyczyna długich odpowiedzi zostaje:** limit tylko ją przycina. Kara za zbędne pisanie należy do planu następnego treningu (AG-RL-11).
+- **Dowody:** [eval/results/ag-rl-8](eval/results/ag-rl-8/README.md).
+- **Nie sprawdzone:** wpływ limitu na czas zadania; `fresh-extra` z limitem.

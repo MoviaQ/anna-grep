@@ -22,7 +22,13 @@ if TYPE_CHECKING:
 MAX_LOCATIONS = 10
 
 
-def system_prompt(example: str | None) -> str:
+FINISH_NOW = (
+    "As soon as you have seen the relevant code, call `finish` immediately. Do not explain, "
+    "summarize or analyze the issue in text.\n\n"
+)
+
+
+def system_prompt(example: str | None, finish_now: bool = False) -> str:
     """Prompt systemowy; `example` to przykład ścieżki (badanie D-042), domyślnie bez (D-041)."""
     example_text = f", e.g. `{example}`" if example else ""
     return (
@@ -32,6 +38,7 @@ def system_prompt(example: str | None) -> str:
         "Tools are read-only, idempotent and have no side effects. Paths are relative to the "
         f"repository root{example_text}; the root itself is `.`. Use several tool calls in one "
         "turn when they are independent.\n\n"
+        f"{FINISH_NOW if finish_now else ''}"
         f'When done, call `finish` with `locations`: a list of at most {MAX_LOCATIONS} {{"path", '
         '"start_line", "end_line"} objects (1-based, inclusive), most important first. Prefer '
         "precise ranges (the function or statement to change) over whole files. Only report "
