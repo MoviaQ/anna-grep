@@ -316,7 +316,9 @@ def test_snippet_errors_return_failed_instead_of_escaping(
     monkeypatch.setattr(
         locate_mod,
         "run_rg_baseline",
-        lambda _tools, _query: type("R", (), {"locations": [Location("app.py", 1, 2)]})(),
+        lambda _tools, _query, *, multilang=False: type(
+            "R", (), {"locations": [Location("app.py", 1, 2)]}
+        )(),
     )
     monkeypatch.setattr(RepoTools, "read_lines", _boom)
     code = main(
@@ -429,17 +431,17 @@ def test_agent_mode_grep_uses_rank_and_scope(tmp_path: Path) -> None:
 
 def test_rg_mode_keeps_default_grep_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = _make_repo(tmp_path)
-    seen: list[tuple[bool, bool, bool]] = []
+    seen: list[tuple[bool, bool, bool, bool]] = []
     real_run_rg_baseline = locate_mod.run_rg_baseline
 
-    def _capture(tools, query):
-        seen.append((tools.grep_scope, tools.grep_rank, tools.path_hints))
-        return real_run_rg_baseline(tools, query)
+    def _capture(tools, query, *, multilang=False):
+        seen.append((tools.grep_scope, tools.grep_rank, tools.path_hints, multilang))
+        return real_run_rg_baseline(tools, query, multilang=multilang)
 
     monkeypatch.setattr(locate_mod, "run_rg_baseline", _capture)
     result = locate(repo, "Bug in `compute_invoice_total`", mode="rg")
     assert result.status == "ok"
-    assert seen == [(False, False, False)]
+    assert seen == [(False, False, False, True)]
 
 
 def test_locate_agent_against_loopback_http_server(tmp_path: Path) -> None:
@@ -591,6 +593,27 @@ def test_locate_rg_mode_and_cli(
     assert "127.0.0.1" in capsys.readouterr().err
 
 
+def test_locate_rg_mode_supports_non_python_repos(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    lines = [f"export const filler{i} = {i};" for i in range(1, 31)]
+    lines[14] = "export function calculateInvoiceTotal(amount: number) { return amount * 2; }"
+    (tmp_path / "src" / "invoice.ts").write_text("\n".join(lines) + "\n")
+    (tmp_path / "src" / "invoice.test.ts").write_text("calculateInvoiceTotal(1);\n")
+
+    result = locate(
+        tmp_path,
+        "Wrong rounding in `calculateInvoiceTotal`",
+        mode="rg",
+        options=LocateOptions(include_snippets=True),
+    )
+    assert result.status == "ok"
+    assert [item.path for item in result.items] == ["src/invoice.ts"]
+    assert result.items[0].kind == "file_slice"
+    assert result.items[0].start_line == 5
+    assert result.items[0].end_line == 25
+    assert "calculateInvoiceTotal" in result.items[0].content
+
+
 def test_locate_input_validation(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     with pytest.raises(ValueError, match="niepustym"):
@@ -740,7 +763,7 @@ def test_locate_fallback_rg_reports_fallback_when_rg_fails(
         ),
     )
 
-    def _boom(_tools: RepoTools, _query: str) -> object:
+    def _boom(_tools: RepoTools, _query: str, *, multilang: bool = False) -> object:
         raise ToolError("błąd rg")
 
     monkeypatch.setattr(locate_mod, "run_rg_baseline", _boom)

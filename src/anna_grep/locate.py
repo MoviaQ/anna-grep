@@ -422,7 +422,7 @@ def _run_rg(
 ) -> LocateResult:
     try:
         tools = RepoTools(root, opts.limits or RG_LIMITS)
-        rg_result = run_rg_baseline(tools, query)
+        rg_result = run_rg_baseline(tools, query, multilang=True)
     except ToolError as exc:
         return LocateResult(
             status="failed",
