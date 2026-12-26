@@ -28,6 +28,23 @@ Po treningu część tur z narzędziami dochodzi do limitu 1024 tokenów i zosta
 
 Pozostałe tury są krótkie: 99% ma mniej niż 490 tokenów. Propozycja do pomiaru: limit 512 tokenów na turę z narzędziami. To nie wyjaśnia całego spowolnienia: na egzaminie zadania bez uciętej tury też zajmują 30 s zamiast 17 s.
 
+## Dwie poprawki na kroku 800 (2026-12-26)
+
+Każda osobno wobec kroku 800 bez poprawki, te same 150 zadań.
+
+| | bez poprawki | dopisek w prompcie (`--finish-now`) | limit 512 (`--tool-turn-tokens 512`) |
+|---|---|---|---|
+| F1 plików | 0,767 | 0,755, Δ −0,012 [−0,040; +0,015] | 0,761, Δ −0,007 [−0,023; +0,005] |
+| F1 linii | 0,507 | 0,495, Δ −0,012 [−0,050; +0,026] | 0,496, Δ −0,011 [−0,028; +0,003] |
+| tokeny / zadanie | 613 | 567, Δ −46 [−113; +23] | 536, Δ −77 [−107; −48] |
+| zadania z uciętą turą | 22 | 22 | 27 |
+
+Dopisek nie pomaga: ucięć jest tyle samo, a oszczędność tokenów niepewna. Limit pewnie zmniejsza liczbę tokenów (o ok. 13%), a straty trafności nie widać, choć małej nie da się wykluczyć. Dalej idzie limit.
+
+Dwie z trzech awarii przy limicie zrobił sam limit: uciął `finish` w połowie i zadanie przepadało. Poprawka w `agent/loop.py`: takie ucięcie kosztuje turę, a model dostaje krok na samą odpowiedź. Liczby w tabeli są sprzed poprawki (pliki `-przed-poprawka`). Poprawka działa też bez limitu 512; we wcześniejszych wynikach dotyczyłaby jednego zadania egzaminu modelu bez treningu.
+
+Czasów nie porównujemy, bo Mac był różnie obciążony.
+
 ## Na czym się myli (AG-RL-9), krok 800
 
 | wynik zadania | liczba |
@@ -43,5 +60,6 @@ Z 225 dobrych plików model pominął 77, z czego 40 było w wynikach jego narz�
 ## Nie sprawdzone
 
 - Krok 1300 na Macu.
-- Czy limit 512 tokenów przyspiesza model bez straty trafności.
+- Limit 512 po poprawce i na pozostałych krokach (pomiar trwa).
+- Czy limit skraca czas zadania.
 - Jakie wzorce `grep` gubią 37 niewidzianych plików.

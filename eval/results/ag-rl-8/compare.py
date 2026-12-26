@@ -9,8 +9,18 @@ from anna_grep.harness.score import load_predictions
 from anna_grep.harness.scoring import load_gold, score_run
 
 HERE = Path(__file__).resolve().parent
-NAME = "agent-minicpm5-2b-q4_k_s-rebench-val-path-none-lora-{}-grep-scope-grep-rank"
-RUNS = {"krok 300": "d8aa9ad6", "krok 800": "72ec2409"}
+NAME = "agent-minicpm5-2b-q4_k_s-rebench-val-path-none-lora-{}"
+RUNS = {
+    "krok 300": "d8aa9ad6-grep-scope-grep-rank",
+    "krok 800": "72ec2409-grep-scope-grep-rank",
+    "krok 800, dopisek": "72ec2409-grep-scope-grep-rank-finish-now",
+    "krok 800, limit 512": "72ec2409-grep-scope-grep-rank-turn-512-przed-poprawka",
+}
+PAIRS = [
+    ("krok 300", "krok 800"),
+    ("krok 800", "krok 800, dopisek"),
+    ("krok 800", "krok 800, limit 512"),
+]
 RESAMPLES = 4000
 
 
@@ -30,6 +40,10 @@ def delta(pairs: list[tuple[str, float]]) -> str:
 
 def turns_of(record: dict) -> list[dict]:
     return (record["trace"] or {}).get("turns", [])
+
+
+def tokens_of(record: dict) -> int:
+    return sum(turn["completion_tokens"] or 0 for turn in turns_of(record))
 
 
 def describe(records: list[dict], gold_files: dict[str, set[str]]) -> str:
@@ -62,17 +76,27 @@ def main() -> None:
         gold_files = {
             row["instance_id"]: {f["path"] for f in row["files"]} for row in map(json.loads, fh)
         }
-    scores = []
-    for label, adapter in RUNS.items():
-        predictions, records = load_predictions(HERE / f"{NAME.format(adapter)}.predictions.jsonl")
-        scores.append({task: s[None] for task, s in score_run(predictions, tasks).items()})
+    scores, tokens = {}, {}
+    for label, suffix in RUNS.items():
+        predictions, records = load_predictions(HERE / f"{NAME.format(suffix)}.predictions.jsonl")
+        scores[label] = {task: s[None] for task, s in score_run(predictions, tasks).items()}
+        tokens[label] = {r["instance_id"]: tokens_of(r) for r in records}
         print(f"{label}: {describe(records, gold_files)}")
-    for label, metric in (("pliki", "files"), ("linie", "lines")):
-        rows = [(t.repo, *(getattr(s[t.instance_id], metric) for s in scores)) for t in tasks]
-        f1 = [(repo, old.f1, new.f1) for repo, old, new in rows if old and new]
-        before, after = (statistics.mean(row[i] for row in f1) for i in (1, 2))
-        change = delta([(repo, new - old) for repo, old, new in f1])
-        print(f"{label}: {before:.3f} -> {after:.3f}  Δ {change}")
+    for before, after in PAIRS:
+        print(f"\n{before} -> {after}")
+        for label, metric in (("pliki", "files"), ("linie", "lines")):
+            pairs = [
+                (t.repo, *(getattr(scores[run][t.instance_id], metric) for run in (before, after)))
+                for t in tasks
+            ]
+            f1 = [(repo, old.f1, new.f1) for repo, old, new in pairs if old and new]
+            old_mean, new_mean = (statistics.mean(row[i] for row in f1) for i in (1, 2))
+            change = delta([(repo, new - old) for repo, old, new in f1])
+            print(f"{label}: {old_mean:.3f} -> {new_mean:.3f}  Δ {change}")
+        saved = [
+            (t.repo, tokens[after][t.instance_id] - tokens[before][t.instance_id]) for t in tasks
+        ]
+        print(f"tokeny/zad: Δ {delta(saved)}")
 
 
 if __name__ == "__main__":
