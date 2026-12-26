@@ -21,7 +21,6 @@ Stan z 2026-12-25. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” ni�
 
 | ID | Zadanie | Właściciel | Stan |
 |---|---|---|---|
-| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Maciej / agenci | Draft PR #60 (`feat/ag-008-mcp`). Czeka na decyzję Macieja, czy zostajemy przy serwerze MCP (jak w [README.md](README.md)), czy CLI `locate` + skill wystarczą. |
 | AG-RL-6 | Egzamin modelu po etapie 2 | Claude Code | Krok 800 w `Q4_K_S` na 407 zadaniach `fresh-extra`, na Macu Macieja, start 2026-12-25 (adapter `ag-rl-3-800.gguf`, sha256 `72ec2409…`). Potem porównanie z krokiem 0 i 300 skryptem [compare.py](eval/results/ag-rl-3/compare.py) i zapis wyników etapu 2. |
 | AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | Claude Code | 0 USD, z zapisanych przebiegów (`rollouts.jsonl`, `validation.jsonl` na Dysku Macieja). Między krokiem 300 a 1200 liczba wywołań narzędzi prawie się nie zmieniła (7,6 → 8,0 na zadanie), a tokeny na wywołanie urosły z 45 do 86. **Ustalone 2026-12-25:** w grupach 8 prób tego samego zadania dłuższa połowa ma nagrodę wyższą o ok. 0,012 (kroki 300–800: [+0,005; +0,018]), a różnica długości między połowami rośnie z 156 do 363 tokenów. Nagroda nie liczy długości, więc trening prawdopodobnie sam zachęca do dłuższych odpowiedzi. **Zostało:** po AG-RL-6 puścić na Macu krok 300, 800 i 1300 na `rebench_val` i zobaczyć, co się wydłuża; zapis z Colaba nie ma treści wywołań. **Gotowe, gdy** jest decyzja w DECISIONS.md: kara za długość, limit albo brak zmian, z dowodem. |
 | AG-RL-9 | Na czym model po treningu się myli | Claude Code | 0 USD. Przejrzeć błędy kroku 800 na `rebench_val` (nie na `fresh-extra`, bo to egzamin): 8% prób bez żadnego dobrego pliku, 9% z dobrym plikiem i bez dobrych linii. **Ustalone 2026-12-25:** na 150 zadań w 10 obie próby nie mają dobrego pliku (5 z nich ma zero we wszystkich 14 pomiarach, od kroku 0 do 1300), a w 10 obie mają plik bez dobrych linii. **Zostało:** po AG-RL-6 przebieg na Macu z treścią wywołań. Podzielić na rodzaje: zły wzorzec, plik widziany i pominięty, zły zakres linii. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
@@ -66,6 +65,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
+| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | PR #60 (`feat/ag-008-mcp`, head `f33312c`, `peer-pr-review` 3/3 `PASS`); [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `test_mcp` + `test_locate`: 54 passed (`f33312c`); pełne `pytest -m 'not data' --cov=anna_grep`: 868 passed, 1 deselected, pokrycie 89,64% (`b44dceb`). |
 
 ## Gotowe
 
@@ -105,7 +105,6 @@ Zasady wspólne:
 ## Blokady
 
 - AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
-- AG-008: czeka na decyzję Macieja, czy robimy serwer MCP (draft PR #60 otwarty).
 - AG-RL-7: czeka na decyzję Macieja, który krok i gdzie trzymać plik modelu.
 
 ## Historia przekazania
