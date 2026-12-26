@@ -2,6 +2,7 @@ import json
 import random
 import statistics
 from collections import defaultdict
+from itertools import combinations
 from pathlib import Path
 
 from anna_grep.harness.run_baseline import FRESH_EXTRA, gold_path
@@ -14,7 +15,9 @@ TOOLS = "grep-scope-grep-rank.predictions.jsonl"
 RUNS = {
     "przed treningiem": HERE / f"{STEM}-{TOOLS}",
     "po 300 krokach": HERE / f"{STEM}-lora-d8aa9ad6-{TOOLS}",
+    "po 800 krokach": HERE / f"{STEM}-lora-72ec2409-{TOOLS}",
 }
+PAIRS = list(combinations(RUNS, 2))
 RESAMPLES = 4000
 
 
@@ -47,24 +50,33 @@ def completion_tokens(record: dict) -> int:
     return sum(turn["completion_tokens"] or 0 for turn in turns)
 
 
+def compare(members: list[GoldTask], before: dict, after: dict, metric: str) -> str:
+    rows = [
+        (t.repo, getattr(before[t.instance_id], metric), getattr(after[t.instance_id], metric))
+        for t in members
+    ]
+    f1 = [(repo, old.f1, new.f1) for repo, old, new in rows if old and new]
+    old_mean = statistics.mean(old for _, old, _ in f1)
+    new_mean = statistics.mean(new for _, _, new in f1)
+    better, worse = sum(b > a for _, a, b in f1), sum(b < a for _, a, b in f1)
+    change = delta([(repo, new - old) for repo, old, new in f1])
+    return f"{old_mean:.3f} -> {new_mean:.3f}  Δ {change}  +{better} -{worse}"
+
+
 def main() -> None:
     tasks = load_gold(gold_path(FRESH_EXTRA))
-    scores, records = [], []
-    for path in RUNS.values():
+    scores, records = {}, {}
+    for name, path in RUNS.items():
         predictions, run_records = load_predictions(path)
-        scores.append({task: s[None] for task, s in score_run(predictions, tasks).items()})
-        records.append({r["instance_id"]: r for r in run_records})
+        scores[name] = {task: s[None] for task, s in score_run(predictions, tasks).items()}
+        records[name] = {r["instance_id"]: r for r in run_records}
     for group, members in groups(tasks).items():
         print(f"## {group}: {len(members)} zadań, {len({t.repo for t in members})} projektów")
-        for label, metric in (("pliki", "files"), ("linie", "lines")):
-            rows = [(t.repo, *(getattr(s[t.instance_id], metric) for s in scores)) for t in members]
-            f1 = [(repo, old.f1, new.f1) for repo, old, new in rows if old and new]
-            before = statistics.mean(old for _, old, _ in f1)
-            after = statistics.mean(new for _, _, new in f1)
-            better, worse = sum(b > a for _, a, b in f1), sum(b < a for _, a, b in f1)
-            change = delta([(repo, new - old) for repo, old, new in f1])
-            print(f"{label}: {before:.3f} -> {after:.3f}  Δ {change}  +{better} -{worse}")
-        for name, run in zip(RUNS, records, strict=True):
+        for old_name, new_name in PAIRS:
+            print(f"{old_name} -> {new_name}")
+            for label, metric in (("pliki", "files"), ("linie", "lines")):
+                print(f"  {label}: {compare(members, scores[old_name], scores[new_name], metric)}")
+        for name, run in records.items():
             chosen = [run[t.instance_id] for t in members]
             failed = sum(r["status"] != "ok" for r in chosen)
             seconds = statistics.median(r["seconds"] for r in chosen)
