@@ -59,6 +59,41 @@ Po poprawce, te same 150 zadań. Przy kroku 800 poprawka zmieniła tylko dwa zad
 
 Krok 1200 wobec 800: pliki +0,012 [−0,017; +0,041], linie +0,037 [+0,001; +0,077], tokeny +270 [+230; +311]. Dolny koniec przedziału linii jest tuż nad zerem, a porównujemy pięć kroków naraz, więc to jeszcze nie dowód. Do potwierdzenia na `dev-select` idą 1200 i 800 oraz model bez treningu. Krok 500 ma trafność jak 800, ale zużywa o 160 tokenów więcej.
 
+## Potwierdzenie na `dev-select` (2026-12-26)
+
+99 zadań nieużytych do wyboru kroku, 11 projektów, wszystkie trzy przebiegi z limitem 512. Tabela: `uv run python eval/results/ag-rl-8/compare_select.py`.
+
+| | bez treningu | krok 800 | krok 1200 |
+|---|---|---|---|
+| F1 plików | 0,754 | 0,800 | 0,800 |
+| F1 linii | 0,505 | 0,543 | 0,556 |
+| tokeny / zadanie | 250 | 537 | 784 |
+| mediana czasu zadania | 10,5 s | 23,0 s | 27,7 s |
+| awarie | 0 | 1 | 0 |
+
+- **Trening pomaga w plikach:** krok 800 wobec modelu bez treningu +0,045 [+0,010; +0,080], krok 1200 +0,046 [+0,006; +0,138].
+- **W liniach poprawa niepewna:** +0,037 [−0,014; +0,096] i +0,050 [−0,036; +0,111].
+- **Krok 1200 nie jest potwierdzony jako lepszy od 800:** pliki +0,001 [−0,038; +0,091], linie +0,013 [−0,081; +0,080], a zużywa o 247 tokenów więcej. Przy remisie wygrywa krok 800.
+- **Koszt treningu:** krok 800 pisze ponad dwa razy więcej tokenów niż model bez treningu. Czasy są orientacyjne, bo Mac był różnie obciążony.
+
+Przedziały są szerokie: 46 z 99 zadań to django, a projektów jest tylko 11. Losowanie po zadaniach zamiast po projektach daje te same wnioski.
+
+F1 plików / linii w projektach (D-026):
+
+| projekt (zadania) | bez treningu | krok 800 | krok 1200 |
+|---|---|---|---|
+| django (46) | 0,703 / 0,509 | 0,753 / 0,537 | 0,719 / 0,566 |
+| sympy (14) | 0,833 / 0,421 | 0,833 / 0,548 | 0,857 / 0,579 |
+| sphinx (9) | 0,667 / 0,550 | 0,741 / 0,439 | 0,889 / 0,616 |
+| scikit-learn (7) | 0,810 / 0,694 | 0,857 / 0,711 | 0,810 / 0,428 |
+| matplotlib (6) | 0,889 / 0,250 | 0,944 / 0,394 | 0,778 / 0,227 |
+| xarray (5) | 0,833 / 0,663 | 0,833 / 0,718 | 0,833 / 0,694 |
+| astropy (4) | 1,000 / 0,750 | 1,000 / 0,750 | 1,000 / 0,719 |
+| pytest (4) | 0,750 / 0,481 | 1,000 / 0,459 | 1,000 / 0,639 |
+| pylint (2) | 0,583 / 0,026 | 0,333 / 0,152 | 0,833 / 0,206 |
+| seaborn (1) | 0,667 / 0,667 | 1,000 / 1,000 | 1,000 / 1,000 |
+| requests (1) | 0,667 / 0,468 | 0,667 / 0,347 | 1,000 / 0,667 |
+
 ## Na czym się myli (AG-RL-9), krok 800
 
 | wynik zadania | liczba |
@@ -74,6 +109,6 @@ Z 225 dobrych plików model pominął 77, z czego 40 było w wynikach jego narz�
 ## Nie sprawdzone
 
 - Krok 1300 na Macu.
-- Potwierdzenie kroków 800 i 1200 na `dev-select` (pomiar trwa).
-- Czy limit skraca czas zadania.
+- Czy limit skraca czas zadania (potrzebny pomiar na przemian).
+- Krok 800 z limitem na `fresh-extra`: egzamin był bez limitu.
 - Jakie wzorce `grep` gubią 37 niewidzianych plików.
