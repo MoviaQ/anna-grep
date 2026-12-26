@@ -75,7 +75,6 @@ Ok. 7 pierwszych minut egzaminu kroku 800 szło równolegle z innym obciążają
 
 - Dlaczego walidacja rosła, a egzamin nie.
 - Kroki 900–1300 na egzaminie. Celowo: `fresh-extra` nie służy do wybierania kroku.
-
 - Szybkość z adapterem wtopionym w plik modelu.
 - Powtórka treningu z innym ziarnem: to wynik jednego przebiegu.
 
