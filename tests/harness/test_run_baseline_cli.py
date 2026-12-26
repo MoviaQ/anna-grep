@@ -423,3 +423,19 @@ def test_fresh_extra_statements_come_from_the_extra_file(monkeypatch) -> None:
     assert run_baseline.split_statements("fresh-extra") == {
         "problems_extra.jsonl": "gold_fresh_extra.jsonl"
     }
+
+
+def test_rebench_val_gold_has_150_tasks_apart_from_the_exam() -> None:
+    val = load_gold(run_baseline.gold_path("rebench-val"))
+    extra = load_gold(run_baseline.gold_path("fresh-extra"))
+    assert len(val) == 150
+    assert not {t.repo for t in val} & {t.repo for t in extra}
+
+
+def test_rebench_val_statements_come_from_swe_rebench(monkeypatch) -> None:
+    monkeypatch.setattr(run_baseline, "problem_statements", lambda key: {"dataset": key})
+    assert run_baseline.split_statements("rebench-val") == {"dataset": "rebench"}
+
+
+def test_rebench_val_is_loaded_whole() -> None:
+    assert "rebench-val" in run_baseline.WHOLE_FILE_SPLITS
