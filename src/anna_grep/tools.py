@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -46,7 +47,7 @@ _GREP_ROW = re.compile(r"^(.+?):(\d+):")
 _GREP_ROW_PATH = re.compile(r"^(.+?):\d+:")
 _GREP_PER_FILE = 10
 _GREP_HIDDEN_FILES = 10
-_CODE_SUFFIXES = frozenset(
+CODE_SUFFIXES = frozenset(
     [
         ".c",
         ".cc",
@@ -490,6 +491,8 @@ class RepoTools:
         rel_path: str = ".",
         ignore_case: bool = False,
         file_glob: str | None = None,
+        *,
+        file_globs: Sequence[str] | None = None,
     ) -> ToolResult:
         """Trafienia ripgrepa jako `ścieżka:linia: treść`. Bez podążania za dowiązaniami."""
         if not isinstance(pattern, str) or pattern == "":
@@ -516,10 +519,14 @@ class RepoTools:
         ]
         if ignore_case:
             args.append("--ignore-case")
+        if file_glob is not None and file_globs is not None:
+            raise ToolError("podaj file_glob albo file_globs, nie oba")
         if file_glob is not None:
-            if not file_glob or "\x00" in file_glob or "/" in file_glob or file_glob[0] == "!":
-                raise ToolError(f"zły filtr plików: {file_glob!r} (oczekiwano np. '*.py')")
-            args.append(f"--glob={file_glob}")
+            args.append(f"--glob={_validate_file_glob(file_glob)}")
+        elif file_globs is not None:
+            if isinstance(file_globs, (str, bytes)) or not file_globs:
+                raise ToolError(f"zły filtr plików: {file_globs!r} (oczekiwano niepustej listy)")
+            args.extend(f"--glob={_validate_file_glob(glob_item)}" for glob_item in file_globs)
         input_data: bytes | None = None
         if target_is_file:
             canonical, data = self._read_file_with_path(rel_path)
@@ -646,7 +653,7 @@ def _find_rg() -> str:
 def _grep_file_class(path: str) -> int:
     """0: kod, 1: testy, 2: dokumentacja i reszta."""
     pure = PurePosixPath(path)
-    if pure.suffix not in _CODE_SUFFIXES or _DOC_DIRS.intersection(pure.parts[:-1]):
+    if pure.suffix not in CODE_SUFFIXES or _DOC_DIRS.intersection(pure.parts[:-1]):
         return 2
     if (
         "tests" in pure.parts[:-1]
@@ -687,6 +694,18 @@ def _format_scope(span: Span) -> str:
     kind = "funkcja" if span.kind == "function" else "klasa"
     lines = f"linia {span.start}" if span.start == span.end else f"linie {span.start}–{span.end}"
     return f"{kind} {span.name}, {lines}"
+
+
+def _validate_file_glob(file_glob: str) -> str:
+    if (
+        not isinstance(file_glob, str)
+        or not file_glob
+        or "\x00" in file_glob
+        or "/" in file_glob
+        or file_glob[0] == "!"
+    ):
+        raise ToolError(f"zły filtr plików: {file_glob!r} (oczekiwano np. '*.py')")
+    return file_glob
 
 
 def _require_int(name: str, value: object) -> None:

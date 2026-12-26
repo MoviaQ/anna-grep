@@ -1,9 +1,13 @@
 """CLI pakietu `anna-grep`: czysty JSON na `stdout`, błędy konfiguracji na `stderr`.
 
 `serve` wystawia przypięty model na lokalnym `llama-server` (moduł `serve`).
+`mcp` uruchamia serwer MCP po `stdio` wystawiający narzędzie `locate` (tylko do odczytu).
 
 Kody wyjścia dla `serve`: `0` po zatrzymaniu sygnałem, `1` po awarii pobierania albo serwera,
 `2` przy błędnych argumentach.
+
+Kody wyjścia dla `mcp`: `0` po zamknięciu `stdin` albo sygnale przerwania,
+`2` przy błędnych argumentach lub konfiguracji (komunikat na `stderr`).
 
 Kody wyjścia dla `locate`:
 - `0`: poprawny wynik JSON (`status` to `ok` albo `abstained`),
@@ -28,6 +32,7 @@ from anna_grep.locate import (
     LocateOptions,
     locate,
 )
+from anna_grep.mcp import McpConfig, run_stdio
 from anna_grep.serve import DEFAULT_MODELS_DIR, DEFAULT_PORT, serve
 from anna_grep.tools import ToolError
 
@@ -38,9 +43,8 @@ def _read_query(args: argparse.Namespace) -> str:
     return args.query
 
 
-def _cmd_locate(args: argparse.Namespace) -> int:
-    query = _read_query(args)
-    options = LocateOptions(
+def _options_from_args(args: argparse.Namespace) -> LocateOptions:
+    return LocateOptions(
         max_files=args.max_files,
         max_lines=None if args.no_line_limit else args.max_lines,
         include_snippets=args.include_snippets,
@@ -51,6 +55,11 @@ def _cmd_locate(args: argparse.Namespace) -> int:
         max_tokens=args.max_tokens,
         timeout_s=args.timeout,
     )
+
+
+def _cmd_locate(args: argparse.Namespace) -> int:
+    query = _read_query(args)
+    options = _options_from_args(args)
     result = locate(
         args.workspace,
         query,
@@ -63,6 +72,57 @@ def _cmd_locate(args: argparse.Namespace) -> int:
     )
     print(result.to_json(), flush=True)
     return 1 if result.status == "failed" else 0
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    config = McpConfig(
+        workspace=args.workspace,
+        mode=args.mode,
+        fallback=args.fallback,
+        llama_url=args.llama_url,
+        model=args.model,
+        answer_prefill=args.answer_prefill,
+        options=_options_from_args(args),
+    )
+    return run_stdio(config)
+
+
+def _add_locate_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--mode", choices=("agent", "rg"), default="agent")
+    parser.add_argument(
+        "--fallback",
+        choices=("rg",),
+        default=None,
+        help="Jawny tryb zapasowy dla --mode agent przy awarii, timeoucie lub abstained",
+    )
+    parser.add_argument(
+        "--llama-url",
+        default=None,
+        help="Adres lokalnego llama-server (tylko http://127.0.0.1 lub http://localhost)",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=f"Klucz przypiętego modelu ({', '.join(PRODUCT_MODELS)}) albo własna nazwa",
+    )
+    parser.add_argument(
+        "--answer-prefill",
+        default=None,
+        help="Prefill znacznika wywołania narzędzia dla własnego modelu (D-038)",
+    )
+    parser.add_argument("--max-files", type=int, default=MAX_FILES)
+    parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
+    parser.add_argument("--no-line-limit", action="store_true", help="Wyłącza limit linii (D-029)")
+    parser.add_argument(
+        "--include-snippets",
+        action="store_true",
+        help="Dokleja kod z dysku jako `kind=file_slice` (D-013)",
+    )
+    parser.add_argument("--max-snippet-chars", type=int, default=DEFAULT_MAX_SNIPPET_CHARS)
+    parser.add_argument("--max-tool-turns", type=int, default=D020.max_tool_turns)
+    parser.add_argument("--max-calls-per-turn", type=int, default=D020.max_calls_per_turn)
+    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
+    parser.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT_S)
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -90,41 +150,19 @@ def build_parser() -> argparse.ArgumentParser:
     loc.set_defaults(run=_cmd_locate)
     loc.add_argument("--workspace", type=Path, required=True, help="Ścieżka do repozytorium")
     loc.add_argument("--query", required=True, help="Opis zadania albo `-` aby wczytać ze stdin")
-    loc.add_argument("--mode", choices=("agent", "rg"), default="agent")
-    loc.add_argument(
-        "--fallback",
-        choices=("rg",),
+    _add_locate_args(loc)
+
+    mcp = commands.add_parser(
+        "mcp", help="Uruchom serwer MCP po stdio z narzędziem locate (tylko do odczytu)"
+    )
+    mcp.set_defaults(run=_cmd_mcp)
+    mcp.add_argument(
+        "--workspace",
+        type=Path,
         default=None,
-        help="Jawny tryb zapasowy dla --mode agent przy awarii, timeoucie lub abstained",
+        help="Opcjonalny katalog repozytorium przypinający wywołania narzędzia",
     )
-    loc.add_argument(
-        "--llama-url",
-        default=None,
-        help="Adres lokalnego llama-server (tylko http://127.0.0.1 lub http://localhost)",
-    )
-    loc.add_argument(
-        "--model",
-        default=None,
-        help=f"Klucz przypiętego modelu ({', '.join(PRODUCT_MODELS)}) albo własna nazwa",
-    )
-    loc.add_argument(
-        "--answer-prefill",
-        default=None,
-        help="Prefill znacznika wywołania narzędzia dla własnego modelu (D-038)",
-    )
-    loc.add_argument("--max-files", type=int, default=MAX_FILES)
-    loc.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
-    loc.add_argument("--no-line-limit", action="store_true", help="Wyłącza limit linii (D-029)")
-    loc.add_argument(
-        "--include-snippets",
-        action="store_true",
-        help="Dokleja kod z dysku jako `kind=file_slice` (D-013)",
-    )
-    loc.add_argument("--max-snippet-chars", type=int, default=DEFAULT_MAX_SNIPPET_CHARS)
-    loc.add_argument("--max-tool-turns", type=int, default=D020.max_tool_turns)
-    loc.add_argument("--max-calls-per-turn", type=int, default=D020.max_calls_per_turn)
-    loc.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
-    loc.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT_S)
+    _add_locate_args(mcp)
 
     srv = commands.add_parser(
         "serve", help="Uruchom llama-server z przypiętym modelem na 127.0.0.1 (do Ctrl+C)"
