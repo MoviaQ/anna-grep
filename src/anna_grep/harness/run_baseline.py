@@ -67,17 +67,20 @@ log = logging.getLogger("run_baseline")
 ROOT = Path(__file__).resolve().parents[3]
 HELDOUT = "heldout"
 FRESH_EXTRA = "fresh-extra"
-WHOLE_FILE_SPLITS = (HELDOUT, FRESH_EXTRA)
+REBENCH_VAL = "rebench-val"
+WHOLE_FILE_SPLITS = (HELDOUT, FRESH_EXTRA, REBENCH_VAL)
 
 
 def gold_path(split: str) -> Path:
-    """Plik wzorca dla podziału: `fresh`, `fresh-extra` i `heldout` mają osobne."""
+    """Plik wzorca dla podziału: `fresh`, `fresh-extra`, `heldout` i `rebench-val` mają osobne."""
     if split == fresh.SPLIT:
         return fresh.GOLD_PATH
     if split == FRESH_EXTRA:
         return fresh.EXTRA_GOLD_PATH
     if split == HELDOUT:
         return ROOT / "eval" / "results" / "sft-v3-v5" / "heldout" / "gold.jsonl"
+    if split == REBENCH_VAL:
+        return ROOT / "eval" / "tasks" / "rebench_val.jsonl"
     return ROOT / "eval" / "tasks" / "gold.jsonl"
 
 
@@ -86,7 +89,8 @@ def split_statements(split: str) -> dict[str, str]:
         return fresh.load_statements()
     if split == FRESH_EXTRA:
         return fresh.load_statements(fresh.EXTRA_PROBLEMS_PATH, fresh.EXTRA_GOLD_PATH)
-    return problem_statements("swegym" if split == HELDOUT else "verified")
+    datasets = {HELDOUT: "swegym", REBENCH_VAL: "rebench"}
+    return problem_statements(datasets.get(split, "verified"))
 
 
 def problem_statements(dataset_key: str) -> dict[str, str]:
@@ -242,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--split",
         required=True,
-        choices=["dev-tune", "dev-select", "test", fresh.SPLIT, FRESH_EXTRA, HELDOUT],
+        choices=["dev-tune", "dev-select", "test", fresh.SPLIT, *WHOLE_FILE_SPLITS],
     )
     parser.add_argument("--model", choices=sorted(MODELS), help="dla --system agent")
     parser.add_argument("--llama-server", default="llama-server", help="ścieżka do llama-server")
