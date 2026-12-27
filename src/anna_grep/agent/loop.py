@@ -122,6 +122,13 @@ class TurnLog:
     content: str | None = None
 
 
+def uses_tool_budget(phase: str, calls: list[tuple[str, str]]) -> bool:
+    """Czy tura zużyła budżet narzędzi; `calls` to pary (nazwa, status)."""
+    return phase == "tools" and not any(
+        name == FINISH and status != "malformed" for name, status in calls
+    )
+
+
 @dataclass
 class Episode:
     status: str
@@ -138,9 +145,7 @@ class Episode:
     def tool_turns(self) -> int:
         """Tury, które zużyły budżet narzędzi (także tura bez żadnego wywołania)."""
         return sum(
-            t.phase == "tools"
-            and not any(c.name == FINISH and c.status != "malformed" for c in t.calls)
-            for t in self.turns
+            uses_tool_budget(t.phase, [(c.name, c.status) for c in t.calls]) for t in self.turns
         )
 
     @property

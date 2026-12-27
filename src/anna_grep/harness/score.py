@@ -21,6 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 
+from anna_grep.agent.loop import uses_tool_budget
 from anna_grep.answer import Location
 from anna_grep.harness.scoring import (
     LINE_THRESHOLDS,
@@ -74,7 +75,7 @@ def trace_stats(records: list[dict], tasks: list[GoldTask]) -> list[str]:
         _search_calls(t)
         for r in traced
         for t in r["trace"]["turns"]
-        if t["phase"] == "tools" and not any(c["name"] == "finish" for c in t["calls"])
+        if uses_tool_budget(t["phase"], [(c["name"], c["status"]) for c in t["calls"]])
     ]
     total_calls = [sum(_search_calls(t) for t in r["trace"]["turns"]) for r in traced]
     violations = sum(r["trace"]["budget_violations"] for r in traced)

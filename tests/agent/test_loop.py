@@ -17,6 +17,8 @@ from anna_grep.agent.loop import (
     run_episode,
 )
 from anna_grep.answer import Location
+from anna_grep.harness.score import trace_stats
+from anna_grep.harness.scoring import GoldTask
 from anna_grep.tools import Limits, RepoTools
 
 LIMITS = Limits(200, 50, 100, 300, 10.0, 10.0)
@@ -252,6 +254,17 @@ def test_finish_cut_by_the_token_limit_costs_a_turn_not_the_episode(tools: RepoT
     assert [c.status for c in ep.turns[0].calls] == ["malformed"]
     assert policy.seen_messages[1][:-1] == policy.seen_messages[0]
     assert policy.seen_messages[1][-1]["content"].startswith("Your previous reply")
+
+
+def test_report_counts_the_same_tool_turns_as_the_episode(tools: RepoTools) -> None:
+    grep = turn(call("grep", 0, pattern="foo"))
+    policy = Scripted([grep, cut_finish(), finish(("pkg/mod.py", 1, 1))])
+    ep = run_episode(policy, tools, "x", Budget(max_tool_turns=4, max_calls_per_turn=8))
+    report = trace_stats(
+        [{"instance_id": "a", **episode_record(ep)}], [GoldTask("a", "r", "dev", ())]
+    )
+    assert ep.tool_turns == 2
+    assert "- wywołania na turę: mediana 0.5; 0: 1, 1: 1" in report
 
 
 def test_finish_cut_in_the_answer_step_fails(tools: RepoTools) -> None:
