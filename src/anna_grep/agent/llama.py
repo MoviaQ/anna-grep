@@ -515,12 +515,15 @@ class LlamaServerPolicy:
     answer_prefill: str
     timeout: float = 900.0
     answer_format: AnswerFormat = "json"
+    tool_turn_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if not self.answer_prefill:
             raise ValueError("answer_prefill nie może być pusty (D-038)")
         if self.answer_format == "python" and self.answer_prefill != _MINICPM5_PREFILL:
             raise ValueError("answer_format=python działa tylko z szablonem MiniCPM5 (AG-017)")
+        if self.tool_turn_tokens is not None and self.tool_turn_tokens < 1:
+            raise ValueError("tool_turn_tokens musi być dodatnie")
         self.base_url = validate_loopback_url(self.base_url)
 
     def request_body(
@@ -529,8 +532,10 @@ class LlamaServerPolicy:
         tools: list[dict[str, Any]],
         tool_choice: ToolChoice,
     ):
+        max_tokens = self.tool_turn_tokens or self.max_tokens
         if isinstance(tool_choice, dict):
             messages = [*messages, {"role": "assistant", "content": self.answer_prefill}]
+            max_tokens = self.max_tokens
         return {
             "messages": messages,
             "tools": tools,
@@ -538,7 +543,7 @@ class LlamaServerPolicy:
             "parallel_tool_calls": True,
             "temperature": self.temperature,
             "seed": self.seed,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max_tokens,
             "cache_prompt": True,
             "chat_template_kwargs": {"enable_thinking": self.enable_thinking},
         }

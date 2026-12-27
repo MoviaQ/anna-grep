@@ -3,6 +3,7 @@ import json
 import shlex
 import sys
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import ClassVar
@@ -512,3 +513,15 @@ def test_python_format_needs_minicpm5_template() -> None:
         LlamaServerPolicy(
             "http://127.0.0.1:9", 8, 0.0, 0, False, "<tool_call>\n", answer_format="python"
         )
+
+
+def test_tool_turn_tokens_limit_only_turns_with_tools(server) -> None:
+    policy = replace(_policy(server), tool_turn_tokens=16)
+    messages = [{"role": "user", "content": "hi"}]
+    assert policy.request_body(messages, TOOLS, "auto")["max_tokens"] == 16
+    assert policy.request_body(messages, TOOLS, FINISH_CHOICE)["max_tokens"] == 64
+
+
+def test_tool_turn_tokens_must_be_positive(server) -> None:
+    with pytest.raises(ValueError, match="tool_turn_tokens"):
+        replace(_policy(server), tool_turn_tokens=0)
