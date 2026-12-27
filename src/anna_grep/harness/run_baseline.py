@@ -242,10 +242,10 @@ def results_name(
     scope = "-grep-scope" if grep_scope else ""
     hints = "-hints" if path_hints else ""
     ranked = "-grep-rank" if grep_rank else ""
-    ranked += "-finish-now" if finish_now else ""
-    ranked += f"-turn-{tool_turn_tokens}" if tool_turn_tokens else ""
+    finish = "-finish-now" if finish_now else ""
+    turn = f"-turn-{tool_turn_tokens}" if tool_turn_tokens else ""
     suffix = f"-first{max_tasks}" if max_tasks else ""
-    return f"{name}-{split}{variant}{adapter}{answer}{scope}{hints}{ranked}{suffix}"
+    return f"{name}-{split}{variant}{adapter}{answer}{scope}{hints}{ranked}{finish}{turn}{suffix}"
 
 
 def main(argv: list[str] | None = None) -> int:
