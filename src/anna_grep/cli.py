@@ -89,8 +89,8 @@ def _auto_serve_from_args(args: argparse.Namespace) -> AutoServe | None:
             flags = ", ".join("--" + name.replace("_", "-") for name in given)
             raise ValueError(f"{flags}: tylko razem z --auto-serve")
         return None
-    if args.mode != "agent" or args.llama_url is None or args.model is None:
-        raise ValueError("--auto-serve wymaga --mode agent, --llama-url i --model")
+    if args.llama_url is None or args.model is None:
+        raise ValueError("--auto-serve wymaga --llama-url i --model")
     if args.answer_prefill is not None:
         raise ValueError("--auto-serve nie obsługuje --answer-prefill")
     url = urllib.parse.urlparse(validate_loopback_url(args.llama_url))
