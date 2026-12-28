@@ -450,6 +450,21 @@ def running_llama_server(
                     proc.wait()
 
 
+def served_model(base_url: str) -> str | None:
+    """Nazwa modelu na `base_url`; `None`, gdy nikt nie słucha albo model się wczytuje."""
+    try:
+        with _LOCAL_OPENER.open(f"{base_url}/v1/models", timeout=5) as response:
+            return json.load(response)["data"][0]["id"]
+    except urllib.error.HTTPError as exc:
+        if exc.code == 503:
+            return None
+        raise ModelError(f"{base_url}: odpowiada inny program (HTTP {exc.code})") from exc
+    except (ValueError, LookupError, TypeError, http.client.HTTPException) as exc:
+        raise ModelError(f"{base_url}: odpowiada inny program ({exc})") from exc
+    except OSError:
+        return None
+
+
 def _parse_timings(payload: Any) -> dict[str, Any] | None:
     """Waliduje pole `timings` specyficzne dla llama.cpp (prefill, dekodowanie)."""
     timings = payload.get("timings")

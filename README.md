@@ -113,6 +113,16 @@ Domyślnie zwraca same ścieżki i zakresy linii (`include_snippets=false`), że
 }
 ```
 
+Żeby nie uruchamiać `anna-grep serve` ręcznie, dodaj do `args` flagę `--auto-serve` (AG-019). Przy pierwszym pytaniu serwer MCP sam uruchomi model na porcie z `--llama-url`, a po 600 s bez pytań (`--sleep-idle-seconds`) `llama-server` zwolni pamięć i obudzi się przy następnym. Wszyscy klienci z tym samym portem dzielą jeden model:
+
+```json
+"--auto-serve",
+"--llama-server", "/ścieżka/do/llama-server",
+"--lora", "/ścieżka/do/adapter.gguf"
+```
+
+`--lora` jest opcjonalne. Plik modelu musi już być na dysku: pierwsze pobranie zrób przez `anna-grep serve`, bo start ma limit 120 s. Jeśli na porcie działa inny program albo inny model, narzędzie zgłasza błąd (albo przechodzi na `rg` z `--fallback rg`). Uśpiony serwer zostaje po zamknięciu klientów; zatrzymuje go `kill $(lsof -tiTCP:8080 -sTCP:LISTEN)`. Logi: `~/.cache/anna-grep/serve-<port>.log`.
+
 Bez modelu działa `--mode rg` (bez `--llama-url`, `--model` ani `--fallback`). Jeśli pominiesz `--workspace`, wywołanie narzędzia musi podać bezwzględną ścieżkę `workspace`; jeśli je ustawisz, narzędzie nie wyjdzie poza ten katalog (również przez `..` ani dowiązania symboliczne).
 
 ## Trening (bramka TRL)

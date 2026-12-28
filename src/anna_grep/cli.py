@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 
-from anna_grep.agent.llama import D033_CONTEXT, PRODUCT_MODELS
+from anna_grep.agent.llama import D033_CONTEXT, PRODUCT_MODELS, validate_loopback_url
 from anna_grep.agent.loop import D020, Budget
+from anna_grep.autostart import DEFAULT_SLEEP_IDLE_S, AutoServe
 from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
 from anna_grep.locate import (
     DEFAULT_MAX_SNIPPET_CHARS,
@@ -74,6 +76,29 @@ def _cmd_locate(args: argparse.Namespace) -> int:
     return 1 if result.status == "failed" else 0
 
 
+def _auto_serve_from_args(args: argparse.Namespace) -> AutoServe | None:
+    settings = {
+        "lora": args.lora,
+        "llama_server": args.llama_server,
+        "models_dir": args.models_dir,
+        "sleep_idle_seconds": args.sleep_idle_seconds,
+    }
+    given = {name: value for name, value in settings.items() if value is not None}
+    if not args.auto_serve:
+        if given:
+            flags = ", ".join("--" + name.replace("_", "-") for name in given)
+            raise ValueError(f"{flags}: tylko razem z --auto-serve")
+        return None
+    if args.mode != "agent" or args.llama_url is None or args.model is None:
+        raise ValueError("--auto-serve wymaga --mode agent, --llama-url i --model")
+    if args.answer_prefill is not None:
+        raise ValueError("--auto-serve nie obsługuje --answer-prefill")
+    url = urllib.parse.urlparse(validate_loopback_url(args.llama_url))
+    if url.path or url.port is None:
+        raise ValueError("--auto-serve wymaga --llama-url bez ścieżki")
+    return AutoServe(model=args.model, port=url.port, **given)
+
+
 def _cmd_mcp(args: argparse.Namespace) -> int:
     config = McpConfig(
         workspace=args.workspace,
@@ -83,6 +108,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         model=args.model,
         answer_prefill=args.answer_prefill,
         options=_options_from_args(args),
+        auto_serve=_auto_serve_from_args(args),
     )
     return run_stdio(config)
 
@@ -137,6 +163,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         context=args.context,
         threads=args.threads,
         log_path=args.log,
+        sleep_idle_seconds=args.sleep_idle_seconds,
     )
 
 
@@ -163,6 +190,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Opcjonalny katalog repozytorium przypinający wywołania narzędzia",
     )
     _add_locate_args(mcp)
+    mcp.add_argument(
+        "--auto-serve",
+        action="store_true",
+        help="Przy pierwszym pytaniu uruchom `anna-grep serve` na porcie z --llama-url",
+    )
+    mcp.add_argument("--lora", type=Path, default=None, help="Adapter GGUF (z --auto-serve)")
+    mcp.add_argument("--llama-server", default=None, help="Program llama-server (z --auto-serve)")
+    mcp.add_argument(
+        "--models-dir", type=Path, default=None, help="Katalog na pliki GGUF (z --auto-serve)"
+    )
+    mcp.add_argument(
+        "--sleep-idle-seconds",
+        type=int,
+        default=None,
+        help=f"Po ilu sekundach bez pytań zwolnić pamięć (domyślnie {DEFAULT_SLEEP_IDLE_S})",
+    )
 
     srv = commands.add_parser(
         "serve", help="Uruchom llama-server z przypiętym modelem na 127.0.0.1 (do Ctrl+C)"
@@ -190,6 +233,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     srv.add_argument("--context", type=int, default=D033_CONTEXT)
     srv.add_argument("--threads", type=int, default=None, help="Domyślnie wszystkie rdzenie")
+    srv.add_argument(
+        "--sleep-idle-seconds",
+        type=int,
+        default=None,
+        help="Po ilu sekundach bez pytań zwolnić pamięć (domyślnie nigdy)",
+    )
     srv.add_argument("--log", type=Path, default=None, help="Plik logu llama-server")
     return root
 

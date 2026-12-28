@@ -1,0 +1,263 @@
+"""Automatyczny start `anna-grep serve` przez serwer MCP (z atrapą llama-server)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from anna_grep import autostart, cli
+from anna_grep.agent.llama import ModelError
+from anna_grep.autostart import AutoServe
+from anna_grep.locate import LocateResult
+from anna_grep.mcp import McpConfig, McpServer
+from test_serve import MODEL, RUNNER, _alive, _fake_server, _free_port
+
+
+@pytest.fixture
+def auto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[AutoServe]:
+    monkeypatch.setenv("FAKE_STATE", str(tmp_path / "state.json"))
+    monkeypatch.delenv("FAKE_EXIT_AFTER_HEALTH", raising=False)
+    monkeypatch.delenv("FAKE_IGNORE_TERM", raising=False)
+    real_command = autostart.serve_command
+    started: list[subprocess.Popen[bytes]] = []
+    real_popen: type[subprocess.Popen[bytes]] = subprocess.Popen
+
+    def fake_command(config: AutoServe) -> list[str]:
+        argv = real_command(config)
+        weights = str(tmp_path / "m.gguf")
+        return [sys.executable, "-c", RUNNER, weights, *argv[argv.index("serve") :]]
+
+    def recording_popen(*args, **kwargs) -> subprocess.Popen[bytes]:
+        proc = real_popen(*args, **kwargs)
+        started.append(proc)
+        return proc
+
+    monkeypatch.setattr(autostart, "serve_command", fake_command)
+    monkeypatch.setattr(autostart.subprocess, "Popen", recording_popen)
+    config = AutoServe(
+        model=MODEL,
+        port=_free_port(),
+        llama_server=str(_fake_server(tmp_path)),
+        models_dir=tmp_path / "models",
+        start_timeout_s=20,
+    )
+    yield config
+    for proc in started:
+        proc.terminate()
+        proc.wait(timeout=30)
+
+
+def _state(tmp_path: Path) -> dict:
+    return json.loads((tmp_path / "state.json").read_text())
+
+
+def test_starts_server_in_own_session_and_reuses_it(auto: AutoServe, tmp_path: Path) -> None:
+    auto.ensure()
+    first = _state(tmp_path)
+    args = first["args"]
+    assert args[args.index("--sleep-idle-seconds") + 1] == "600"
+    assert os.getsid(first["pid"]) != os.getsid(0)
+    auto.ensure()
+    assert _state(tmp_path)["pid"] == first["pid"]
+
+
+def test_parallel_clients_start_one_server(
+    auto: AutoServe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    command = autostart.serve_command
+
+    def counting(config: AutoServe) -> list[str]:
+        calls.append(1)
+        return command(config)
+
+    monkeypatch.setattr(autostart, "serve_command", counting)
+    errors: list[Exception] = []
+
+    def run() -> None:
+        try:
+            auto.ensure()
+        except ModelError as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert errors == []
+    assert calls == [1]
+
+
+def test_refuses_port_with_other_model(auto: AutoServe, tmp_path: Path) -> None:
+    auto.ensure()
+    adapter = tmp_path / "other.gguf"
+    adapter.write_bytes(b"x")
+    other = AutoServe(
+        model=MODEL,
+        port=auto.port,
+        llama_server=auto.llama_server,
+        lora=adapter,
+        models_dir=auto.models_dir,
+    )
+    with pytest.raises(ModelError, match="inny model"):
+        other.ensure()
+
+
+def test_refuses_port_of_unrelated_program(auto: AutoServe) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", auto.port), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        with pytest.raises(ModelError, match="inny program"):
+            auto.ensure()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_reports_reason_when_server_dies(auto: AutoServe, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_EXIT_AFTER_HEALTH", "boot")
+    with pytest.raises(ModelError, match="zakończył się kodem 3"):
+        auto.ensure()
+
+
+def test_timeout_stops_what_it_started(
+    auto: AutoServe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "pid"
+    script = f"import os,time;open({str(marker)!r},'w').write(str(os.getpid()));time.sleep(60)"
+    monkeypatch.setattr(autostart, "serve_command", lambda _: [sys.executable, "-c", script])
+    slow = AutoServe(model=MODEL, port=auto.port, models_dir=auto.models_dir, start_timeout_s=3)
+    with pytest.raises(ModelError, match="nie wstał"):
+        slow.ensure()
+    assert not _alive(int(marker.read_text()))
+
+
+def test_serve_command_is_accepted_by_cli(tmp_path: Path) -> None:
+    adapter = tmp_path / "a.gguf"
+    command = autostart.serve_command(
+        AutoServe(model=MODEL, port=8766, llama_server="/x/llama-server", lora=adapter)
+    )
+    assert command[:4] == [sys.executable, "-I", "-m", "anna_grep.cli"]
+    args = cli.build_parser().parse_args(command[4:])
+    assert (args.command, args.model, args.port) == ("serve", MODEL, 8766)
+    assert (args.lora, args.llama_server) == (adapter, "/x/llama-server")
+    assert args.sleep_idle_seconds == 600
+
+
+def _call(config: McpConfig, repo: Path, locate_fn) -> dict:
+    server = McpServer(config, locate_fn=locate_fn, stderr=io.StringIO())
+    server.initialized = True
+    message = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "locate", "arguments": {"query": "x", "workspace": str(repo)}},
+    }
+    response = server.handle_message(json.dumps(message))
+    assert response is not None
+    return response["result"]
+
+
+def _mcp_config(auto: AutoServe, **kwargs) -> McpConfig:
+    url = f"http://127.0.0.1:{auto.port}"
+    return McpConfig(mode="agent", llama_url=url, model=MODEL, auto_serve=auto, **kwargs)
+
+
+def _result(mode: str) -> LocateResult:
+    return LocateResult(status="ok", reason=None, mode=mode, model_version="v", items=[])  # type: ignore[arg-type]
+
+
+def test_mcp_starts_server_before_agent_search(auto: AutoServe, tmp_path: Path) -> None:
+    def locate_fn(workspace, query, **kwargs):
+        assert _state(tmp_path)["pid"]
+        return _result(kwargs["mode"])
+
+    result = _call(_mcp_config(auto), tmp_path, locate_fn)
+    assert json.loads(result["content"][0]["text"])["mode"] == "agent"
+
+
+def test_mcp_falls_back_to_rg_with_reason(
+    auto: AutoServe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_EXIT_AFTER_HEALTH", "boot")
+    result = _call(_mcp_config(auto, fallback="rg"), tmp_path, lambda *a, **k: _result(k["mode"]))
+    payload = json.loads(result["content"][0]["text"])
+    assert payload["mode"] == "rg"
+    assert payload["fallback_used"] is True
+    assert "zakończył się kodem 3" in payload["fallback"]["trigger_reason"]
+
+
+def test_mcp_without_fallback_returns_error(
+    auto: AutoServe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_EXIT_AFTER_HEALTH", "boot")
+
+    def locate_fn(*args, **kwargs):
+        raise AssertionError("wyszukiwanie bez serwera")
+
+    result = _call(_mcp_config(auto), tmp_path, locate_fn)
+    assert result["isError"] is True
+    assert "zakończył się kodem 3" in result["content"][0]["text"]
+
+
+def test_cli_builds_auto_serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[McpConfig] = []
+
+    def fake_run(config: McpConfig) -> int:
+        seen.append(config)
+        return 0
+
+    monkeypatch.setattr(cli, "run_stdio", fake_run)
+    argv = ["mcp", "--auto-serve", "--llama-url", "http://127.0.0.1:8766", "--model", MODEL]
+    assert cli.main([*argv, "--lora", str(tmp_path / "a.gguf")]) == 0
+    built = seen[0].auto_serve
+    assert built is not None
+    assert (built.port, built.lora, built.sleep_idle_seconds) == (
+        8766,
+        tmp_path / "a.gguf",
+        600,
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--mode", "rg", "--auto-serve"],
+        ["--auto-serve", "--model", MODEL],
+        ["--auto-serve", "--llama-url", "http://127.0.0.1:1", "--answer-prefill", "x"],
+        ["--auto-serve", "--llama-url", "http://127.0.0.1:1/x", "--model", MODEL],
+        ["--llama-url", "http://127.0.0.1:1", "--model", MODEL, "--lora", "a.gguf"],
+        [
+            "--auto-serve",
+            "--llama-url",
+            "http://127.0.0.1:1",
+            "--model",
+            MODEL,
+            "--sleep-idle-seconds",
+            "0",
+        ],
+    ],
+)
+def test_cli_rejects_bad_auto_serve(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["mcp", *argv]) == 2
+    assert "anna-grep error" in capsys.readouterr().err
