@@ -9,7 +9,7 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 ## Zasady przejmowania
 
 1. Przed edycją sprawdź `git status` i tę tablicę.
-2. Weź zadanie z „Gotowe do wzięcia”: ustaw właściciela (`Claude Code`, `OpenCode`, `Antigravity`, `Codex`, `Maciej`) i przenieś do „W toku”. Zapisz to przed zmianami w kodzie.
+2. Weź zadanie ze „Wstrzymane” (dopiero gdy Maciej wznowi projekt): ustaw właściciela (`Claude Code`, `OpenCode`, `Antigravity`, `Codex`, `Maciej`) i przenieś do „W toku”. Zapisz to przed zmianami w kodzie.
 3. Jedno zadanie ma jednego właściciela. Nie cofaj zmian innych osób/agentów.
 4. Szanuj zakres plików. Zmiana wspólnego interfejsu (`locate`, `RepoTools`, `gold` / odcisk D-030) wymaga uzgodnienia z właścicielem zależnego zadania.
 5. Przy ukończeniu wpisz dowód: komendę testową, wynik i numer PR / commit. „Przegląd” oznacza, że autor skończył, ale odbiór jeszcze trwa.
@@ -17,13 +17,11 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Stan z 2026-12-26. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” niżej.
+Brak. Eksperyment zakończony 2026-12-28 (D-066).
 
-| ID | Zadanie | Właściciel | Stan |
-|---|---|---|---|
-| AG-RL-9 | Na czym model po treningu się myli | Claude Code | Krok 800 na 150 zadaniach `rebench-val` (PR #61): 78 z kompletem plików, 47 częściowo, 11 z dobrym plikiem i złymi liniami, 14 bez dobrego pliku. Z 225 dobrych plików pominął 77: 40 widział w wynikach narzędzi, 37 nie. **Zostało:** jakie wzorce `grep` gubią te 37 i czemu 40 widzianych nie wybiera. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
+## Wstrzymane
 
-## Gotowe do wzięcia
+Tych zadań nie bierzemy, chyba że Maciej wznowi projekt (D-066).
 
 **1 zadanie = 1 PR.** Trening RL ma osobną sekcję; pozostałe zadania nie wymagają gotowego adaptera.
 
@@ -33,6 +31,7 @@ Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). N
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
+| AG-RL-9 | Na czym model po treningu się myli | – | W trakcie, przerwane. Krok 800 na 150 zadaniach `rebench-val` (PR #61): 78 z kompletem plików, 47 częściowo, 11 z dobrym plikiem i złymi liniami, 14 bez dobrego pliku. Z 225 dobrych plików pominął 77: 40 widział w wynikach narzędzi, 37 nie. **Zostało:** jakie wzorce `grep` gubią te 37 i czemu 40 widzianych nie wybiera. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
 | AG-RL-4 | Czemu model po treningu jest wolniejszy | 🟡 Średnie | 0 USD, na Macu bez innych pomiarów. Wtopić adapter z kroku 800 w model F16, skwantyzować do `Q4_K_S` tą samą wersją `llama.cpp` (`6e782a1`) i na małej próbce zadań porównać trzy wersje: bez adaptera, z adapterem osobno, z wtopionym. Wersje puszczać na przemian, bez innych obciążeń. Podać tokeny/s, tokeny modelu na zadanie i czas. **Gotowe, gdy** wiadomo, ile spowolnienia daje osobny adapter, a ile dłuższe odpowiedzi (354 → 721 tokenów na zadanie). Wtopiony model może odpowiadać inaczej, więc przed użyciem w produkcie zmierzyć też jego F1. |
 | AG-RL-7 | Wytrenowany model domyślny w `locate` | 🟡 Średnie | Po AG-RL-4. Propozycja w D-065: krok 800 z limitem 512. **Do decyzji Macieja:** który krok wchodzi do produktu i gdzie trzymać plik (dziś adapter jest tylko na jego Dysku i Macu, nie w gicie). Potem: pobieranie z przypiętym sha256 i domyślne użycie w `serve` i `locate`. |
 | AG-RL-10 | Wydanie modelu jako beta | 🟡 Średnie | Po AG-RL-6, AG-RL-4 i AG-RL-7. **Publikuje Maciej albo ktoś za jego wyraźną zgodą.** Opis modelu: co robi, wyniki przed i po, czas zadania, ograniczenia (Python, jeden przebieg treningu), źródła danych i licencje. |
@@ -51,7 +50,7 @@ Zasady wspólne:
 - **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
 
-## Backlog
+## Backlog (wstrzymany)
 
 | ID | Zadanie | Trudność | Warunek startu / status |
 |---|---|---|---|
@@ -61,9 +60,7 @@ Zasady wspólne:
 
 ## Przegląd
 
-| ID | Zadanie | Autor | Dowód |
-|---|---|---|---|
-| AG-020 | Opis narzędzia MCP mówi agentowi, kiedy wybrać `locate`, a kiedy `grep` | Claude Code | Gałąź `feat/ag-020-when-to-use`; `WHEN_TO_USE` w [mcp.py](src/anna_grep/mcp.py), test w [test_mcp.py](tests/test_mcp.py). Powód: sesja OpenCode w `crashdb` (2026-12-28) ani razu nie użyła `locate`. Próba na `crashdb`, po jednym przebiegu: przy pytaniu bez nazw ani Claude Haiku, ani DeepSeek nie wybrały `locate`, ze starym i z nowym opisem. |
+Brak.
 
 ## Gotowe
 
@@ -106,11 +103,11 @@ Zasady wspólne:
 
 ## Blokady
 
-- AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
-- AG-RL-7: czeka na decyzję Macieja, który krok i gdzie trzymać plik modelu.
+Brak; projekt wstrzymany.
 
 ## Historia przekazania
 
+- 2026-12-28: Eksperyment zakończony (D-066). Narzędzie odłączone od Claude Code, OpenCode i Antigravity.
 - 2026-12-26: AG-RL-8 zmierzone: kandydat to krok 800 z limitem 512 (D-065). Następny krok: AG-RL-9.
 - 2026-12-25: Egzamin kroku 800 skończony (AG-RL-6): bez poprawy wobec kroku 300. Przebieg na `rebench-val` też skończony (PR #61). Następny krok: AG-RL-8.
 - 2026-12-25: Etap 2 treningu skończony na kroku 1300, maszyna w Colabie wyłączona. Nowe zadania: AG-RL-8–AG-RL-11.
