@@ -24,8 +24,12 @@ _POLL_S = 0.25
 _MAX_REASON_CHARS = 300
 
 
+def state_dir() -> Path:
+    return DEFAULT_MODELS_DIR.parent.expanduser()
+
+
 def lock_path(port: int) -> Path:
-    return DEFAULT_MODELS_DIR.parent.expanduser() / f"serve-{port}.lock"
+    return state_dir() / f"serve-{port}.lock"
 
 
 @dataclass(frozen=True)
@@ -53,7 +57,7 @@ class AutoServe:
 
     @property
     def log_path(self) -> Path:
-        return self.models_dir.parent / f"serve-{self.port}.log"
+        return state_dir() / f"serve-{self.port}.log"
 
     def ensure(self) -> None:
         """Wraca, gdy na porcie odpowiada ten model; w razie potrzeby go uruchamia."""
@@ -113,14 +117,13 @@ class AutoServe:
                 proc.wait()
 
     def _spawn(self) -> subprocess.Popen[bytes]:
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("w") as log:
             return subprocess.Popen(
                 serve_command(self),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                cwd=self.log_path.parent,
+                cwd=state_dir(),
                 start_new_session=True,
             )
 
@@ -150,6 +153,8 @@ def serve_command(config: AutoServe) -> list[str]:
         config.llama_server,
         "--models-dir",
         str(config.models_dir),
+        "--log",
+        str(state_dir() / f"llama-server-{config.port}.log"),
         "--sleep-idle-seconds",
         str(config.sleep_idle_seconds),
     ]

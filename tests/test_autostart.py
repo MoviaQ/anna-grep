@@ -233,8 +233,21 @@ def test_server_does_not_run_in_client_directory(
     repo.mkdir()
     monkeypatch.chdir(repo)
     with pytest.raises(ModelError):
-        auto.ensure()
-    assert Path(marker.read_text()) == auto.log_path.parent.resolve()
+        replace(auto, models_dir=Path("models")).ensure()
+    cache = tmp_path / "home" / ".cache" / "anna-grep"
+    assert Path(marker.read_text()) == cache.resolve()
+
+
+def test_relative_models_dir_leaves_no_logs_in_client_directory(
+    auto: AutoServe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    replace(auto, models_dir=Path("models")).ensure()
+    assert list(repo.iterdir()) == []
+    logs = {path.name for path in (tmp_path / "home" / ".cache" / "anna-grep").glob("*.log")}
+    assert logs == {f"serve-{auto.port}.log", f"llama-server-{auto.port}.log"}
 
 
 @pytest.mark.parametrize("program", ["./llama-server", "bin/llama-server"])
