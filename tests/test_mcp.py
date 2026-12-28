@@ -675,3 +675,14 @@ def test_cli_mcp_stdio_roundtrip_rg(tmp_path: Path) -> None:
     assert payload["items"][0]["path"] == "app.py"
     assert payload["items"][0]["kind"] == "file_path"
     assert payload["items"][0]["content"] == ""
+
+
+def test_client_is_told_when_to_choose_locate_over_grep(tmp_path: Path) -> None:
+    server = McpServer(McpConfig(mode="rg", workspace=tmp_path))
+    started = _send(server, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    listed = _send(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert started is not None and listed is not None
+    texts = [started["result"]["instructions"], listed["result"]["tools"][0]["description"]]
+    for text in texts:
+        assert "do not know which files" in text
+        assert "already know a symbol, string or path, use grep" in text

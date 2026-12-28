@@ -37,6 +37,12 @@ INVALID_PARAMS = -32602
 SERVER_NOT_INITIALIZED = -32002
 INTERNAL_ERROR = -32603
 
+WHEN_TO_USE = (
+    "Use it when you do not know which files implement a behaviour or cause a bug, instead of "
+    "a series of exploratory searches. If you already know a symbol, string or path, use grep "
+    "or read the file directly: that is faster."
+)
+
 _ALLOWED_TOOL_ARGS = frozenset(
     {
         "query",
@@ -163,9 +169,9 @@ class McpServer:
             "title": "Locate files and line ranges",
             "description": (
                 "Find repository files and 1-based inclusive line ranges relevant to a task "
-                "or bug description without spending your own tokens on exploratory searches. "
-                "Read-only. Returns paths and line ranges by default; set include_snippets=true "
-                "only when code slices are needed."
+                f"or bug description. {WHEN_TO_USE} Read-only. Returns paths and "
+                "line ranges by default; set include_snippets=true only when code slices are "
+                "needed."
             ),
             "inputSchema": {
                 "type": "object",
@@ -277,8 +283,9 @@ class McpServer:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "anna-grep", "version": anna_grep.__version__},
                 "instructions": (
-                    "Use locate to find relevant repository files and line ranges before reading "
-                    "broadly. It is read-only and omits code snippets by default to save tokens."
+                    "locate finds repository files and line ranges from a task description. "
+                    f"{WHEN_TO_USE} It is read-only and omits code snippets by default to save "
+                    "tokens."
                 ),
             },
         )
