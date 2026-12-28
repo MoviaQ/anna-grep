@@ -21,6 +21,7 @@ from anna_grep.serve import DEFAULT_MODELS_DIR, served_name
 
 DEFAULT_SLEEP_IDLE_S = 600
 _POLL_S = 0.25
+_MAX_REASON_CHARS = 300
 
 
 def lock_path(port: int) -> Path:
@@ -42,6 +43,10 @@ class AutoServe:
             raise ValueError("--auto-serve wymaga --model z listy przypiętych modeli")
         if self.sleep_idle_seconds < 1:
             raise ValueError("--sleep-idle-seconds musi być >= 1")
+        program = Path(self.llama_server).expanduser()
+        if "/" in self.llama_server and not program.is_absolute():
+            raise ValueError("--llama-server musi być pełną ścieżką albo samą nazwą programu")
+        object.__setattr__(self, "llama_server", str(program))
         object.__setattr__(self, "models_dir", self.models_dir.expanduser().absolute())
         if self.lora is not None:
             object.__setattr__(self, "lora", self.lora.expanduser().absolute())
@@ -61,15 +66,13 @@ class AutoServe:
 
     def _state(self, expected: str) -> Literal["ready", "loading", "absent"]:
         try:
-            found = served_model(f"http://127.0.0.1:{self.port}")
+            found = served_model(self.port)
         except ModelLoading:
             return "loading"
         if found is None:
             return "absent"
         if found != expected:
-            raise ModelError(
-                f"na porcie {self.port} działa inny model ({found}), oczekiwano {expected}"
-            )
+            raise ModelError(f"na porcie {self.port} działa inny model, oczekiwano {expected}")
         return "ready"
 
     @contextmanager
@@ -117,6 +120,7 @@ class AutoServe:
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                cwd=self.log_path.parent,
                 start_new_session=True,
             )
 
@@ -127,7 +131,8 @@ class AutoServe:
 
     def _last_log_line(self) -> str:
         lines = self.log_path.read_text(encoding="utf-8", errors="replace").split("\n")
-        return next((line for line in reversed(lines) if line.strip()), str(self.log_path))
+        last = next((line for line in reversed(lines) if line.strip()), str(self.log_path))
+        return last[:_MAX_REASON_CHARS]
 
 
 def serve_command(config: AutoServe) -> list[str]:
