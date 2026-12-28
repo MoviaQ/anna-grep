@@ -5,6 +5,7 @@ Ustawienia serwera jak w D-033. Na `stdout` jeden wiersz JSON, gdy serwer jest g
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -38,7 +39,7 @@ def _stop(_signum: int, _frame: FrameType | None) -> None:
     raise _Stop
 
 
-def port_in_use(port: int) -> bool:
+def _port_in_use(port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(1)
         return s.connect_ex(("127.0.0.1", port)) == 0
@@ -47,7 +48,8 @@ def port_in_use(port: int) -> bool:
 def served_name(model_key: str, lora: Path | None, lora_scale: float = 1.0) -> str:
     name = f"anna-grep:{model_key}"
     if lora is not None:
-        name += f"+{lora.name}"
+        with lora.open("rb") as adapter:
+            name += f"+{hashlib.file_digest(adapter, 'sha256').hexdigest()[:12]}"
     if lora_scale != 1.0:
         name += f"@{lora_scale}"
     return name
@@ -84,7 +86,7 @@ def serve(
     binary = shutil.which(llama_server)
     if binary is None:
         raise ValueError(f"nie znaleziono programu {llama_server!r}; podaj --llama-server")
-    if port_in_use(port):
+    if _port_in_use(port):
         raise ValueError(f"port {port} jest zajęty; zatrzymaj tamten program albo podaj --port")
 
     models_dir = models_dir.expanduser()

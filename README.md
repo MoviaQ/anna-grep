@@ -121,7 +121,7 @@ Domyślnie zwraca same ścieżki i zakresy linii (`include_snippets=false`), że
 "--lora", "/ścieżka/do/adapter.gguf"
 ```
 
-`--lora` jest opcjonalne. Plik modelu musi już być na dysku: pierwsze pobranie zrób przez `anna-grep serve`, bo start ma limit 120 s. Jeśli na porcie działa inny program albo inny model, narzędzie zgłasza błąd (albo przechodzi na `rg` z `--fallback rg`). Uśpiony serwer zostaje po zamknięciu klientów; zatrzymuje go `kill $(lsof -tiTCP:8080 -sTCP:LISTEN)`. Logi: `~/.cache/anna-grep/serve-<port>.log`.
+`--lora` jest opcjonalne. Plik modelu musi już być na dysku: pierwsze pobranie zrób przez `anna-grep serve`, bo start ma limit 60 s. Jeśli na porcie działa inny program, inny model albo inny adapter (poznajemy go po sha256), narzędzie zgłasza błąd (albo przechodzi na `rg` z `--fallback rg`). Uśpiony serwer zostaje po zamknięciu klientów; zatrzymuje go `kill $(lsof -tiTCP:8080 -sTCP:LISTEN)`. Logi: `~/.cache/anna-grep/serve-<port>.log`.
 
 Bez modelu działa `--mode rg` (bez `--llama-url`, `--model` ani `--fallback`). Jeśli pominiesz `--workspace`, wywołanie narzędzia musi podać bezwzględną ścieżkę `workspace`; jeśli je ustawisz, narzędzie nie wyjdzie poza ten katalog (również przez `..` ani dowiązania symboliczne).
 

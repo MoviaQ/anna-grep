@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
 from anna_grep import autostart, cli
+from anna_grep.agent import llama
 from anna_grep.agent.llama import ModelError
 from anna_grep.autostart import AutoServe
 from anna_grep.locate import LocateResult
@@ -24,6 +29,7 @@ from test_serve import MODEL, RUNNER, _alive, _fake_server, _free_port
 
 @pytest.fixture
 def auto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[AutoServe]:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("FAKE_STATE", str(tmp_path / "state.json"))
     monkeypatch.delenv("FAKE_EXIT_AFTER_HEALTH", raising=False)
     monkeypatch.delenv("FAKE_IGNORE_TERM", raising=False)
@@ -71,7 +77,7 @@ def test_starts_server_in_own_session_and_reuses_it(auto: AutoServe, tmp_path: P
 
 
 def test_parallel_clients_start_one_server(
-    auto: AutoServe, monkeypatch: pytest.MonkeyPatch
+    auto: AutoServe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[int] = []
     command = autostart.serve_command
@@ -83,13 +89,14 @@ def test_parallel_clients_start_one_server(
     monkeypatch.setattr(autostart, "serve_command", counting)
     errors: list[Exception] = []
 
-    def run() -> None:
+    def run(config: AutoServe) -> None:
         try:
-            auto.ensure()
+            config.ensure()
         except ModelError as exc:
             errors.append(exc)
 
-    threads = [threading.Thread(target=run) for _ in range(3)]
+    configs = [auto, auto, replace(auto, models_dir=tmp_path / "other" / "models")]
+    threads = [threading.Thread(target=run, args=(config,)) for config in configs]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -113,25 +120,100 @@ def test_refuses_port_with_other_model(auto: AutoServe, tmp_path: Path) -> None:
         other.ensure()
 
 
-def test_refuses_port_of_unrelated_program(auto: AutoServe) -> None:
+@contextmanager
+def _other_program(port: int, status: int, body: bytes, delay_s: float = 0) -> Iterator[None]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            self.send_response(404)
+            time.sleep(delay_s)
+            self.send_response(status)
             self.end_headers()
+            self.wfile.write(body)
 
         def log_message(self, format: str, *args) -> None:
             pass
 
-    server = HTTPServer(("127.0.0.1", auto.port), Handler)
+    server = HTTPServer(("127.0.0.1", port), Handler)
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
-        with pytest.raises(ModelError, match="inny program"):
-            auto.ensure()
+        yield
     finally:
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (404, b""),
+        (500, b""),
+        (503, b""),
+        (503, b"[]"),
+        (503, b'{"error": "maintenance"}'),
+        (200, b""),
+        (200, b'{"data": []}'),
+        (200, b'{"data": [{"id": null}]}'),
+    ],
+)
+def test_refuses_port_of_unrelated_program(auto: AutoServe, status: int, body: bytes) -> None:
+    started = time.monotonic()
+    with _other_program(auto.port, status, body), pytest.raises(ModelError, match="inny program"):
+        auto.ensure()
+    assert time.monotonic() - started < 3
+
+
+def test_refuses_port_that_does_not_answer(
+    auto: AutoServe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(llama, "PROBE_TIMEOUT_S", 0.3)
+    with (
+        _other_program(auto.port, 200, b"", delay_s=1),
+        pytest.raises(ModelError, match="nie odpowiada"),
+    ):
+        auto.ensure()
+
+
+def test_waits_for_server_that_is_loading_and_does_not_start_second(
+    auto: AutoServe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_start(_: AutoServe) -> list[str]:
+        raise AssertionError("drugi serwer")
+
+    monkeypatch.setattr(autostart, "serve_command", no_start)
+    loading = b'{"error": {"message": "Loading model", "type": "unavailable_error", "code": 503}}'
+    slow = replace(auto, start_timeout_s=1)
+    with (
+        _other_program(auto.port, 503, loading),
+        pytest.raises(ModelError, match="wciąż wczytuje"),
+    ):
+        slow.ensure()
+
+
+def test_lock_wait_ends_with_reason(auto: AutoServe) -> None:
+    slow = replace(auto, start_timeout_s=1)
+    path = autostart.lock_path(auto.port)
+    path.parent.mkdir(parents=True)
+    with path.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        started = time.monotonic()
+        with pytest.raises(ModelError, match="inny klient"):
+            slow.ensure()
+    assert time.monotonic() - started < 3
+
+
+def test_same_adapter_name_with_other_content_is_other_model(
+    auto: AutoServe, tmp_path: Path
+) -> None:
+    adapters = []
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        adapter = tmp_path / name / "adapter.gguf"
+        adapter.write_bytes(name.encode())
+        adapters.append(adapter)
+    replace(auto, lora=adapters[0]).ensure()
+    with pytest.raises(ModelError, match="inny model"):
+        replace(auto, lora=adapters[1]).ensure()
 
 
 def test_reports_reason_when_server_dies(auto: AutoServe, monkeypatch: pytest.MonkeyPatch) -> None:

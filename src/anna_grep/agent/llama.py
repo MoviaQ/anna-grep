@@ -450,19 +450,42 @@ def running_llama_server(
                     proc.wait()
 
 
-def served_model(base_url: str) -> str | None:
-    """Nazwa modelu na `base_url`; `None`, gdy nikt nie słucha albo model się wczytuje."""
+PROBE_TIMEOUT_S = 5.0
+
+
+class ModelLoading(ModelError):
+    pass
+
+
+def _is_loading_reply(body: bytes) -> bool:
     try:
-        with _LOCAL_OPENER.open(f"{base_url}/v1/models", timeout=5) as response:
-            return json.load(response)["data"][0]["id"]
+        return json.loads(body)["error"]["type"] == "unavailable_error"
+    except (ValueError, LookupError, TypeError):
+        return False
+
+
+def served_model(base_url: str) -> str | None:
+    """Nazwa modelu na `base_url`; `None`, gdy nikt nie słucha.
+
+    `ModelLoading`, gdy `llama-server` wczytuje model; `ModelError`, gdy to inny program.
+    """
+    try:
+        with _LOCAL_OPENER.open(f"{base_url}/v1/models", timeout=PROBE_TIMEOUT_S) as response:
+            name = json.load(response)["data"][0]["id"]
     except urllib.error.HTTPError as exc:
-        if exc.code == 503:
-            return None
+        if exc.code == 503 and _is_loading_reply(exc.read()):
+            raise ModelLoading(f"{base_url}: model wciąż się wczytuje") from exc
         raise ModelError(f"{base_url}: odpowiada inny program (HTTP {exc.code})") from exc
     except (ValueError, LookupError, TypeError, http.client.HTTPException) as exc:
         raise ModelError(f"{base_url}: odpowiada inny program ({exc})") from exc
-    except OSError:
-        return None
+    except OSError as exc:
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        if isinstance(reason, ConnectionRefusedError):
+            return None
+        raise ModelError(f"{base_url}: port nie odpowiada ({reason})") from exc
+    if not isinstance(name, str):
+        raise ModelError(f"{base_url}: odpowiada inny program (nazwa modelu: {name!r})")
+    return name
 
 
 def _parse_timings(payload: Any) -> dict[str, Any] | None:

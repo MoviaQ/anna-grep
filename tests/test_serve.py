@@ -114,7 +114,7 @@ def test_serve_passes_alias_and_sleep(
     argv = _argv(tmp_path, _free_port(), "--lora", str(adapter), "--sleep-idle-seconds", "600")
     cli.main(argv)
     args = json.loads(state.read_text())["args"]
-    assert args[args.index("--alias") + 1] == f"anna-grep:{MODEL}+adapter.gguf"
+    assert args[args.index("--alias") + 1] == f"anna-grep:{MODEL}+2d711642b726"
     assert args[args.index("--sleep-idle-seconds") + 1] == "600"
 
 
