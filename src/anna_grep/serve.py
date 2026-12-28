@@ -5,6 +5,7 @@ Ustawienia serwera jak w D-033. Na `stdout` jeden wiersz JSON, gdy serwer jest g
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -44,6 +45,16 @@ def _port_in_use(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def served_name(model_key: str, lora: Path | None, lora_scale: float = 1.0) -> str:
+    name = f"anna-grep:{model_key}"
+    if lora is not None:
+        with lora.open("rb") as adapter:
+            name += f"+{hashlib.file_digest(adapter, 'sha256').hexdigest()[:12]}"
+    if lora_scale != 1.0:
+        name += f"@{lora_scale}"
+    return name
+
+
 def serve(
     model_key: str,
     *,
@@ -56,6 +67,7 @@ def serve(
     context: int = D033_CONTEXT,
     threads: int | None = None,
     log_path: Path | None = None,
+    sleep_idle_seconds: int | None = None,
 ) -> int:
     """Kod wyjścia: 0 po sygnale zatrzymania, 1 po awarii pobierania albo serwera."""
     if not 1 <= port <= 65535:
@@ -63,6 +75,8 @@ def serve(
     threads = threads if threads is not None else os.cpu_count() or 1
     if context < 1 or threads < 1:
         raise ValueError("--context i --threads muszą być >= 1")
+    if sleep_idle_seconds is not None and sleep_idle_seconds < 1:
+        raise ValueError("--sleep-idle-seconds musi być >= 1")
     if not math.isfinite(lora_scale):
         raise ValueError("--lora-scale musi być skończoną liczbą")
     if lora is None and lora_scale != 1.0:
@@ -77,7 +91,11 @@ def serve(
 
     models_dir = models_dir.expanduser()
     log_path = log_path or models_dir.parent / f"llama-server-{port}.log"
-    extra = lora_server_args(lora, lora_scale) if lora is not None else ()
+    extra = ("--alias", served_name(model_key, lora, lora_scale))
+    if lora is not None:
+        extra += lora_server_args(lora, lora_scale)
+    if sleep_idle_seconds is not None:
+        extra += ("--sleep-idle-seconds", str(sleep_idle_seconds))
     config = ServerConfig(context=context, threads=threads, extra_args=extra)
 
     previous = {sig: signal.signal(sig, _stop) for sig in _STOP_SIGNALS}

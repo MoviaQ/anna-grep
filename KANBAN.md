@@ -1,6 +1,6 @@
 # anna-grep — tablica zadań
 
-Aktualizacja: 2026-12-27. Źródło prawdy o statusie i właścicielu pracy.
+Aktualizacja: 2026-12-28. Źródło prawdy o statusie i właścicielu pracy.
 
 Cel, architektura i decyzje: [DECISIONS.md](DECISIONS.md).
 Uruchomienie i interfejs CLI: [README.md](README.md).
@@ -63,6 +63,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
+| AG-019 | Model uruchamia się sam przy pierwszym pytaniu MCP i zwalnia pamięć po 10 minutach | Claude Code | Gałąź `feat/ag-019-auto-serve`; `--auto-serve` w `anna-grep mcp`, `--sleep-idle-seconds` w `serve` i `mcp`; [autostart.py](src/anna_grep/autostart.py), [test_autostart.py](tests/test_autostart.py). Pomiar `llama-server` na M2 Pro: 1494 MB po starcie i krótkim pytaniu, 90 MB po uśpieniu, pierwsza krótka odpowiedź po wybudzeniu 0,7 s. Próba z prawdziwym modelem: dwóch klientów naraz uruchomiło jeden serwer, po uśpieniu 111 MB, trzecie pytanie obudziło ten sam proces. |
 | AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | PR #60 (`feat/ag-008-mcp`, head `f33312c`, `peer-pr-review` 3/3 `PASS`); [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `test_mcp` + `test_locate`: 54 passed (`f33312c`); pełne `pytest -m 'not data' --cov=anna_grep`: 868 passed, 1 deselected, pokrycie 89,64% (`b44dceb`). |
 
 ## Gotowe

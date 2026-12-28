@@ -15,12 +15,13 @@ import math
 import re
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -448,6 +449,78 @@ def running_llama_server(
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+
+
+PROBE_TIMEOUT_S = 5.0
+_MAX_PROBE_BYTES = 65_536
+
+
+class ModelLoading(ModelError):
+    pass
+
+
+def _get_models(port: int) -> tuple[int, bytes]:
+    """`GET /v1/models` z limitem czasu na całą odpowiedź, nie na pojedynczy odczyt."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=PROBE_TIMEOUT_S)
+    connection.connect()
+    sock = connection.sock
+    expired = threading.Event()
+
+    def expire() -> None:
+        expired.set()
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(PROBE_TIMEOUT_S, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        connection.request("GET", "/v1/models")
+        response = connection.getresponse()
+        reply = response.status, response.read(_MAX_PROBE_BYTES)
+    except (OSError, http.client.HTTPException) as exc:
+        if expired.is_set():
+            raise TimeoutError from exc
+        raise
+    finally:
+        timer.cancel()
+        connection.close()
+    if expired.is_set():
+        raise TimeoutError
+    return reply
+
+
+def _json_path(body: bytes, *path: str | int) -> Any:
+    try:
+        value = json.loads(body)
+        for key in path:
+            value = value[key]
+    except (ValueError, LookupError, TypeError, RecursionError):
+        return None
+    return value
+
+
+def served_model(port: int) -> str | None:
+    """Nazwa modelu na porcie; `None`, gdy nikt nie słucha.
+
+    `ModelLoading`, gdy `llama-server` wczytuje model; `ModelError`, gdy to inny program.
+    Treść obcej odpowiedzi nie trafia do komunikatu, bo czyta go agent.
+    """
+    try:
+        status, body = _get_models(port)
+    except ConnectionRefusedError:
+        return None
+    except TimeoutError as exc:
+        raise ModelError(f"port {port} nie odpowiada") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        reason = type(exc).__name__
+        raise ModelError(f"na porcie {port} odpowiada inny program ({reason})") from exc
+    if status == 503 and _json_path(body, "error", "type") == "unavailable_error":
+        raise ModelLoading(f"model na porcie {port} wciąż się wczytuje")
+    name = _json_path(body, "data", 0, "id") if status == 200 else None
+    if not isinstance(name, str):
+        raise ModelError(f"na porcie {port} odpowiada inny program (HTTP {status})")
+    return name
 
 
 def _parse_timings(payload: Any) -> dict[str, Any] | None:

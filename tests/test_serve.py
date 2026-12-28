@@ -34,6 +34,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
+        if self.path == "/v1/models":
+            name = args[args.index("--alias") + 1]
+            self.wfile.write(json.dumps({"data": [{"id": name}]}).encode())
         if os.environ.get("FAKE_EXIT_AFTER_HEALTH") == "ready":
             self.wfile.flush()
             os._exit(7)
@@ -100,6 +103,27 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("FAKE_IGNORE_TERM", raising=False)
     monkeypatch.setattr(serve, "fetch_model", lambda *a, **k: tmp_path / "m.gguf")
     return path
+
+
+def test_serve_passes_alias_and_sleep(
+    tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_EXIT_AFTER_HEALTH", "ready")
+    adapter = tmp_path / "adapter.gguf"
+    adapter.write_bytes(b"x")
+    argv = _argv(tmp_path, _free_port(), "--lora", str(adapter), "--sleep-idle-seconds", "600")
+    cli.main(argv)
+    args = json.loads(state.read_text())["args"]
+    assert args[args.index("--alias") + 1] == f"anna-grep:{MODEL}+2d711642b726"
+    assert args[args.index("--sleep-idle-seconds") + 1] == "600"
+
+
+def test_serve_does_not_sleep_by_default(
+    tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_EXIT_AFTER_HEALTH", "ready")
+    cli.main(_argv(tmp_path, _free_port()))
+    assert "--sleep-idle-seconds" not in json.loads(state.read_text())["args"]
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])

@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol, TextIO
 
 import anna_grep
-from anna_grep.agent.llama import validate_loopback_url
+from anna_grep.agent.llama import ModelError, validate_loopback_url
+from anna_grep.autostart import AutoServe
 from anna_grep.locate import (
+    FallbackInfo,
     FallbackMode,
     LocateMode,
     LocateOptions,
@@ -75,6 +77,7 @@ class McpConfig:
     model: str | None = None
     answer_prefill: str | None = None
     options: LocateOptions = field(default_factory=LocateOptions)
+    auto_serve: AutoServe | None = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("agent", "rg"):
@@ -102,6 +105,8 @@ class McpConfig:
             self.llama_url is not None or self.model is not None or self.answer_prefill is not None
         ):
             raise ValueError("llama_url, model i answer_prefill są używane tylko dla mode='agent'")
+        if self.auto_serve is not None and self.mode != "agent":
+            raise ValueError("--auto-serve jest używane tylko dla mode='agent'")
 
 
 def _result_response(msg_id: str | int | None, result: dict[str, Any]) -> dict[str, Any]:
@@ -278,6 +283,34 @@ class McpServer:
             },
         )
 
+    def _locate(self, workspace: Path, query: str, options: LocateOptions) -> LocateResult:
+        config = self.config
+        if config.auto_serve is not None:
+            try:
+                config.auto_serve.ensure()
+            except (ModelError, OSError) as exc:
+                self._stderr.write(f"anna-grep mcp: {exc}\n")
+                self._stderr.flush()
+                if config.fallback != "rg":
+                    raise ModelError(str(exc)) from exc
+                trigger = FallbackInfo(
+                    trigger_status="failed",
+                    trigger_reason=str(exc),
+                    trigger_model_version=resolve_model_config(config.model, None)[0],
+                )
+                result = self._locate_fn(workspace, query, mode="rg", options=options)
+                return replace(result, fallback=trigger)
+        return self._locate_fn(
+            workspace,
+            query,
+            mode=config.mode,
+            fallback=config.fallback,
+            llama_url=config.llama_url,
+            model=config.model,
+            answer_prefill=config.answer_prefill,
+            options=options,
+        )
+
     def _handle_tool_call(self, msg_id: str | int | None, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         if name != "locate":
@@ -287,17 +320,8 @@ class McpServer:
             return _error_response(msg_id, INVALID_PARAMS, "arguments must be an object")
         try:
             workspace, query, options = self._parse_locate_args(arguments)
-            result = self._locate_fn(
-                workspace,
-                query,
-                mode=self.config.mode,
-                fallback=self.config.fallback,
-                llama_url=self.config.llama_url,
-                model=self.config.model,
-                answer_prefill=self.config.answer_prefill,
-                options=options,
-            )
-        except (ValueError, ToolError) as exc:
+            result = self._locate(workspace, query, options)
+        except (ValueError, ToolError, ModelError) as exc:
             return _result_response(msg_id, _tool_error_result(str(exc)))
         except Exception as exc:  # noqa: BLE001
             self._stderr.write(f"anna-grep mcp internal error: {type(exc).__name__}: {exc}\n")
