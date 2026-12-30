@@ -402,6 +402,11 @@ def test_cli_builds_auto_serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         600,
     )
 
+    seen.clear()
+    assert cli.main(["mcp", "--auto-serve", "--llama-url", "http://127.0.0.1:8767"]) == 0
+    assert seen[0].auto_serve is not None
+    assert seen[0].auto_serve.model == llama.DEFAULT_MODEL
+
 
 @pytest.mark.parametrize(
     "argv",

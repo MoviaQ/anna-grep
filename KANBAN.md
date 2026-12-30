@@ -32,8 +32,6 @@ Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). N
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
 | AG-RL-9 | Na czym model po treningu się myli | – | W trakcie, przerwane. Krok 800 na 150 zadaniach `rebench-val` (PR #61): 78 z kompletem plików, 47 częściowo, 11 z dobrym plikiem i złymi liniami, 14 bez dobrego pliku. Z 225 dobrych plików pominął 77: 40 widział w wynikach narzędzi, 37 nie. **Zostało:** jakie wzorce `grep` gubią te 37 i czemu 40 widzianych nie wybiera. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
-| AG-RL-4 | Czemu model po treningu jest wolniejszy | 🟡 Średnie | 0 USD, na Macu bez innych pomiarów. Wtopić adapter z kroku 800 w model F16, skwantyzować do `Q4_K_S` tą samą wersją `llama.cpp` (`6e782a1`) i na małej próbce zadań porównać trzy wersje: bez adaptera, z adapterem osobno, z wtopionym. Wersje puszczać na przemian, bez innych obciążeń. Podać tokeny/s, tokeny modelu na zadanie i czas. **Gotowe, gdy** wiadomo, ile spowolnienia daje osobny adapter, a ile dłuższe odpowiedzi (354 → 721 tokenów na zadanie). Wtopiony model może odpowiadać inaczej, więc przed użyciem w produkcie zmierzyć też jego F1. |
-| AG-RL-7 | Wytrenowany model domyślny w `locate` | 🟡 Średnie | Po AG-RL-4. Propozycja w D-065: krok 800 z limitem 512. **Do decyzji Macieja:** który krok wchodzi do produktu i gdzie trzymać plik (dziś adapter jest tylko na jego Dysku i Macu, nie w gicie). Potem: pobieranie z przypiętym sha256 i domyślne użycie w `serve` i `locate`. |
 | AG-RL-10 | Wydanie modelu jako beta | 🟡 Średnie | Po AG-RL-6, AG-RL-4 i AG-RL-7. **Publikuje Maciej albo ktoś za jego wyraźną zgodą.** Opis modelu: co robi, wyniki przed i po, czas zadania, ograniczenia (Python, jeden przebieg treningu), źródła danych i licencje. |
 | AG-RL-11 | Plan następnego treningu | 🔴 Trudne | Po AG-RL-6, AG-RL-8 i AG-RL-9. Jedna główna zmiana względem etapu 2, koszt i warunek przerwania przed startem. Trzy zasady: kara za zbędne pisanie, czytanie odpowiedzi modelu po krótkiej próbie, egzamin na Macu co kilkaset kroków i stop, gdy nie ma poprawy. Najpierw krótka próba. **Koszt do akceptacji Macieja.** |
 
@@ -60,7 +58,9 @@ Zasady wspólne:
 
 ## Przegląd
 
-Brak.
+| ID | Zadanie | Autor | Dowód |
+|---|---|---|---|
+| AG-RL-4 / AG-RL-7 | Wtopienie kroku 300 (`Q4_K_S`), pomiar szybkości i domyślny model w `serve`/`locate`/`mcp` | Antigravity | Gałąź `feat/ag-rl-7-default-model`, D-066; release `weights-v0.1` (`1 498 481 632 B`, sha256 `58bcb2cc…6c5d`); `ReleaseFile`, `DEFAULT_MODEL = "anna-grep-minicpm5-2b-q4_k_s"`, `default_tool_turn_tokens=512`. |
 
 ## Gotowe
 

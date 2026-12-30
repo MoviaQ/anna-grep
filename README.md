@@ -57,18 +57,16 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 Komenda `anna-grep locate` (moduły `anna_grep.locate` i `anna_grep.cli`) zwraca pojedynczy obiekt JSON na `stdout`, zgodny z kontraktem `ContextItem` w `windup-gate` (bez nowych zależności i bez osobnego serwera HTTP).
 
-Serwer z przypiętym modelem uruchamia `anna-grep serve` (potrzebny zbudowany `llama-server`). Pobiera plik GGUF do `~/.cache/anna-grep/models` (zmiana: `--models-dir`), sprawdza sha256, a gdy serwer jest gotowy, wypisuje wiersz JSON z `llama_url`. Działa do `Ctrl+C`:
+Serwer z przypiętym modelem uruchamia `anna-grep serve` (potrzebny zbudowany `llama-server`). Domyślnie używa wytrenowanego `anna-grep-minicpm5-2b-q4_k_s` (krok 300 GRPO wtopiony w `Q4_K_S`, 1,5 GB z GitHub Releases), pobiera plik do `~/.cache/anna-grep/models` (zmiana: `--models-dir`), sprawdza `sha256` i po uruchomieniu wypisuje wiersz JSON z `llama_url`. Działa do `Ctrl+C`:
 
 ```bash
 uv run --offline --no-sync anna-grep serve \
-  --model minicpm5-2b-q4_k_s \
-  --llama-server /ścieżka/do/llama-server \
-  --llama-quantize /ścieżka/do/llama-quantize
+  --llama-server /ścieżka/do/llama-server
 ```
 
-`--llama-quantize` jest potrzebne tylko przy pierwszym pobraniu `minicpm5-2b-q4_k_s`. Adapter z treningu: `--lora adapter.gguf` (skala: `--lora-scale`). Inny port niż 8080: `--port`.
+Inny model można wybrać flagą `--model` (`--llama-quantize` jest potrzebne tylko przy pierwszym pobraniu bazowego `minicpm5-2b-q4_k_s`). Osobny adapter z treningu: `--lora adapter.gguf` (skala: `--lora-scale`). Inny port niż 8080: `--port`.
 
-Z działającym lokalnym `llama-server` (wyłącznie `127.0.0.1` / `localhost`):
+Z działającym lokalnym `llama-server` (wyłącznie `127.0.0.1` / `localhost`); `--model` domyślnie odpowiada `anna-grep-minicpm5-2b-q4_k_s` (z limitem 512 tokenów na turę z narzędziami, zmiana: `--tool-turn-tokens`):
 
 ```bash
 uv run --offline --no-sync anna-grep locate \
@@ -76,7 +74,6 @@ uv run --offline --no-sync anna-grep locate \
   --query "Opis błędu albo zadania" \
   --mode agent \
   --llama-url http://127.0.0.1:8080 \
-  --model minicpm5-2b-q4_k_s \
   --include-snippets
 ```
 

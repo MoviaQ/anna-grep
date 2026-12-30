@@ -125,7 +125,11 @@ def test_config_rejects_invalid_combinations(tmp_path: Path) -> None:
             model="minicpm5-2b-q4_k_s",
         )
     with pytest.raises(ValueError, match="podaj --model"):
-        McpConfig(workspace=repo, mode="agent", llama_url="http://127.0.0.1:8080")
+        McpConfig(
+            workspace=repo, mode="agent", llama_url="http://127.0.0.1:8080", answer_prefill=""
+        )
+    default_cfg = McpConfig(workspace=repo, mode="agent", llama_url="http://127.0.0.1:8080")
+    assert default_cfg.model is None
     with pytest.raises(ValueError, match="instancją LocateOptions"):
         McpConfig(workspace=repo, mode="rg", options="bad")  # type: ignore[arg-type]
 

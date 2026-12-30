@@ -18,6 +18,7 @@ from types import FrameType
 
 from anna_grep.agent.llama import (
     D033_CONTEXT,
+    DEFAULT_MODEL,
     ModelError,
     ServerConfig,
     fetch_model,
@@ -56,7 +57,7 @@ def served_name(model_key: str, lora: Path | None, lora_scale: float = 1.0) -> s
 
 
 def serve(
-    model_key: str,
+    model_key: str = DEFAULT_MODEL,
     *,
     lora: Path | None = None,
     lora_scale: float = 1.0,

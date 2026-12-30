@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from anna_grep.agent.llama import MODELS, LlamaServerPolicy, validate_loopback_url
+from anna_grep.agent.llama import DEFAULT_MODEL, MODELS, LlamaServerPolicy, validate_loopback_url
 from anna_grep.agent.loop import D020, NO_VALID_LOCATIONS, Budget, Policy, run_episode
 from anna_grep.answer import Location, truncate
 from anna_grep.baselines.rg_baseline import run_rg_baseline
@@ -45,6 +45,7 @@ class LocateOptions:
     budget: Budget = D020
     limits: Limits | None = None
     max_tokens: int = DEFAULT_MAX_TOKENS
+    tool_turn_tokens: int | None = None
     timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S
     path_example: str | None = None
 
@@ -54,6 +55,8 @@ class LocateOptions:
             _validate_positive_int("max_lines", self.max_lines)
         _validate_positive_int("max_snippet_chars", self.max_snippet_chars)
         _validate_positive_int("max_tokens", self.max_tokens)
+        if self.tool_turn_tokens is not None:
+            _validate_positive_int("tool_turn_tokens", self.tool_turn_tokens)
         _validate_positive_float("timeout_s", self.timeout_s)
         if not isinstance(self.include_snippets, bool):
             raise ValueError("include_snippets musi być bool")
@@ -188,8 +191,10 @@ def resolve_model_config(model: str | None, answer_prefill: str | None) -> tuple
                 f"nieznany model {model!r}; znane: {known} (dla własnego podaj --answer-prefill)"
             )
         return f"custom:{model}", answer_prefill
+    if answer_prefill is None:
+        return f"anna-grep:{DEFAULT_MODEL}", MODELS[DEFAULT_MODEL].answer_prefill
     if not answer_prefill:
-        raise ValueError(f"podaj --model ({known}) albo --answer-prefill")
+        raise ValueError(f"podaj --model ({known}) albo niepusty --answer-prefill")
     return "custom:llama-server", answer_prefill
 
 
@@ -478,9 +483,19 @@ def locate(
         raise ValueError("tryb 'agent' wymaga llama_url (adres lokalnego llama-server)")
     safe_url = validate_loopback_url(llama_url)
     model_version, resolved_prefill = resolve_model_config(model, answer_prefill)
+    resolved_key = DEFAULT_MODEL if model is None and answer_prefill is None else model
+    default_turn_tokens = (
+        MODELS[resolved_key].default_tool_turn_tokens
+        if resolved_key is not None and resolved_key in MODELS
+        else None
+    )
+    tool_turn_tokens = (
+        opts.tool_turn_tokens if opts.tool_turn_tokens is not None else default_turn_tokens
+    )
     policy = LlamaServerPolicy(
         base_url=safe_url,
         max_tokens=opts.max_tokens,
+        tool_turn_tokens=tool_turn_tokens,
         temperature=0.0,
         seed=0,
         enable_thinking=False,

@@ -121,10 +121,16 @@ def test_validate_loopback_url_rejects_unsafe_or_invalid(raw: str, expected: str
 
 
 def test_resolve_model_config() -> None:
+    from anna_grep.agent.llama import DEFAULT_MODEL, MODELS
+
     version, prefill = resolve_model_config("minicpm5-2b-q4_k_s", None)
     assert version == "anna-grep:minicpm5-2b-q4_k_s"
     assert prefill == '<function name="finish">'
 
+    assert resolve_model_config(None, None) == (
+        f"anna-grep:{DEFAULT_MODEL}",
+        MODELS[DEFAULT_MODEL].answer_prefill,
+    )
     assert resolve_model_config("my-model", "<call>") == ("custom:my-model", "<call>")
     assert resolve_model_config(None, "<call>") == ("custom:llama-server", "<call>")
 
@@ -133,9 +139,44 @@ def test_resolve_model_config() -> None:
     with pytest.raises(ValueError, match="nieznany model"):
         resolve_model_config("unknown-model", None)
     with pytest.raises(ValueError, match="podaj --model"):
-        resolve_model_config(None, None)
+        resolve_model_config(None, "")
     with pytest.raises(ValueError, match="pusty"):
         resolve_model_config("   ", None)
+
+
+def test_locate_uses_default_model_and_turn_token_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from anna_grep import locate as locate_mod
+    from anna_grep.agent.llama import DEFAULT_MODEL
+
+    repo = _make_repo(tmp_path)
+    captured: list[dict[str, object]] = []
+
+    class _SpyPolicy:
+        def __init__(self, **kwargs: object) -> None:
+            captured.append(kwargs)
+
+        def __call__(self, *_args: object, **_kwargs: object) -> object:
+            return _finish_turn([{"path": "app.py", "start_line": 1, "end_line": 5}])
+
+    monkeypatch.setattr(locate_mod, "LlamaServerPolicy", _SpyPolicy)
+    res = locate(repo, "Bug in compute_invoice_total", llama_url="http://127.0.0.1:8080")
+    assert res.status == "ok"
+    assert res.model_version == f"anna-grep:{DEFAULT_MODEL}"
+    assert captured[0]["tool_turn_tokens"] == 512
+
+    res_override = locate(
+        repo,
+        "Bug in compute_invoice_total",
+        llama_url="http://127.0.0.1:8080",
+        options=LocateOptions(tool_turn_tokens=256),
+    )
+    assert res_override.status == "ok"
+    assert captured[1]["tool_turn_tokens"] == 256
+
+    with pytest.raises(ValueError, match="tool_turn_tokens"):
+        LocateOptions(tool_turn_tokens=0)
 
 
 def test_locate_agent_file_paths_contract(tmp_path: Path) -> None:
