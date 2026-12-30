@@ -23,7 +23,7 @@ import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 
-from anna_grep.agent.llama import D033_CONTEXT, PRODUCT_MODELS, validate_loopback_url
+from anna_grep.agent.llama import D033_CONTEXT, DEFAULT_MODEL, PRODUCT_MODELS, validate_loopback_url
 from anna_grep.agent.loop import D020, Budget
 from anna_grep.autostart import DEFAULT_SLEEP_IDLE_S, AutoServe
 from anna_grep.limits import DEFAULT_MAX_LINES, MAX_FILES
@@ -33,6 +33,7 @@ from anna_grep.locate import (
     DEFAULT_REQUEST_TIMEOUT_S,
     LocateOptions,
     locate,
+    resolve_model,
 )
 from anna_grep.mcp import McpConfig, run_stdio
 from anna_grep.serve import DEFAULT_MODELS_DIR, DEFAULT_PORT, serve
@@ -55,6 +56,7 @@ def _options_from_args(args: argparse.Namespace) -> LocateOptions:
             max_tool_turns=args.max_tool_turns, max_calls_per_turn=args.max_calls_per_turn
         ),
         max_tokens=args.max_tokens,
+        tool_turn_tokens=args.tool_turn_tokens,
         timeout_s=args.timeout,
     )
 
@@ -89,14 +91,17 @@ def _auto_serve_from_args(args: argparse.Namespace) -> AutoServe | None:
             flags = ", ".join("--" + name.replace("_", "-") for name in given)
             raise ValueError(f"{flags}: tylko razem z --auto-serve")
         return None
-    if args.llama_url is None or args.model is None:
-        raise ValueError("--auto-serve wymaga --llama-url i --model")
+    if args.llama_url is None:
+        raise ValueError("--auto-serve wymaga --llama-url")
     if args.answer_prefill is not None:
         raise ValueError("--auto-serve nie obsługuje --answer-prefill")
     url = urllib.parse.urlparse(validate_loopback_url(args.llama_url))
     if url.path or url.port is None:
         raise ValueError("--auto-serve wymaga --llama-url bez ścieżki")
-    return AutoServe(model=args.model, port=url.port, **given)
+    resolved = resolve_model(args.model, None)
+    if resolved.key is None:
+        raise ValueError("--auto-serve wymaga --model z listy przypiętych modeli")
+    return AutoServe(model=resolved.key, port=url.port, **given)
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
@@ -129,7 +134,10 @@ def _add_locate_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--model",
         default=None,
-        help=f"Klucz przypiętego modelu ({', '.join(PRODUCT_MODELS)}) albo własna nazwa",
+        help=(
+            f"Klucz przypiętego modelu (domyślnie {DEFAULT_MODEL}; "
+            f"dostępne: {', '.join(PRODUCT_MODELS)}) albo własna nazwa"
+        ),
     )
     parser.add_argument(
         "--answer-prefill",
@@ -148,6 +156,12 @@ def _add_locate_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-tool-turns", type=int, default=D020.max_tool_turns)
     parser.add_argument("--max-calls-per-turn", type=int, default=D020.max_calls_per_turn)
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
+    parser.add_argument(
+        "--tool-turn-tokens",
+        type=int,
+        default=None,
+        help="Limit tokenów na turę z narzędziami (domyślnie z konfiguracji modelu)",
+    )
     parser.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT_S)
 
 
@@ -213,9 +227,9 @@ def build_parser() -> argparse.ArgumentParser:
     srv.set_defaults(run=_cmd_serve)
     srv.add_argument(
         "--model",
-        required=True,
+        default=DEFAULT_MODEL,
         choices=PRODUCT_MODELS,
-        help="Przypięty model",
+        help=f"Przypięty model (domyślnie {DEFAULT_MODEL})",
     )
     srv.add_argument("--lora", type=Path, default=None, help="Adapter LoRA w GGUF")
     srv.add_argument("--lora-scale", type=float, default=1.0, help="Skala adaptera (z --lora)")

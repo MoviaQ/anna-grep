@@ -97,6 +97,27 @@ class HubFile:
 
 
 @dataclass(frozen=True)
+class ReleaseFile:
+    """Plik z GitHub Releases przypięty tagiem, rozmiarem i sha256."""
+
+    repo: str
+    tag: str
+    file: str
+    sha256: str
+    size: int
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.repo}/releases/download/{self.tag}/{self.file}"
+
+    def path(self, models_dir: Path) -> Path:
+        return models_dir / self.repo.replace("/", "__") / self.tag / self.file
+
+
+WeightSource = HubFile | ReleaseFile
+
+
+@dataclass(frozen=True)
 class Quantization:
     """Własna kwantyzacja pliku źródłowego przez `llama-quantize` (D-037).
 
@@ -120,11 +141,12 @@ class ModelPin:
     produkt: limit D-019 go nie dotyczy (D-004, D-022, AG-016).
     """
 
-    source: HubFile
+    source: WeightSource
     quantization: Quantization | None
     answer_prefill: str
     note: str
     reference_only: bool = False
+    default_tool_turn_tokens: int | None = None
 
     @property
     def weights_size(self) -> int:
@@ -144,6 +166,22 @@ line ::= [1-9] [0-9]{{0,8}}
 """
 
 MODELS = {
+    "anna-grep-minicpm5-2b-q4_k_s": ModelPin(
+        source=ReleaseFile(
+            repo="MoviaQ/anna-grep",
+            tag="weights-v0.1",
+            file="anna-grep-minicpm5-2b-step300-Q4_K_S.gguf",
+            sha256="58bcb2cc9022e2d3c394fea0fcb7a648b0a5a85b4f779c9993da0e54ad6a6c5d",
+            size=1_498_481_632,
+        ),
+        quantization=None,
+        answer_prefill=_MINICPM5_PREFILL,
+        note=(
+            "MiniCPM5-2B po treningu GRPO (krok 300, AG-RL-3), LoRA wtopiona w F16 "
+            "i skwantyzowana do Q4_K_S (llama.cpp 6e782a1)"
+        ),
+        default_tool_turn_tokens=512,
+    ),
     "qwen3-1.7b-q4_k_m": ModelPin(
         source=HubFile(
             repo="unsloth/Qwen3-1.7B-GGUF",
@@ -249,6 +287,7 @@ MODELS = {
         reference_only=True,
     ),
 }
+DEFAULT_MODEL = "anna-grep-minicpm5-2b-q4_k_s"
 PRODUCT_MODELS = sorted(key for key, pin in MODELS.items() if not pin.reference_only)
 
 
@@ -273,14 +312,14 @@ def _verify(path: Path, size: int, sha256: str) -> None:
         raise ModelError(f"plik {path} ma sha256 {digest}, oczekiwano {sha256}; usuń go")
 
 
-def _download(hub: HubFile, target: Path) -> None:
+def _download(source: WeightSource, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
     try:
-        with urllib.request.urlopen(hub.url, timeout=600) as response, partial.open("wb") as fh:
+        with urllib.request.urlopen(source.url, timeout=600) as response, partial.open("wb") as fh:
             while chunk := response.read(1 << 20):
                 fh.write(chunk)
-        _verify(partial, hub.size, hub.sha256)
+        _verify(partial, source.size, source.sha256)
         partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)

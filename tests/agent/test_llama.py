@@ -12,11 +12,13 @@ import pytest
 
 from anna_grep.agent import llama
 from anna_grep.agent.llama import (
+    DEFAULT_MODEL,
     HubFile,
     LlamaServerPolicy,
     ModelError,
     ModelPin,
     Quantization,
+    ReleaseFile,
     ServerConfig,
     fetch_model,
     llama_server,
@@ -206,6 +208,67 @@ def test_only_measured_references_are_exempt_from_weight_limit() -> None:
 def test_ag016_candidate_is_a_product_model() -> None:
     assert "lfm3-1.7b-q4_k_m" in llama.PRODUCT_MODELS
     assert "qwen3.5-4b-q4_k_s" not in llama.PRODUCT_MODELS
+
+
+def test_default_model_is_pinned_release_and_fetches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert DEFAULT_MODEL == "anna-grep-minicpm5-2b-q4_k_s"
+    assert DEFAULT_MODEL in llama.PRODUCT_MODELS
+    pin = llama.MODELS[DEFAULT_MODEL]
+    assert isinstance(pin.source, ReleaseFile)
+    assert pin.quantization is None
+    assert pin.default_tool_turn_tokens == 512
+    assert pin.source.url == (
+        "https://github.com/MoviaQ/anna-grep/releases/download/weights-v0.1/"
+        "anna-grep-minicpm5-2b-step300-Q4_K_S.gguf"
+    )
+    assert pin.source.path(tmp_path) == (
+        tmp_path
+        / "MoviaQ__anna-grep"
+        / "weights-v0.1"
+        / "anna-grep-minicpm5-2b-step300-Q4_K_S.gguf"
+    )
+
+    payload = b"merged q4_k_s weights"
+    release_pin = ModelPin(
+        source=ReleaseFile(
+            repo="owner/repo",
+            tag="weights-v0.1",
+            file="model.gguf",
+            sha256=hashlib.sha256(payload).hexdigest(),
+            size=len(payload),
+        ),
+        quantization=None,
+        answer_prefill='<function name="finish">',
+        note="test release",
+        default_tool_turn_tokens=512,
+    )
+    monkeypatch.setitem(llama.MODELS, "test-release", release_pin)
+
+    class _Resp:
+        def __init__(self, data: bytes) -> None:
+            self._chunks = [data, b""]
+
+        def __enter__(self) -> "_Resp":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _n: int) -> bytes:
+            return self._chunks.pop(0)
+
+    seen_urls: list[str] = []
+
+    def fake_urlopen(url: str, timeout: int = 0) -> _Resp:
+        seen_urls.append(url)
+        return _Resp(payload)
+
+    monkeypatch.setattr(llama.urllib.request, "urlopen", fake_urlopen)
+    fetched = fetch_model("test-release", tmp_path)
+    assert fetched.read_bytes() == payload
+    assert seen_urls == ["https://github.com/owner/repo/releases/download/weights-v0.1/model.gguf"]
 
 
 @pytest.mark.parametrize("key", sorted(k for k, p in llama.MODELS.items() if not p.reference_only))

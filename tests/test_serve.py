@@ -254,3 +254,10 @@ def test_serve_does_not_offer_reference_only_models() -> None:
     with pytest.raises(SystemExit) as exc:
         cli.build_parser().parse_args(["serve", "--model", "colgrep-agent-2b-q8_0"])
     assert exc.value.code == 2
+
+
+def test_serve_defaults_to_trained_model() -> None:
+    from anna_grep.agent.llama import DEFAULT_MODEL
+
+    args = cli.build_parser().parse_args(["serve"])
+    assert args.model == DEFAULT_MODEL

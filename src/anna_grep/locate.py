@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from anna_grep.agent.llama import MODELS, LlamaServerPolicy, validate_loopback_url
+from anna_grep.agent.llama import DEFAULT_MODEL, MODELS, LlamaServerPolicy, validate_loopback_url
 from anna_grep.agent.loop import D020, NO_VALID_LOCATIONS, Budget, Policy, run_episode
 from anna_grep.answer import Location, truncate
 from anna_grep.baselines.rg_baseline import run_rg_baseline
@@ -45,6 +45,7 @@ class LocateOptions:
     budget: Budget = D020
     limits: Limits | None = None
     max_tokens: int = DEFAULT_MAX_TOKENS
+    tool_turn_tokens: int | None = None
     timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S
     path_example: str | None = None
 
@@ -54,6 +55,8 @@ class LocateOptions:
             _validate_positive_int("max_lines", self.max_lines)
         _validate_positive_int("max_snippet_chars", self.max_snippet_chars)
         _validate_positive_int("max_tokens", self.max_tokens)
+        if self.tool_turn_tokens is not None:
+            _validate_positive_int("tool_turn_tokens", self.tool_turn_tokens)
         _validate_positive_float("timeout_s", self.timeout_s)
         if not isinstance(self.include_snippets, bool):
             raise ValueError("include_snippets musi być bool")
@@ -169,28 +172,67 @@ class LocateResult:
         return json.dumps(self.to_dict(), ensure_ascii=False, allow_nan=False)
 
 
-def resolve_model_config(model: str | None, answer_prefill: str | None) -> tuple[str, str]:
-    """Zwraca `(model_version, answer_prefill)` bez zgadywania szablonu odpowiedzi (D-038)."""
+@dataclass(frozen=True)
+class ResolvedModel:
+    """Rozstrzygnięty model wraz z prefillem i domyślnym limitem tury narzędziowej."""
+
+    key: str | None
+    version: str
+    answer_prefill: str
+    default_tool_turn_tokens: int | None
+
+
+def resolve_model(model: str | None, answer_prefill: str | None) -> ResolvedModel:
+    """Rozstrzyga nazwę modelu, jego prefill odpowiedzi oraz domyślny limit tury."""
     known = ", ".join(sorted(MODELS))
     if model is not None:
         if not model.strip():
             raise ValueError("model nie może być pusty")
         if model in MODELS:
-            pinned = MODELS[model].answer_prefill
-            if answer_prefill is not None and answer_prefill != pinned:
+            pin = MODELS[model]
+            if answer_prefill is not None and answer_prefill != pin.answer_prefill:
                 raise ValueError(
                     f"answer_prefill dla {model!r} nie pasuje do przypiętej wartości; "
                     "usuń --answer-prefill albo podaj własną nazwę --model"
                 )
-            return f"anna-grep:{model}", pinned
+            return ResolvedModel(
+                key=model,
+                version=f"anna-grep:{model}",
+                answer_prefill=pin.answer_prefill,
+                default_tool_turn_tokens=pin.default_tool_turn_tokens,
+            )
         if not answer_prefill:
             raise ValueError(
                 f"nieznany model {model!r}; znane: {known} (dla własnego podaj --answer-prefill)"
             )
-        return f"custom:{model}", answer_prefill
+        return ResolvedModel(
+            key=None,
+            version=f"custom:{model}",
+            answer_prefill=answer_prefill,
+            default_tool_turn_tokens=None,
+        )
+    if answer_prefill is None:
+        pin = MODELS[DEFAULT_MODEL]
+        return ResolvedModel(
+            key=DEFAULT_MODEL,
+            version=f"anna-grep:{DEFAULT_MODEL}",
+            answer_prefill=pin.answer_prefill,
+            default_tool_turn_tokens=pin.default_tool_turn_tokens,
+        )
     if not answer_prefill:
-        raise ValueError(f"podaj --model ({known}) albo --answer-prefill")
-    return "custom:llama-server", answer_prefill
+        raise ValueError(f"podaj --model ({known}) albo niepusty --answer-prefill")
+    return ResolvedModel(
+        key=None,
+        version="custom:llama-server",
+        answer_prefill=answer_prefill,
+        default_tool_turn_tokens=None,
+    )
+
+
+def resolve_model_config(model: str | None, answer_prefill: str | None) -> tuple[str, str]:
+    """Zwraca `(model_version, answer_prefill)` bez zgadywania szablonu odpowiedzi (D-038)."""
+    resolved = resolve_model(model, answer_prefill)
+    return resolved.version, resolved.answer_prefill
 
 
 def _validate_positive_int(name: str, value: int) -> None:
@@ -477,17 +519,23 @@ def locate(
     if llama_url is None:
         raise ValueError("tryb 'agent' wymaga llama_url (adres lokalnego llama-server)")
     safe_url = validate_loopback_url(llama_url)
-    model_version, resolved_prefill = resolve_model_config(model, answer_prefill)
+    resolved = resolve_model(model, answer_prefill)
+    tool_turn_tokens = (
+        opts.tool_turn_tokens
+        if opts.tool_turn_tokens is not None
+        else resolved.default_tool_turn_tokens
+    )
     policy = LlamaServerPolicy(
         base_url=safe_url,
         max_tokens=opts.max_tokens,
+        tool_turn_tokens=tool_turn_tokens,
         temperature=0.0,
         seed=0,
         enable_thinking=False,
-        answer_prefill=resolved_prefill,
+        answer_prefill=resolved.answer_prefill,
         timeout=opts.timeout_s,
     )
-    result = _run_agent(root, query, policy, model_version, opts, started)
+    result = _run_agent(root, query, policy, resolved.version, opts, started)
     if fallback == "rg" and result.status in ("failed", "abstained"):
         rg_result = _run_rg(root, query, opts, started)
         return replace(
