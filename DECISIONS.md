@@ -920,3 +920,17 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Przyczyna długich odpowiedzi zostaje:** limit tylko ją przycina. Kara za zbędne pisanie należy do planu następnego treningu (AG-RL-11).
 - **Dowody:** [eval/results/ag-rl-8](eval/results/ag-rl-8/README.md).
 - **Nie sprawdzone:** wpływ limitu na czas zadania; `fresh-extra` z limitem.
+
+## D-066: Koniec eksperymentu
+
+- **Data:** 2026-12-28
+- **Status:** Przyjęte
+- **Decyzja:** Nie rozwijamy dalej `anna-grep` i nie robimy następnego treningu. Kod, wyniki i adaptery zostają. Propozycja z D-065 zostaje bez rozstrzygnięcia.
+- **Powód:** Agent sam decyduje, czy użyje narzędzia, a w próbach go nie wybierał:
+  - Zwykła sesja OpenCode (DeepSeek V4.1 Flash) w projekcie w Ruście: 0 użyć `locate`, choć serwer był podłączony.
+  - Pytanie bez nazw symboli w tym samym projekcie, po jednym przebiegu: 0 użyć u Claude Haiku i DeepSeek V4.1 Flash. Nowy opis narzędzia, który mówił, kiedy je wybrać, nic nie zmienił, więc go nie wprowadzamy.
+  - Haiku odpowiedział w 15–17 s. Wymuszone pojedyncze pytanie do `anna-grep`, na innym repozytorium, trwało z całą turą agenta 50–66 s.
+- **Co się udało:** trening podniósł trafność (D-064), a serwer sam startuje i zwalnia pamięć (AG-019).
+- **Lekcja:** najpierw sprawdzić, czy agent sięga po narzędzie i czy na tym zyskuje, najlepiej na prostej wersji z gotowym modelem. Dopiero potem zbierać dane i trenować. F1 na zbiorze zadań nie odpowiada na to pytanie.
+- **Nie sprawdzone:** duże repozytoria i projekty w Pythonie, powtórzenia, trafność odpowiedzi agenta z narzędziem i bez niego. To mała próba, a nie dowód, że pomysł nie może działać.
+- **Kiedy wrócić:** gdy wyszukiwanie zacznie być mierzalnym kosztem w pracy agentów albo mały model będzie odpowiadał w kilka sekund.

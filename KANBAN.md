@@ -9,7 +9,7 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 ## Zasady przejmowania
 
 1. Przed edycją sprawdź `git status` i tę tablicę.
-2. Weź zadanie z „Gotowe do wzięcia”: ustaw właściciela (`Claude Code`, `OpenCode`, `Antigravity`, `Codex`, `Maciej`) i przenieś do „W toku”. Zapisz to przed zmianami w kodzie.
+2. Weź zadanie ze „Wstrzymane” (dopiero gdy Maciej wznowi projekt): ustaw właściciela (`Claude Code`, `OpenCode`, `Antigravity`, `Codex`, `Maciej`) i przenieś do „W toku”. Zapisz to przed zmianami w kodzie.
 3. Jedno zadanie ma jednego właściciela. Nie cofaj zmian innych osób/agentów.
 4. Szanuj zakres plików. Zmiana wspólnego interfejsu (`locate`, `RepoTools`, `gold` / odcisk D-030) wymaga uzgodnienia z właścicielem zależnego zadania.
 5. Przy ukończeniu wpisz dowód: komendę testową, wynik i numer PR / commit. „Przegląd” oznacza, że autor skończył, ale odbiór jeszcze trwa.
@@ -17,13 +17,11 @@ Notatki z researchu: [docs/research/](docs/research/README.md).
 
 ## W toku
 
-Stan z 2026-12-26. Zakres i zasady pomiaru: sekcja „Nakładka na `grep`” niżej.
+Brak. Eksperyment zakończony 2026-12-28 (D-066).
 
-| ID | Zadanie | Właściciel | Stan |
-|---|---|---|---|
-| AG-RL-9 | Na czym model po treningu się myli | Claude Code | Krok 800 na 150 zadaniach `rebench-val` (PR #61): 78 z kompletem plików, 47 częściowo, 11 z dobrym plikiem i złymi liniami, 14 bez dobrego pliku. Z 225 dobrych plików pominął 77: 40 widział w wynikach narzędzi, 37 nie. **Zostało:** jakie wzorce `grep` gubią te 37 i czemu 40 widzianych nie wybiera. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
+## Wstrzymane
 
-## Gotowe do wzięcia
+Tych zadań nie bierzemy, chyba że Maciej wznowi projekt (D-066).
 
 **1 zadanie = 1 PR.** Trening RL ma osobną sekcję; pozostałe zadania nie wymagają gotowego adaptera.
 
@@ -33,6 +31,7 @@ Stan 2026-12-25: etap 2 doszedł do kroku 1300 (166 jednostek, ok. 16,60 USD). N
 
 | ID | Zadanie (1 PR) | Trudność | Zakres i warunek startu |
 |---|---|---|---|
+| AG-RL-9 | Na czym model po treningu się myli | – | W trakcie, przerwane. Krok 800 na 150 zadaniach `rebench-val` (PR #61): 78 z kompletem plików, 47 częściowo, 11 z dobrym plikiem i złymi liniami, 14 bez dobrego pliku. Z 225 dobrych plików pominął 77: 40 widział w wynikach narzędzi, 37 nie. **Zostało:** jakie wzorce `grep` gubią te 37 i czemu 40 widzianych nie wybiera. **Gotowe, gdy** każdy rodzaj ma liczbę i propozycję: narzędzie, nagroda albo dane. |
 | AG-RL-4 | Czemu model po treningu jest wolniejszy | 🟡 Średnie | 0 USD, na Macu bez innych pomiarów. Wtopić adapter z kroku 800 w model F16, skwantyzować do `Q4_K_S` tą samą wersją `llama.cpp` (`6e782a1`) i na małej próbce zadań porównać trzy wersje: bez adaptera, z adapterem osobno, z wtopionym. Wersje puszczać na przemian, bez innych obciążeń. Podać tokeny/s, tokeny modelu na zadanie i czas. **Gotowe, gdy** wiadomo, ile spowolnienia daje osobny adapter, a ile dłuższe odpowiedzi (354 → 721 tokenów na zadanie). Wtopiony model może odpowiadać inaczej, więc przed użyciem w produkcie zmierzyć też jego F1. |
 | AG-RL-7 | Wytrenowany model domyślny w `locate` | 🟡 Średnie | Po AG-RL-4. Propozycja w D-065: krok 800 z limitem 512. **Do decyzji Macieja:** który krok wchodzi do produktu i gdzie trzymać plik (dziś adapter jest tylko na jego Dysku i Macu, nie w gicie). Potem: pobieranie z przypiętym sha256 i domyślne użycie w `serve` i `locate`. |
 | AG-RL-10 | Wydanie modelu jako beta | 🟡 Średnie | Po AG-RL-6, AG-RL-4 i AG-RL-7. **Publikuje Maciej albo ktoś za jego wyraźną zgodą.** Opis modelu: co robi, wyniki przed i po, czas zadania, ograniczenia (Python, jeden przebieg treningu), źródła danych i licencje. |
@@ -51,7 +50,7 @@ Zasady wspólne:
 - **Pomiar:** MiniCPM5-2B `Q4_K_S` bez treningu, na `dev-tune` (50) i 120 zadaniach odłożonych SWE-Gym; różnica parami z 95% CI. Można mierzyć na Colabie ([notebooks/measure_colab.ipynb](notebooks/measure_colab.ipynb)), ale wariant i punkt odniesienia muszą iść na tym samym GPU (D-044). Świeżych zadań z GitHuba (`fresh`, 206) nie używamy do strojenia, tylko raz w AG-015. Pierwszy pomiar na nim: D-058.
 - **Kiedy zostaje:** średnie F1 plików i F1 linii z obu zbiorów razem nie spadają, a przynajmniej jedno rośnie. Podajemy też awarie, tokeny promptu i czas, bo dłuższy wynik narzędzia spowalnia model.
 
-## Backlog
+## Backlog (wstrzymany)
 
 | ID | Zadanie | Trudność | Warunek startu / status |
 |---|---|---|---|
@@ -61,15 +60,14 @@ Zasady wspólne:
 
 ## Przegląd
 
-| ID | Zadanie | Autor | Dowód |
-|---|---|---|---|
-| AG-019 | Model uruchamia się sam przy pierwszym pytaniu MCP i zwalnia pamięć po 10 minutach | Claude Code | Gałąź `feat/ag-019-auto-serve`; `--auto-serve` w `anna-grep mcp`, `--sleep-idle-seconds` w `serve` i `mcp`; [autostart.py](src/anna_grep/autostart.py), [test_autostart.py](tests/test_autostart.py). Pomiar `llama-server` na M2 Pro: 1494 MB po starcie i krótkim pytaniu, 90 MB po uśpieniu, pierwsza krótka odpowiedź po wybudzeniu 0,7 s. Próba z prawdziwym modelem: dwóch klientów naraz uruchomiło jeden serwer, po uśpieniu 111 MB, trzecie pytanie obudziło ten sam proces. |
-| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | PR #60 (`feat/ag-008-mcp`, head `f33312c`, `peer-pr-review` 3/3 `PASS`); [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `test_mcp` + `test_locate`: 54 passed (`f33312c`); pełne `pytest -m 'not data' --cov=anna_grep`: 868 passed, 1 deselected, pokrycie 89,64% (`b44dceb`). |
+Brak.
 
 ## Gotowe
 
 | ID | Zadanie | Właściciel | Dowód |
 |---|---|---|---|
+| AG-019 | Model uruchamia się sam przy pierwszym pytaniu MCP i zwalnia pamięć po 10 minutach | Claude Code | PR #63, squash `3b4a65f`; `--auto-serve` w `anna-grep mcp`, `--sleep-idle-seconds` w `serve` i `mcp`; [autostart.py](src/anna_grep/autostart.py), [test_autostart.py](tests/test_autostart.py). Pomiar `llama-server` na M2 Pro: 1494 MB po starcie i krótkim pytaniu, 90 MB po uśpieniu, pierwsza krótka odpowiedź po wybudzeniu 0,7 s. Próba z prawdziwym modelem: dwóch klientów naraz uruchomiło jeden serwer, po uśpieniu 111 MB, trzecie pytanie obudziło ten sam proces. |
+| AG-008 | Tryb serwera MCP (`anna-grep mcp`, stdio, read-only) | Antigravity | PR #60, squash `880240a` (`feat/ag-008-mcp`, head `f33312c`, `peer-pr-review` 3/3 `PASS`); [mcp.py](src/anna_grep/mcp.py), [cli.py](src/anna_grep/cli.py), [test_mcp.py](tests/test_mcp.py), [README.md](README.md); bez nowych zależności (`dependencies = []`). `ruff check`, `ruff format --check`, `pyright --warnings` (0 errors) OK; `test_mcp` + `test_locate`: 54 passed (`f33312c`); pełne `pytest -m 'not data' --cov=anna_grep`: 868 passed, 1 deselected, pokrycie 89,64% (`b44dceb`). |
 | AG-007 | Wsparcie innych języków niż Python w `--mode rg` | Antigravity | PR #59 (gałąź `feat/ag-007-rg-multilang`, commity `5e06a18`, `48934a9`); `RepoTools.grep(..., file_globs=...)` i `CODE_SUFFIXES`, `run_rg_baseline(..., multilang=True)` z oknami ±10 linii i scalaniem, wykluczenie `doc`/`docs` na dowolnym poziomie ścieżki (także dla `.py` w trybie `multilang`), D-022 i odcisk D-030 bez zmian. `peer-pr-review` 2/2 `PASS` (`t7r`); przed poprawką rundy 1 pełne `pytest -m 'not data and not network' --cov=anna_grep`: 854 passed, 4 skipped, pokrycie 88,84%, po poprawce `48934a9`: 141 passed, `ruff`, `format`, `pyright --warnings` OK, CI `ubuntu-latest` zielone; test CLI na tymczasowym repo TS/Go/Swift OK. |
 | AG-RL-8 | Czemu odpowiedzi rosną i jak to zatrzymać | Claude Code | PR #61 i #62, D-065, [wyniki](eval/results/ag-rl-8/README.md). Model po treningu ma już pliki, ale rozpisuje się o zgłoszeniu. Limit 512 tokenów na turę: ok. 12% tokenów mniej bez widocznej straty trafności; dopisek w prompcie nie pomaga. Na 99 zadaniach `dev-select` kroki 800 i 1200 są równie trafne, a 800 pisze krócej. Krok 800 wobec modelu bez treningu: F1 plików 0,754 → 0,800, +0,045 [+0,010; +0,080]; linie niepewne; tokeny 250 → 537. |
 | AG-RL-6 | Egzamin modelu po etapie 2 (krok 800) | Claude Code | PR #58, [wyniki](eval/results/ag-rl-3/README.md), `uv run python eval/results/ag-rl-3/compare.py`. 407 zadań `fresh-extra`, `Q4_K_S`. Krok 800 wobec 300: F1 plików −0,018 [−0,039; +0,003], F1 linii −0,003 [−0,027; +0,021], awarie 4 → 10, mediana 31 → 32 s. **Kroki 300 → 800 nie dały widocznej poprawy w wersji produktowej.** Wobec modelu bez treningu krok 800 jest pewnie lepszy (linie +0,083). |
@@ -105,11 +103,11 @@ Zasady wspólne:
 
 ## Blokady
 
-- AG-ML-3: czeka na zgodę Macieja na instalację `colgrep`.
-- AG-RL-7: czeka na decyzję Macieja, który krok i gdzie trzymać plik modelu.
+Brak; projekt wstrzymany.
 
 ## Historia przekazania
 
+- 2026-12-28: Eksperyment zakończony (D-066). Narzędzie odłączone od Claude Code, OpenCode i Antigravity.
 - 2026-12-26: AG-RL-8 zmierzone: kandydat to krok 800 z limitem 512 (D-065). Następny krok: AG-RL-9.
 - 2026-12-25: Egzamin kroku 800 skończony (AG-RL-6): bez poprawy wobec kroku 300. Przebieg na `rebench-val` też skończony (PR #61). Następny krok: AG-RL-8.
 - 2026-12-25: Etap 2 treningu skończony na kroku 1300, maszyna w Colabie wyłączona. Nowe zadania: AG-RL-8–AG-RL-11.

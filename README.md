@@ -1,8 +1,13 @@
 # anna-grep
 
-Mały, lokalny pomocnik dla agentów programistycznych: po opisie zadania znajduje w repozytorium pliki i zakresy linii, które trzeba przeczytać. Ma działać jako serwer MCP (Claude Code, Codex, OpenCode).
+Mały, lokalny pomocnik dla agentów programistycznych: po opisie zadania znajduje w repozytorium pliki i zakresy linii, które trzeba przeczytać. Działa jako serwer MCP (Claude Code, Antigravity, OpenCode).
 
-**Status:** w budowie. Harness ewaluacji ma wzorzec (gold), metryki i baseline'y: `rg` ([wynik na `dev-tune`](eval/results/rg-dev-tune.md)) oraz pętlę agenta z MiniCPM5-2B (D-023, D-043; [wynik na `dev-select`](eval/results/agent-minicpm5-2b-q4_k_s-dev-select.md)). Działa komenda [`anna-grep locate`](#wyszukiwanie-pojedynczego-zapytania-cli-i-integracja-z-windup-gate) w trybach `agent` i `rg`. Potok SFT jest gotowy, ale pierwsze dwa adaptery (`sft-v1`, `sft-v2`) dały regresję względem modelu bazowego na `dev-tune` (D-048, D-049) — wersji z douczonymi wagami jeszcze nie ma.
+**Status:** eksperyment zakończony 2026-12-28 (D-066). Kod działa, ale nie jest dalej rozwijany.
+
+- **Co powstało:** komenda [`anna-grep locate`](#wyszukiwanie-pojedynczego-zapytania-cli-i-integracja-z-windup-gate), serwer MCP, harness ewaluacji i trening MiniCPM5-2B metodą GRPO.
+- **Co dał trening:** na 407 zadaniach `fresh-extra` F1 plików wzrosło z 0,627 do 0,697, a F1 linii z 0,397 do 0,482, ale czas zadania z 17 do 31 s. Drugi etap nie dał pewnej poprawy na tym zbiorze ([wyniki](eval/results/ag-rl-3/README.md)).
+- **Czemu koniec:** w małej próbie agenci, którzy mieli narzędzie pod ręką, wybierali `grep` i kończyli szybciej.
+- **Lekcja:** przed treningiem trzeba sprawdzić na prostej wersji narzędzia, czy agent w ogóle po nie sięga i czy na tym zyskuje.
 
 Cel i przyjęte decyzje: [DECISIONS.md](DECISIONS.md).
 
