@@ -60,7 +60,7 @@ Zasady wspólne:
 
 | ID | Zadanie | Autor | Dowód |
 |---|---|---|---|
-| AG-RL-4 / AG-RL-7 | Wtopienie kroku 300 (`Q4_K_S`), pomiar szybkości i domyślny model w `serve`/`locate`/`mcp` | Antigravity | Gałąź `feat/ag-rl-7-default-model`, D-066; release `weights-v0.1` (`1 498 481 632 B`, sha256 `58bcb2cc…6c5d`); `ReleaseFile`, `DEFAULT_MODEL = "anna-grep-minicpm5-2b-q4_k_s"`, `default_tool_turn_tokens=512`. |
+| AG-RL-4 / AG-RL-7 | Wtopienie kroku 300 (`Q4_K_S`), pomiar szybkości i domyślny model w `serve`/`locate`/`mcp` | Antigravity | Gałąź `feat/ag-rl-7-default-model`, D-067; release `weights-v0.1` (`1 498 481 632 B`, sha256 `58bcb2cc…6c5d`); `ReleaseFile`, `DEFAULT_MODEL = "anna-grep-minicpm5-2b-q4_k_s"`, `default_tool_turn_tokens=512`. |
 
 ## Gotowe
 

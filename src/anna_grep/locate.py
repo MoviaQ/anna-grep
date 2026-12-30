@@ -172,30 +172,67 @@ class LocateResult:
         return json.dumps(self.to_dict(), ensure_ascii=False, allow_nan=False)
 
 
-def resolve_model_config(model: str | None, answer_prefill: str | None) -> tuple[str, str]:
-    """Zwraca `(model_version, answer_prefill)` bez zgadywania szablonu odpowiedzi (D-038)."""
+@dataclass(frozen=True)
+class ResolvedModel:
+    """Rozstrzygnięty model wraz z prefillem i domyślnym limitem tury narzędziowej."""
+
+    key: str | None
+    version: str
+    answer_prefill: str
+    default_tool_turn_tokens: int | None
+
+
+def resolve_model(model: str | None, answer_prefill: str | None) -> ResolvedModel:
+    """Rozstrzyga nazwę modelu, jego prefill odpowiedzi oraz domyślny limit tury."""
     known = ", ".join(sorted(MODELS))
     if model is not None:
         if not model.strip():
             raise ValueError("model nie może być pusty")
         if model in MODELS:
-            pinned = MODELS[model].answer_prefill
-            if answer_prefill is not None and answer_prefill != pinned:
+            pin = MODELS[model]
+            if answer_prefill is not None and answer_prefill != pin.answer_prefill:
                 raise ValueError(
                     f"answer_prefill dla {model!r} nie pasuje do przypiętej wartości; "
                     "usuń --answer-prefill albo podaj własną nazwę --model"
                 )
-            return f"anna-grep:{model}", pinned
+            return ResolvedModel(
+                key=model,
+                version=f"anna-grep:{model}",
+                answer_prefill=pin.answer_prefill,
+                default_tool_turn_tokens=pin.default_tool_turn_tokens,
+            )
         if not answer_prefill:
             raise ValueError(
                 f"nieznany model {model!r}; znane: {known} (dla własnego podaj --answer-prefill)"
             )
-        return f"custom:{model}", answer_prefill
+        return ResolvedModel(
+            key=None,
+            version=f"custom:{model}",
+            answer_prefill=answer_prefill,
+            default_tool_turn_tokens=None,
+        )
     if answer_prefill is None:
-        return f"anna-grep:{DEFAULT_MODEL}", MODELS[DEFAULT_MODEL].answer_prefill
+        pin = MODELS[DEFAULT_MODEL]
+        return ResolvedModel(
+            key=DEFAULT_MODEL,
+            version=f"anna-grep:{DEFAULT_MODEL}",
+            answer_prefill=pin.answer_prefill,
+            default_tool_turn_tokens=pin.default_tool_turn_tokens,
+        )
     if not answer_prefill:
         raise ValueError(f"podaj --model ({known}) albo niepusty --answer-prefill")
-    return "custom:llama-server", answer_prefill
+    return ResolvedModel(
+        key=None,
+        version="custom:llama-server",
+        answer_prefill=answer_prefill,
+        default_tool_turn_tokens=None,
+    )
+
+
+def resolve_model_config(model: str | None, answer_prefill: str | None) -> tuple[str, str]:
+    """Zwraca `(model_version, answer_prefill)` bez zgadywania szablonu odpowiedzi (D-038)."""
+    resolved = resolve_model(model, answer_prefill)
+    return resolved.version, resolved.answer_prefill
 
 
 def _validate_positive_int(name: str, value: int) -> None:
@@ -482,15 +519,11 @@ def locate(
     if llama_url is None:
         raise ValueError("tryb 'agent' wymaga llama_url (adres lokalnego llama-server)")
     safe_url = validate_loopback_url(llama_url)
-    model_version, resolved_prefill = resolve_model_config(model, answer_prefill)
-    resolved_key = DEFAULT_MODEL if model is None and answer_prefill is None else model
-    default_turn_tokens = (
-        MODELS[resolved_key].default_tool_turn_tokens
-        if resolved_key is not None and resolved_key in MODELS
-        else None
-    )
+    resolved = resolve_model(model, answer_prefill)
     tool_turn_tokens = (
-        opts.tool_turn_tokens if opts.tool_turn_tokens is not None else default_turn_tokens
+        opts.tool_turn_tokens
+        if opts.tool_turn_tokens is not None
+        else resolved.default_tool_turn_tokens
     )
     policy = LlamaServerPolicy(
         base_url=safe_url,
@@ -499,10 +532,10 @@ def locate(
         temperature=0.0,
         seed=0,
         enable_thinking=False,
-        answer_prefill=resolved_prefill,
+        answer_prefill=resolved.answer_prefill,
         timeout=opts.timeout_s,
     )
-    result = _run_agent(root, query, policy, model_version, opts, started)
+    result = _run_agent(root, query, policy, resolved.version, opts, started)
     if fallback == "rg" and result.status in ("failed", "abstained"):
         rg_result = _run_rg(root, query, opts, started)
         return replace(

@@ -33,6 +33,7 @@ from anna_grep.locate import (
     DEFAULT_REQUEST_TIMEOUT_S,
     LocateOptions,
     locate,
+    resolve_model,
 )
 from anna_grep.mcp import McpConfig, run_stdio
 from anna_grep.serve import DEFAULT_MODELS_DIR, DEFAULT_PORT, serve
@@ -97,8 +98,10 @@ def _auto_serve_from_args(args: argparse.Namespace) -> AutoServe | None:
     url = urllib.parse.urlparse(validate_loopback_url(args.llama_url))
     if url.path or url.port is None:
         raise ValueError("--auto-serve wymaga --llama-url bez ścieżki")
-    model = args.model if args.model is not None else DEFAULT_MODEL
-    return AutoServe(model=model, port=url.port, **given)
+    resolved = resolve_model(args.model, None)
+    if resolved.key is None:
+        raise ValueError("--auto-serve wymaga --model z listy przypiętych modeli")
+    return AutoServe(model=resolved.key, port=url.port, **given)
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:

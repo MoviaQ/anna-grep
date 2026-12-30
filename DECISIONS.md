@@ -921,25 +921,6 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Dowody:** [eval/results/ag-rl-8](eval/results/ag-rl-8/README.md).
 - **Nie sprawdzone:** wpływ limitu na czas zadania; `fresh-extra` z limitem.
 
-## D-066: Wtopiony krok 300 (`Q4_K_S`) jako domyślny model produktu (AG-RL-4, AG-RL-7)
-
-- **Data:** 2026-12-28
-- **Status:** Przyjęte (decyzja Macieja)
-- **Uzupełnia:** D-064, D-065
-- **Dlaczego krok 300 zamiast 800:** na `dev-select` (99 zadań, limit 512) krok 300 osiągnął F1 plików `0,799` (równo z 800: `0,800`), najwyższe F1 linii `0,564` (800: `0,543`, 1200: `0,556`), `0` awarii i prawie dwa razy węższe zakresy linii (`63,5` vs `120,0` linii/zad). Na `fresh-extra` (407 zadań) krok 300 też był najlepszy (`0,697` / `0,482`, 4 awarie vs 10).
-- **Wtopienie i szybkość (AG-RL-4):** adapter `ag-rl-3-300.gguf` wtopiony w `MiniCPM5-2B-F16.gguf` (`llama-export-lora`) i skwantyzowany do `Q4_K_S` (`llama-quantize`, oba z przypiętego `llama.cpp` `6e782a1e6`): rozmiar `1 498 481 632 B` (< limit D-019), sha256 `58bcb2cc9022e2d3c394fea0fcb7a648b0a5a85b4f779c9993da0e54ad6a6c5d`. Naprzemienny pomiar (3×5 zadań `dev-tune`, kwadrat łaciński, limit 512):
-
-  | Wariant | Gen (tok/s) | Prefill (tok/s) | Tokeny/zad (med) | Czas/zad (med) |
-  |---|---:|---:|---:|---:|
-  | bazowy (bez adaptera) | 70,2 | 561,4 | 293 (270) | 16,7 s (16,3 s) |
-  | osobny `--lora` (krok 300) | 59,6 | 514,1 | 535 (486) | 25,5 s (26,1 s) |
-  | wtopiony `Q4_K_S` (krok 300) | 67,2 | 551,7 | 425 (388) | 24,9 s (20,5 s) |
-
-  Osobny adapter zabierał ok. 15% szybkości generowania; wtopienie odzyskuje 96% prędkości bazy.
-- **Trafność wtopionego pliku (`dev-select`, 99 zadań, limit 512):** F1 plików `0,783`, F1 linii `0,556`, `0` awarii, mediana `19,9 s` (vs `25,8 s` z osobnym adapterem), `492` tokenów/zad (`60,9` linii/zad). Różnica do osobnego adaptera mieści się w szumie (pliki `−0,016 [−0,057; +0,020]`, linie `−0,008 [−0,062; +0,048]`).
-- **Dystrybucja i domyślne użycie (AG-RL-7):** plik `anna-grep-minicpm5-2b-step300-Q4_K_S.gguf` wystawiony na GitHub Releases (`MoviaQ/anna-grep`, tag `weights-v0.1`), przypięty przez `ReleaseFile` (rozmiar + sha256) pod kluczem `DEFAULT_MODEL = "anna-grep-minicpm5-2b-q4_k_s"` z domyślnym `default_tool_turn_tokens=512`. Użytkownik nie potrzebuje już `llama-quantize` ani pobierania 5 GB `F16`; `serve`, `locate` i `mcp --auto-serve` używają go domyślnie bez podawania `--model`.
-- **Nie sprawdzone:** pomiar wtopionego pliku na nietkniętym `test` (`AG-ML-2`) ani na `fresh-extra`.
-
 ## D-066: Koniec eksperymentu
 
 - **Data:** 2026-12-28
@@ -953,3 +934,22 @@ Wagi: 5 033 557 096 B (5,03 GB dziesiętnie), jeden plik `.safetensors`.
 - **Lekcja:** najpierw sprawdzić, czy agent sięga po narzędzie i czy na tym zyskuje, najlepiej na prostej wersji z gotowym modelem. Dopiero potem zbierać dane i trenować. F1 na zbiorze zadań nie odpowiada na to pytanie.
 - **Nie sprawdzone:** duże repozytoria i projekty w Pythonie, powtórzenia, trafność odpowiedzi agenta z narzędziem i bez niego. To mała próba, a nie dowód, że pomysł nie może działać.
 - **Kiedy wrócić:** gdy wyszukiwanie zacznie być mierzalnym kosztem w pracy agentów albo mały model będzie odpowiadał w kilka sekund.
+
+## D-067: Wtopiony krok 300 (`Q4_K_S`) jako domyślny model produktu (AG-RL-4, AG-RL-7)
+
+- **Data:** 2026-12-28
+- **Status:** Przyjęte (decyzja Macieja)
+- **Uzupełnia:** D-064, D-065, D-066 (rozstrzyga propozycję z D-065 wyborem kroku 300 z limitem 512)
+- **Dlaczego krok 300 zamiast 800:** na `dev-select` (99 zadań, limit 512) krok 300 osiągnął F1 plików `0,799` (równo z 800: `0,800`), najwyższe F1 linii `0,564` (800: `0,543`, 1200: `0,556`), `0` awarii i prawie dwa razy węższe zakresy linii (`63,5` vs `120,0` linii/zad). Na `fresh-extra` (407 zadań) krok 300 też był najlepszy (`0,697` / `0,482`, 4 awarie vs 10).
+- **Wtopienie i szybkość (AG-RL-4):** adapter `ag-rl-3-300.gguf` wtopiony w `MiniCPM5-2B-F16.gguf` (`llama-export-lora`) i skwantyzowany do `Q4_K_S` (`llama-quantize`, oba z przypiętego `llama.cpp` `6e782a1e6`): rozmiar `1 498 481 632 B` (< limit D-019), sha256 `58bcb2cc9022e2d3c394fea0fcb7a648b0a5a85b4f779c9993da0e54ad6a6c5d`. Naprzemienny pomiar (3×5 zadań `dev-tune`, kwadrat łaciński, limit 512):
+
+  | Wariant | Gen (tok/s) | Prefill (tok/s) | Tokeny/zad (med) | Czas/zad (med) |
+  |---|---:|---:|---:|---:|
+  | bazowy (bez adaptera) | 70,2 | 561,4 | 293 (270) | 16,7 s (16,3 s) |
+  | osobny `--lora` (krok 300) | 59,6 | 514,1 | 535 (486) | 25,5 s (26,1 s) |
+  | wtopiony `Q4_K_S` (krok 300) | 67,2 | 551,7 | 425 (388) | 24,9 s (20,5 s) |
+
+  Osobny adapter zabierał ok. 15% szybkości generowania; wtopienie odzyskuje 96% prędkości bazy.
+- **Trafność wtopionego pliku (`dev-select`, 99 zadań, limit 512):** F1 plików `0,783`, F1 linii `0,556`, `0` awarii, mediana `19,9 s` (vs `25,8 s` z osobnym adapterem), `492` tokenów/zad (`60,9` linii/zad). Różnica do osobnego adaptera mieści się w szumie (pliki `−0,016 [−0,057; +0,020]`, linie `−0,008 [−0,062; +0,048]`).
+- **Dystrybucja i domyślne użycie (AG-RL-7):** plik `anna-grep-minicpm5-2b-step300-Q4_K_S.gguf` wystawiony na GitHub Releases (`MoviaQ/anna-grep`, tag `weights-v0.1`), przypięty przez `ReleaseFile` (rozmiar + sha256) pod kluczem `DEFAULT_MODEL = "anna-grep-minicpm5-2b-q4_k_s"` z domyślnym `default_tool_turn_tokens=512`. Użytkownik nie potrzebuje już `llama-quantize` ani pobierania 5 GB `F16`; `serve`, `locate` i `mcp --auto-serve` używają go domyślnie bez podawania `--model`.
+- **Nie sprawdzone:** pomiar wtopionego pliku na nietkniętym `test` (`AG-ML-2`) ani na `fresh-extra`.

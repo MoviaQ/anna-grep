@@ -296,7 +296,9 @@ class McpServer:
                 trigger = FallbackInfo(
                     trigger_status="failed",
                     trigger_reason=str(exc),
-                    trigger_model_version=resolve_model_config(config.model, None)[0],
+                    trigger_model_version=resolve_model_config(config.model, config.answer_prefill)[
+                        0
+                    ],
                 )
                 result = self._locate_fn(workspace, query, mode="rg", options=options)
                 return replace(result, fallback=trigger)
